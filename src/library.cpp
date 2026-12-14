@@ -1,0 +1,398 @@
+#include "fastdia/library.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <numeric>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace fastdia {
+
+namespace {
+constexpr double kProton = 1.007276466812;
+constexpr double kWater = 18.0105646837;
+}  // namespace
+
+double residue_mass(char aa) {
+  switch (aa) {
+    case 'G': return 57.02146372;
+    case 'A': return 71.03711379;
+    case 'S': return 87.03202841;
+    case 'P': return 97.05276385;
+    case 'V': return 99.06841391;
+    case 'T': return 101.0476785;
+    case 'C': return 103.0091845 + 57.02146372;  // carbamidomethyl, fixed
+    case 'L': return 113.0840640;
+    case 'I': return 113.0840640;
+    case 'N': return 114.0429275;
+    case 'D': return 115.0269431;
+    case 'Q': return 128.0585775;
+    case 'K': return 128.0949630;
+    case 'E': return 129.0425931;
+    case 'M': return 131.0404846;
+    case 'm': return 131.0404846 + 15.99491462;  // oxidation
+    case 'H': return 137.0589119;
+    case 'F': return 147.0684139;
+    case 'R': return 156.1011110;
+    case 'Y': return 163.0633285;
+    case 'W': return 186.0793130;
+    default: return -1.0;
+  }
+}
+
+int64_t Library::n_targets() const {
+  return static_cast<int64_t>(std::count(decoy.begin(), decoy.end(), uint8_t{0}));
+}
+
+void Library::check() const {
+  const size_t n = mz.size();
+  auto same = [&](size_t m, const char* what) {
+    if (m != n) throw std::logic_error(std::string("library column size mismatch: ") + what);
+  };
+  same(sequence.size(), "sequence"); same(charge.size(), "charge"); same(rt.size(), "rt");
+  same(decoy.size(), "decoy"); same(pair.size(), "pair"); same(prot_start.size(), "prot_start");
+  same(prot_stop.size(), "prot_stop"); same(frag_start.size(), "frag_start");
+  same(frag_stop.size(), "frag_stop");
+  const size_t nf = frag_mz.size();
+  if (frag_int.size() != nf || frag_type.size() != nf || frag_num.size() != nf || frag_charge.size() != nf)
+    throw std::logic_error("fragment column size mismatch");
+  for (size_t i = 0; i < n; ++i) {
+    if (frag_start[i] > frag_stop[i] || frag_stop[i] > static_cast<int64_t>(nf))
+      throw std::logic_error("bad fragment range");
+    if (pair[i] >= static_cast<int64_t>(n)) throw std::logic_error("bad pair index");
+  }
+}
+
+// ---------------------------------------------------------------- FASTA
+std::vector<Protein> parse_fasta(const std::string& text) {
+  std::vector<Protein> out;
+  std::istringstream in(text);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    if (line[0] == '>') {
+      Protein p;
+      const size_t end = line.find_first_of(" \t");
+      p.accession = line.substr(1, end == std::string::npos ? std::string::npos : end - 1);
+      out.push_back(std::move(p));
+    } else if (!out.empty()) {
+      for (char c : line)
+        if (c >= 'A' && c <= 'Z') out.back().sequence.push_back(c);
+    }
+  }
+  return out;
+}
+
+std::vector<Protein> read_fasta(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) throw std::runtime_error("cannot open FASTA: " + path);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return parse_fasta(ss.str());
+}
+
+// ---------------------------------------------------------------- step 1
+double precursor_mz(const std::string& seq, int charge) {
+  double m = kWater;
+  for (char c : seq) m += residue_mass(c);
+  return (m + charge * kProton) / charge;
+}
+
+namespace {
+
+bool all_known(const std::string& s) {
+  for (char c : s)
+    if (residue_mass(c) < 0) return false;
+  return true;
+}
+
+// All variants of seq with up to max_mods oxidised Met.
+void oxidation_variants(const std::string& seq, int max_mods, std::vector<std::string>& out) {
+  out.clear();
+  out.push_back(seq);
+  std::vector<size_t> pos;
+  for (size_t i = 0; i < seq.size(); ++i)
+    if (seq[i] == 'M') pos.push_back(i);
+  const size_t n = pos.size();
+  if (n == 0 || max_mods <= 0 || n > 16) return;
+  for (uint32_t mask = 1; mask < (1u << n); ++mask) {
+    int bits = 0;
+    for (uint32_t m = mask; m; m &= m - 1) ++bits;
+    if (bits > max_mods) continue;
+    std::string v = seq;
+    for (size_t k = 0; k < n; ++k)
+      if (mask & (1u << k)) v[pos[k]] = 'm';
+    out.push_back(std::move(v));
+  }
+}
+
+}  // namespace
+
+Library digest(const std::vector<Protein>& proteins, const DigestParams& p) {
+  // peptide -> list of protein indices (deduplicated across the proteome)
+  std::unordered_map<std::string, std::vector<uint32_t>> peptides;
+  std::vector<std::string> order;  // insertion order for deterministic output
+  for (uint32_t pi = 0; pi < proteins.size(); ++pi) {
+    const std::string& s = proteins[pi].sequence;
+    std::vector<size_t> sites{0};
+    for (size_t i = 0; i + 1 < s.size(); ++i)
+      if ((s[i] == 'K' || s[i] == 'R') && (p.cut_before_p || s[i + 1] != 'P')) sites.push_back(i + 1);
+    sites.push_back(s.size());
+    for (size_t a = 0; a + 1 < sites.size(); ++a) {
+      for (int mc = 0; mc <= p.missed_cleavages && a + 1 + mc < sites.size(); ++mc) {
+        const size_t b = sites[a + 1 + mc];
+        const size_t len = b - sites[a];
+        if (static_cast<int>(len) < p.min_length) continue;
+        if (static_cast<int>(len) > p.max_length) break;
+        std::string pep = s.substr(sites[a], len);
+        if (!all_known(pep)) continue;
+        auto it = peptides.find(pep);
+        if (it == peptides.end()) {
+          order.push_back(pep);
+          peptides.emplace(pep, std::vector<uint32_t>{pi});
+        } else if (it->second.back() != pi) {
+          it->second.push_back(pi);
+        }
+      }
+    }
+  }
+  Library lib;
+  lib.protein_names.reserve(proteins.size());
+  for (const auto& pr : proteins) lib.protein_names.push_back(pr.accession);
+  std::vector<std::string> variants;
+  for (const auto& pep : order) {
+    const auto& prots = peptides[pep];
+    oxidation_variants(pep, p.max_var_mods, variants);
+    for (const auto& v : variants) {
+      for (int z = p.min_charge; z <= p.max_charge; ++z) {
+        const double mz = precursor_mz(v, z);
+        if (mz < p.min_mz || mz > p.max_mz) continue;
+        lib.sequence.push_back(v);
+        lib.charge.push_back(static_cast<int8_t>(z));
+        lib.mz.push_back(mz);
+        lib.rt.push_back(0.f);
+        lib.decoy.push_back(0);
+        lib.pair.push_back(-1);
+        lib.prot_start.push_back(static_cast<int64_t>(lib.prot_ids.size()));
+        lib.prot_ids.insert(lib.prot_ids.end(), prots.begin(), prots.end());
+        lib.prot_stop.push_back(static_cast<int64_t>(lib.prot_ids.size()));
+        lib.frag_start.push_back(0);
+        lib.frag_stop.push_back(0);
+      }
+    }
+  }
+  return lib;
+}
+
+// ---------------------------------------------------------------- step 2
+void fragment_ions(const std::string& seq, int precursor_charge, const FragmentParams& fp,
+                   std::vector<float>& mz, std::vector<uint8_t>& type, std::vector<uint8_t>& num,
+                   std::vector<uint8_t>& charge) {
+  mz.clear(); type.clear(); num.clear(); charge.clear();
+  const int n = static_cast<int>(seq.size());
+  std::vector<double> prefix(n + 1, 0.0);
+  for (int i = 0; i < n; ++i) prefix[i + 1] = prefix[i] + residue_mass(seq[i]);
+  const int zmax = std::min(fp.max_fragment_charge, std::max(1, precursor_charge - 1));
+  for (int k = fp.min_ion_number; k < n; ++k) {
+    const double b = prefix[k];                       // b_k neutral
+    const double y = prefix[n] - prefix[n - k] + kWater;  // y_k neutral
+    for (int z = 1; z <= zmax; ++z) {
+      const double bmz = (b + z * kProton) / z, ymz = (y + z * kProton) / z;
+      if (bmz >= fp.min_mz && bmz <= fp.max_mz) {
+        mz.push_back(static_cast<float>(bmz)); type.push_back('b');
+        num.push_back(static_cast<uint8_t>(k)); charge.push_back(static_cast<uint8_t>(z));
+      }
+      if (ymz >= fp.min_mz && ymz <= fp.max_mz) {
+        mz.push_back(static_cast<float>(ymz)); type.push_back('y');
+        num.push_back(static_cast<uint8_t>(k)); charge.push_back(static_cast<uint8_t>(z));
+      }
+    }
+  }
+}
+
+namespace {
+
+// Retention coefficients (Guo et al. 1986, pH 2), used only by the heuristic predictor.
+double hydrophobicity(char aa) {
+  switch (aa) {
+    case 'W': return 8.8; case 'F': return 8.1; case 'L': return 8.1; case 'I': return 7.4;
+    case 'M': return 5.5; case 'm': return 2.5; case 'V': return 5.0; case 'Y': return 4.5;
+    case 'C': return -2.2; case 'P': return 2.0; case 'A': return -0.1; case 'E': return -0.5;
+    case 'T': return 0.6; case 'D': return -2.8; case 'Q': return -2.5; case 'S': return -3.7;
+    case 'G': return -0.5; case 'R': return -4.5; case 'N': return -1.6; case 'H': return -3.3;
+    case 'K': return -3.2; default: return 0.0;
+  }
+}
+
+}  // namespace
+
+void HeuristicPredictor::predict(Library& lib, const FragmentParams& fp) const {
+  const int64_t n = lib.size();
+  // RT: summed retention coefficients, length-corrected, min-max scaled to [0, 1].
+  std::vector<double> h(n);
+  for (int64_t i = 0; i < n; ++i) {
+    double s = 0;
+    for (char c : lib.sequence[i]) s += hydrophobicity(c);
+    h[i] = s * (1.0 - 0.3 * std::log(static_cast<double>(lib.sequence[i].size())) / std::log(30.0));
+  }
+  if (n > 0) {
+    const auto [lo, hi] = std::minmax_element(h.begin(), h.end());
+    const double span = std::max(1e-9, *hi - *lo);
+    for (int64_t i = 0; i < n; ++i) lib.rt[i] = static_cast<float>((h[i] - *lo) / span);
+  }
+  // Fragments: all b/y ions; intensity favours y ions, cleavage N-terminal to P and
+  // C-terminal to D/E, and mid-sequence ions.
+  lib.frag_mz.clear(); lib.frag_int.clear(); lib.frag_type.clear();
+  lib.frag_num.clear(); lib.frag_charge.clear();
+  std::vector<float> mz;
+  std::vector<uint8_t> type, num, ch;
+  for (int64_t i = 0; i < n; ++i) {
+    const std::string& s = lib.sequence[i];
+    const int L = static_cast<int>(s.size());
+    fragment_ions(s, lib.charge[i], fp, mz, type, num, ch);
+    lib.frag_start[i] = static_cast<int64_t>(lib.frag_mz.size());
+    for (size_t k = 0; k < mz.size(); ++k) {
+      const int cut = type[k] == 'b' ? num[k] : L - num[k];  // bond after residue cut-1
+      const char left = s[cut - 1], right = s[cut];
+      double w = type[k] == 'y' ? 1.0 : 0.45;
+      if (right == 'P') w *= 3.0;
+      if (left == 'D' || left == 'E') w *= 1.6;
+      const double x = static_cast<double>(cut) / L;  // 0..1 along the backbone
+      w *= 0.4 + std::sin(3.14159265358979 * x);
+      if (ch[k] > 1) w *= lib.charge[i] >= 3 ? 0.5 : 0.15;
+      lib.frag_mz.push_back(mz[k]);
+      lib.frag_int.push_back(static_cast<float>(w));
+      lib.frag_type.push_back(type[k]);
+      lib.frag_num.push_back(num[k]);
+      lib.frag_charge.push_back(ch[k]);
+    }
+    lib.frag_stop[i] = static_cast<int64_t>(lib.frag_mz.size());
+  }
+}
+
+// ---------------------------------------------------------------- step 3
+std::string mutate_decoy(const std::string& target) {
+  static const std::string from = "GAVLIFMPWSCTYHKRQEND";
+  static const std::string to = "LLLVVLLLLTSSSSLLNDQE";
+  std::string d = target;
+  auto mutate = [&](size_t i) {
+    char c = d[i] == 'm' ? 'M' : d[i];
+    const size_t k = from.find(c);
+    if (k != std::string::npos) d[i] = to[k];
+  };
+  if (d.size() >= 3) {
+    mutate(1);
+    if (d.size() - 2 != 1) mutate(d.size() - 2);
+  }
+  return d;
+}
+
+void add_decoys(Library& lib, const FragmentParams& fp) {
+  const int64_t n = lib.size();
+  std::vector<float> mz;
+  std::vector<uint8_t> type, num, ch;
+  for (int64_t i = 0; i < n; ++i) {
+    if (lib.decoy[i]) continue;
+    const std::string d = mutate_decoy(lib.sequence[i]);
+    const int L = static_cast<int>(d.size());
+    // Recompute fragment m/z with the decoy sequence, keeping the target's intensity
+    // for the same ion (type, number, charge).
+    fragment_ions(d, lib.charge[i], fp, mz, type, num, ch);
+    const int64_t row = lib.size();
+    lib.sequence.push_back(d);
+    lib.charge.push_back(lib.charge[i]);
+    lib.mz.push_back(precursor_mz(d, lib.charge[i]));
+    lib.rt.push_back(lib.rt[i]);
+    lib.decoy.push_back(1);
+    lib.pair.push_back(i);
+    lib.pair[i] = row;
+    lib.prot_start.push_back(lib.prot_start[i]);
+    lib.prot_stop.push_back(lib.prot_stop[i]);
+    lib.frag_start.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+    for (int64_t f = lib.frag_start[i]; f < lib.frag_stop[i]; ++f) {
+      for (size_t k = 0; k < mz.size(); ++k) {
+        if (type[k] == lib.frag_type[f] && num[k] == lib.frag_num[f] && ch[k] == lib.frag_charge[f]) {
+          lib.frag_mz.push_back(mz[k]);
+          lib.frag_int.push_back(lib.frag_int[f]);
+          lib.frag_type.push_back(type[k]);
+          lib.frag_num.push_back(num[k]);
+          lib.frag_charge.push_back(ch[k]);
+          break;
+        }
+      }
+    }
+    (void)L;
+    lib.frag_stop.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+  }
+}
+
+// ---------------------------------------------------------------- step 4
+Library subset(const Library& lib, const std::vector<int64_t>& rows) {
+  Library out;
+  out.protein_names = lib.protein_names;
+  std::vector<int64_t> new_row(lib.size(), -1);
+  for (size_t k = 0; k < rows.size(); ++k) new_row[rows[k]] = static_cast<int64_t>(k);
+  for (int64_t r : rows) {
+    out.sequence.push_back(lib.sequence[r]);
+    out.charge.push_back(lib.charge[r]);
+    out.mz.push_back(lib.mz[r]);
+    out.rt.push_back(lib.rt[r]);
+    out.decoy.push_back(lib.decoy[r]);
+    out.pair.push_back(lib.pair[r] >= 0 ? new_row[lib.pair[r]] : -1);
+    out.prot_start.push_back(static_cast<int64_t>(out.prot_ids.size()));
+    out.prot_ids.insert(out.prot_ids.end(), lib.prot_ids.begin() + lib.prot_start[r],
+                        lib.prot_ids.begin() + lib.prot_stop[r]);
+    out.prot_stop.push_back(static_cast<int64_t>(out.prot_ids.size()));
+    out.frag_start.push_back(static_cast<int64_t>(out.frag_mz.size()));
+    for (int64_t f = lib.frag_start[r]; f < lib.frag_stop[r]; ++f) {
+      out.frag_mz.push_back(lib.frag_mz[f]);
+      out.frag_int.push_back(lib.frag_int[f]);
+      out.frag_type.push_back(lib.frag_type[f]);
+      out.frag_num.push_back(lib.frag_num[f]);
+      out.frag_charge.push_back(lib.frag_charge[f]);
+    }
+    out.frag_stop.push_back(static_cast<int64_t>(out.frag_mz.size()));
+  }
+  return out;
+}
+
+void flatten(Library& lib, const FlattenParams& p) {
+  const int64_t n = lib.size();
+  // 1. fragments: sort by intensity, keep top k above threshold, normalise
+  Library tmp;
+  tmp.frag_start.resize(n);
+  tmp.frag_stop.resize(n);
+  std::vector<int64_t> idx;
+  for (int64_t i = 0; i < n; ++i) {
+    idx.resize(lib.frag_stop[i] - lib.frag_start[i]);
+    std::iota(idx.begin(), idx.end(), lib.frag_start[i]);
+    std::stable_sort(idx.begin(), idx.end(),
+                     [&](int64_t a, int64_t b) { return lib.frag_int[a] > lib.frag_int[b]; });
+    const float top = idx.empty() ? 1.f : std::max(1e-12f, lib.frag_int[idx[0]]);
+    tmp.frag_start[i] = static_cast<int64_t>(tmp.frag_mz.size());
+    for (size_t k = 0; k < idx.size() && static_cast<int>(k) < p.top_k; ++k) {
+      const float v = lib.frag_int[idx[k]] / top;
+      if (v < p.min_rel_intensity) break;
+      tmp.frag_mz.push_back(lib.frag_mz[idx[k]]);
+      tmp.frag_int.push_back(v);
+      tmp.frag_type.push_back(lib.frag_type[idx[k]]);
+      tmp.frag_num.push_back(lib.frag_num[idx[k]]);
+      tmp.frag_charge.push_back(lib.frag_charge[idx[k]]);
+    }
+    tmp.frag_stop[i] = static_cast<int64_t>(tmp.frag_mz.size());
+  }
+  lib.frag_start.swap(tmp.frag_start); lib.frag_stop.swap(tmp.frag_stop);
+  lib.frag_mz.swap(tmp.frag_mz); lib.frag_int.swap(tmp.frag_int);
+  lib.frag_type.swap(tmp.frag_type); lib.frag_num.swap(tmp.frag_num);
+  lib.frag_charge.swap(tmp.frag_charge);
+  // 2. precursors sorted by m/z (keeps rows of one isolation window together)
+  std::vector<int64_t> order(n);
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return lib.mz[a] < lib.mz[b]; });
+  lib = subset(lib, order);
+}
+
+}  // namespace fastdia

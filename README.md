@@ -16,6 +16,19 @@ It is based on two engines:
 This is the **high-level** version. Every step names the AlphaDIA file or function that implements it, so each
 step can be expanded into a detailed spec later.
 
+## fastdia: the engine (C++)
+
+This repository also holds **fastdia**, a from-scratch C++17 implementation of the pipeline below, built
+step by step. Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+./build/fastdia bench --proteins 2000
+```
+
+No third-party libraries are required; OpenMP is used when the compiler provides it.
+
 ## How to read the claims
 
 Each claim carries one of these tags:
