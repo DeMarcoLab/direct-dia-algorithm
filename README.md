@@ -19,12 +19,13 @@ step can be expanded into a detailed spec later.
 ## fastdia: the engine (C++)
 
 This repository also holds **fastdia**, a from-scratch C++17 implementation of the pipeline below, built
-step by step. Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
+step by step. **Install and run: [docs/usage.md](docs/usage.md)** (incl. Thermo .raw → mzML and the DIA-NN
+comparison wrapper). Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
-./build/fastdia bench --proteins 2000
+./build/fastdia search --fasta proteins.fasta --run run1.mzML --out report.tsv [--scout-top 3]
 ```
 
 No third-party libraries are required; OpenMP is used when the compiler provides it.

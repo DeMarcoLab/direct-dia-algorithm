@@ -56,8 +56,17 @@ RawRun simulate_run(const Library& lib, const SimParams& p, std::vector<uint8_t>
   if (present) present->assign(lib.size(), 0);
   const double sigma_c = p.peak_sigma_s / p.cycle_s;
   const int reach = static_cast<int>(std::ceil(4 * sigma_c));
+  // Proteins in the sample (separate RNG stream so protein_fraction = 1 leaves runs unchanged).
+  std::vector<uint8_t> protein_in(lib.protein_names.size(), 1);
+  if (p.protein_fraction < 1.0) {
+    Rng prng(p.seed ^ 0x5EEDull);
+    for (auto& v : protein_in) v = prng.uniform() < p.protein_fraction;
+  }
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (lib.decoy[i] || rng.uniform() >= p.present_fraction) continue;
+    bool in_sample = false;
+    for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k) in_sample |= protein_in[lib.prot_ids[k]] != 0;
+    if (!in_sample) continue;
     int w = -1;
     double best = 1e300;
     for (int k = 0; k < n_win; ++k)

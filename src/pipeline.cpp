@@ -291,15 +291,30 @@ RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& 
   return search(lib, run, cal, p, times);
 }
 
+std::string diann_style(const std::string& seq) {
+  std::string o;
+  for (char c : seq) {
+    if (c == 'm') o += "M(UniMod:35)";
+    else if (c == 'C') o += "C(UniMod:4)";
+    else o += c;
+  }
+  return o;
+}
+
 void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
                   double fdr) {
   std::ofstream o(path);
   if (!o) throw std::runtime_error("cannot write " + path);
-  o << "run\tsequence\tcharge\tmz\tdecoy\tproteins\trt_pred_norm\trt_obs\tscore\tqvalue\tquantity\n";
+  o.precision(8);
+  o << "run\tmodified_sequence\tstripped_sequence\tcharge\tprecursor_id\tmz\tdecoy\tproteins\trt_pred_norm\trt_obs"
+       "\tscore\tqvalue\tquantity\n";
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (r.qvalue[i] > fdr) continue;
-    o << run.name << '\t' << lib.sequence[i] << '\t' << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t'
-      << int(lib.decoy[i]) << '\t';
+    const std::string mod = diann_style(lib.sequence[i]);
+    std::string stripped = lib.sequence[i];
+    for (char& c : stripped) if (c == 'm') c = 'M';
+    o << run.name << '\t' << mod << '\t' << stripped << '\t' << int(lib.charge[i]) << '\t' << mod << int(lib.charge[i])
+      << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t';
     for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
       o << (k > lib.prot_start[i] ? ";" : "") << lib.protein_names[lib.prot_ids[k]];
     o << '\t' << lib.rt[i] << '\t' << r.rt_obs[i] << '\t' << r.score[i] << '\t' << r.qvalue[i] << '\t'

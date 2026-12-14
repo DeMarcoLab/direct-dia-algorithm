@@ -1,6 +1,10 @@
 #include "fastdia/run.hpp"
 
+#include "fastdia/mzml.hpp"
+
 #include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -87,7 +91,19 @@ DiaRun index_run(const RawRun& raw, const IndexParams& p) {
 }
 
 RawRun read_run(const std::string& path) {
-  throw std::runtime_error("reading raw files is not implemented yet (planned: mzML): " + path);
+  auto ends_with = [&](const char* ext) {
+    const size_t n = std::strlen(ext);
+    if (path.size() < n) return false;
+    for (size_t i = 0; i < n; ++i)
+      if (std::tolower(static_cast<unsigned char>(path[path.size() - n + i])) != ext[i]) return false;
+    return true;
+  };
+  if (ends_with(".mzml")) return read_mzml(path);
+  if (ends_with(".raw"))
+    throw std::runtime_error("Thermo .raw is not read directly yet; convert to mzML first (see docs/usage.md): " + path);
+  if (ends_with(".d"))
+    throw std::runtime_error("Bruker .d (timsTOF) is not supported yet: " + path);
+  throw std::runtime_error("unknown raw file type (expected .mzML): " + path);
 }
 
 }  // namespace fastdia

@@ -100,7 +100,11 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
 RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& p, Calibration* cal_out = nullptr,
                      StepTimes* times = nullptr);
 
-// Precursor report (TSV) of targets and decoys passing report_fdr.
+// DIA-NN-style modified sequence: oxidised M -> M(UniMod:35), C -> C(UniMod:4).
+std::string diann_style(const std::string& seq);
+
+// Precursor report (TSV) of targets and decoys passing report_fdr. precursor_id is
+// modified_sequence + charge, the same convention as DIA-NN's Precursor.Id.
 void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
                   double fdr);
 

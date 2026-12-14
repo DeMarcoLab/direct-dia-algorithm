@@ -35,12 +35,13 @@ ctest --test-dir build -C Release --output-on-failure
 | 2 Predict RT / MS2 | `src/library.cpp` `Predictor`, `HeuristicPredictor` | **Stand-in only** (hydrophobicity RT, rule-based b/y intensities). Real predictor is the next big item, see below. |
 | 3 Decoys | `src/library.cpp` `add_decoys` | DIA-NN's published residue-mutation scheme; target/decoy rows are paired. |
 | 4 Flatten | `src/library.cpp` `flatten`, `subset` | Top-k fragments, normalised; precursors sorted by m/z. `subset` is the hook for calibration and scout/expand. |
-| 5 Raw data | `src/run.cpp`, `src/run_index.cpp` | Isolation-scheme detection, cycle assignment, **log-m/z bucketed, cycle-sorted index** built in parallel per window. File reader not yet (see below). |
+| 5 Raw data | `src/mzml.cpp`, `src/run.cpp`, `src/run_index.cpp` | mzML reader (zlib via vendored miniz), isolation-scheme detection, cycle assignment, **log-m/z bucketed, cycle-sorted index** built in parallel per window. |
 | 6 Calibration | `src/pipeline.cpp` `calibrate` | Random target subset (+ decoys), doubling until enough 1 % IDs; piecewise-linear RT fit; MS2 ppm offset and tolerance from residual quantiles; iterates to convergence. |
 | 7 Selection | `src/selection.cpp` | **Fresh kernel**: per precursor, fragment XICs from the index, Gaussian smoothing, log-weighted co-elution score scaled by the fraction of fragments present, top-C separated apexes. OpenMP over precursors. |
 | 8 Scoring | `src/scoring.cpp` | **Fresh kernel**: 12 features (co-elution, spectral angle, mass error, RT error, matched fraction, hyperscore, ...). |
 | 9 FDR | `src/fdr.cpp`, `compete` in `src/pipeline.cpp` | Semi-supervised iterative LDA, best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again. |
 | 10 Quant | `src/pipeline.cpp` `search` | First version: sum of the 3 largest fragment areas. |
+| Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test), then all peptides of proteins seen. |
 | 11-13 MBR, proteins, LFQ | `include/fastdia/pipeline.hpp` (interfaces described) | Planned. |
 
 The data passed between steps is plain structure-of-arrays (`Library`, `RawRun`, `DiaRun`, `Queries`,
@@ -72,11 +73,26 @@ Benchmark `fastdia bench --proteins 8000` (1.42 M precursors incl. decoys, 32 wi
 | 8 scoring | 4.3 s |
 | 9 classifier + competition | 9.2 s (single-threaded; easy to parallelise) |
 
+### Scout-then-expand on synthetic data
+
+`fastdia bench --proteins 8000 --protein-fraction 0.4 --present 0.5 --scout-top N` (708 k target precursors,
+40 % of proteins in the sample, 4 cores). Search time excludes library building and indexing.
+
+| mode | scout targets | proteins seen | expand targets | precursors at 1 % FDR | search time |
+|---|---|---|---|---|---|
+| full library | - | - | 708 k | 133.6 k | 19.0 s |
+| `--scout-top 2` | 28 k | 2,881 | 255 k | 120.2 k (90 %) | 10.1 s |
+| `--scout-top 3` | 41 k | 3,170 | 280 k | 131.4 k (98 %) | 11.2 s |
+| `--scout-top 5` | 67 k | 3,326 | 293 k | 135.7 k (102 %) | 12.1 s |
+
+Top 5 reporting *more* than the full search is the subset-search FDR effect named in the proposal: a smaller
+library with only the seen proteins' decoys makes the decoy-based FDR estimate easier to pass. It has to be
+checked with an entrapment test or against DIA-NN before the scout mode is trusted.
+
 ## Next steps, in order
 
-1. **Read real data.** mzML reader with a vendored inflate library (miniz, MIT) so no system zlib is needed.
-   Thermo `.raw` / Bruker `.d` are converted first (ThermoRawFileParser / msconvert) until a native reader
-   is worth it. Then test on a small public DIA dataset and compare with DIA-NN on the same file.
+1. ~~Read real data~~ (mzML done; Thermo `.raw` via ThermoRawFileParser/msconvert, see usage.md). Test on a
+   small public DIA dataset and compare with DIA-NN using `tools/compare_with_diann.py`.
 2. **Real predicted library.** Two options to decide with Alex:
    (a) import a predicted library made once by DIA-NN or AlphaPeptDeep (TSV/Parquet), no new dependency;
    (b) run AlphaPeptDeep's models (Apache-2.0) inside fastdia through ONNX Runtime, one optional dependency.
