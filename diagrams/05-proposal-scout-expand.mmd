@@ -1,0 +1,52 @@
+%% Proposed protein-guided two-stage search (scout, then expand). Untested.
+flowchart TD
+    FASTA[/"FASTA"/] --> FULL[("Full predicted library<br/>P precursors")]
+    RAW[/"Raw files"/]
+
+    subgraph RANK["Rank peptides per protein (no raw data needed)"]
+        R1["Detectability / flyability (e.g. Pfly)"]
+        R2["Predicted fragment quality"]
+        R3["Mid-gradient predicted RT"]
+        R4["Low interference: few precursors in same window + RT"]
+        R5["Sequence rules: fully cleaved, no Met, len 8-20, unique"]
+        RS["Combined score (weights fitted on past results)"]
+        R1 --> RS
+        R2 --> RS
+        R3 --> RS
+        R4 --> RS
+        R5 --> RS
+    end
+
+    FULL --> RANK
+    RS --> SCOUT[("Scout library<br/>top-k peptides per TARGET and DECOY protein<br/>~2-3% of P")]
+
+    subgraph S1["Stage 1: scout search (all runs)"]
+        SA["Calibration + steps 7-10 on scout library"]
+        SB["Lenient gate, e.g. 5-10% precursor q-value"]
+        SA --> SB
+    end
+
+    SCOUT --> S1
+    RAW --> S1
+    S1 --> SEEN[("Seen proteins: union across runs<br/>targets AND decoy proteins")]
+    S1 --> CALOUT[("Calibration + tight RT window")]
+
+    SEEN --> EXP[("Expand library<br/>all peptides of seen proteins + paired decoys")]
+    FULL --> EXP
+
+    subgraph S2["Stage 2: expand search (all runs)"]
+        SC["Steps 7-10 with scout calibration, narrower W"]
+        SD["Final precursor q-values; symmetric protein FDR"]
+        SC --> SD
+    end
+
+    EXP --> S2
+    CALOUT --> S2
+    RAW --> S2
+    S2 --> REP[/"Report + protein matrix"/]
+
+    ENT[/"Entrapment FASTA (validation only)"/] -.-> FULL
+    REP -.-> VAL["Entrapment FDR check"]
+
+    classDef risk fill:#fff3cd,stroke:#b8860b,stroke-width:2px;
+    class SEEN,SB risk;

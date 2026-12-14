@@ -1,0 +1,51 @@
+%% Generic library-free (direct-DIA) search: inputs, processes, outputs
+flowchart TD
+    subgraph IN["Inputs"]
+        FASTA[/"FASTA protein database"/]
+        RAW[/"DIA raw files (one per run)"/]
+        CFG[/"Settings: enzyme, mods, charges, m/z range, tolerances, FDR"/]
+    end
+
+    subgraph A["Stage A: build search space (once per experiment)"]
+        S1["1. In-silico digest<br/>peptides x mods x charges"]
+        S2["2. Predict RT, IM, fragment intensities<br/>(deep learning)"]
+        S3["3. Generate decoys<br/>(one per target)"]
+        S4["4. Flatten + index library<br/>top-k fragments"]
+        LIB[("Predicted spectral library<br/>P precursors (targets + decoys)")]
+    end
+
+    subgraph B["Stage B: per-run search (repeated for every raw file)"]
+        S5["5. Load + transpose raw data<br/>m/z-major XIC index"]
+        S6["6. Calibration loop on a subset<br/>RT, m/z, IM fits + tolerances"]
+        S7["7. Candidate selection<br/>XICs, smoothing, co-elution score<br/>P x F x W  (HOTSPOT 1)"]
+        S8["8. Candidate scoring<br/>tens of features per candidate<br/>(HOTSPOT 2)"]
+        S9["9. Target-decoy classifier<br/>q-values, interference/fragment competition"]
+        S10["10. Quantify confident hits<br/>fragment + MS1 areas"]
+        RUNOUT[("Per-run results<br/>PSMs, q-values, quantities")]
+    end
+
+    subgraph C["Stage C: cross-run"]
+        S11["11. MBR: empirical library from pass 1,<br/>re-search all runs (steps 5-10)"]
+        S12["12. Protein inference + protein FDR"]
+        S13["13. Normalisation + LFQ"]
+    end
+
+    subgraph OUT["Outputs"]
+        REP[/"Precursor report (IDs, q-values, RT, quantities)"/]
+        PG[/"Protein group matrix"/]
+        ELIB[/"Empirical spectral library"/]
+    end
+
+    FASTA --> S1 --> S2 --> S3 --> S4 --> LIB
+    CFG --> S1
+    RAW --> S5
+    LIB --> S6
+    S5 --> S6 --> S7 --> S8 --> S9 --> S10 --> RUNOUT
+    LIB --> S7
+    RUNOUT --> S11 --> S12 --> S13
+    S11 --> ELIB
+    S13 --> REP
+    S13 --> PG
+
+    classDef hot fill:#f8d7da,stroke:#c0392b,stroke-width:2px;
+    class S7,S8 hot;

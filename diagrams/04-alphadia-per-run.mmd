@@ -1,0 +1,37 @@
+%% AlphaDIA per-run workflow, Rust backend (default)
+%% alphadia@032740a + alphadia-search-rs@51627d7
+flowchart TD
+    RAW[/"Raw file"/] --> LD["Read raw (AlphaRaw / AlphaTims)<br/>raw_data/"]
+    LD --> TR["DIAData: transpose to m/z-major<br/>1 ppm grid, slice per (window, m/z bin)<br/>src/dia_data/"]
+    LIB[("Flat library (all precursors)")] --> FR["for_run: keep precursors in isolation m/z range,<br/>scale library RT to run"]
+
+    subgraph OPT["search_parameter_optimization (optimization_handler.py)"]
+        direction TB
+        O0["Wide initial tolerances<br/>30 ppm MS1/MS2, RT 0.5 of gradient"]
+        O1["Optimization lock: batch of elution groups<br/>1000 x 2^step"]
+        O2["Select (C=1) + score (Calibration features) + FDR"]
+        O3["Fit LOESS: RT, m/z, IM<br/>calibration/estimator.py, src/calibration/"]
+        O4["New tolerances from residual quantiles<br/>phase: expand / warm-up / converge"]
+        O0 --> O1 --> O2 --> O3 --> O4
+        O4 -->|"not converged"| O1
+    end
+
+    TR --> OPT
+    FR --> OPT
+    OPT --> TOL[("Tolerances + calibration + RT prior")]
+
+    subgraph EXT["extraction (rust/workflow.py)"]
+        E1["PeakGroupSelection, all precursors, C=3<br/>dense XIC (top 12 fragments) -> Gaussian conv<br/>-> sum w*ln(1+xic) + RT prior -> separated maxima<br/>src/peak_group_selection/"]
+        E2["PeakGroupScoring, Full feature set<br/>Core, IonCoverage, LibraryAgreement, WindowShare,<br/>FragmentIsotope, MS1, Detection, ApexCoincidence, ScanContext<br/>src/peak_group_scoring/"]
+        E3["perform_fdr: MLP 128-64-32 (Rust), best-candidate training,<br/>target-decoy competition, fragment competition, q-values<br/>fdr/fdr.py, src/fdr_classifier/, src/fragment_competition/"]
+        E4["PeakGroupQuantification, 1% FDR hits only<br/>fragment areas +/-3 cycles incl. M+1<br/>src/peak_group_quantification/"]
+        E1 --> E2 --> E3 --> E4
+    end
+
+    TOL --> E1
+    TR --> E1
+    E4 --> PSM[/"psm.parquet"/]
+    E4 --> FRAG[/"frag.parquet"/]
+
+    classDef hot fill:#f8d7da,stroke:#c0392b,stroke-width:2px;
+    class E1,E2 hot;

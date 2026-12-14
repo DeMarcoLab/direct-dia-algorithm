@@ -50,6 +50,7 @@ Each claim carries one of these tags:
           ─► 13 cross-run normalisation + LFQ (MaxLFQ / directLFQ / QuantUMS)
 ```
 
+Diagrams of every pipeline (inputs, processes, outputs): **[docs/diagrams.md](docs/diagrams.md)**
 Full step-by-step description: **[docs/pipeline.md](docs/pipeline.md)**
 Where the time goes and what to make faster: **[docs/hotspots.md](docs/hotspots.md)**
 DIA-NN vs AlphaDIA side by side: **[docs/differences.md](docs/differences.md)**

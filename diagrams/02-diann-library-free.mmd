@@ -1,0 +1,54 @@
+%% DIA-NN library-free workflow as publicly documented (engine is closed source)
+%% Sources: Demichev et al. 2020 Nat Methods; DIA-NN README (2.7/2.8); release notes
+flowchart TD
+    FASTA[/"FASTA"/] --> PRED["Predicted library generation<br/>digest + built-in DL predictors<br/>(optional --light-models, fine-tuning)"]
+    PRED --> SPECLIB[(".predicted.speclib<br/>reusable across experiments")]
+
+    RAW[/"Raw files (.raw / .d / .wiff / mzML / .dia)"/]
+    REF[/"Optional calibration library (--ref)"/]
+
+    subgraph PRE["Optional: InfinDIA pre-search (2.3+)"]
+        INF["Score all precursors against all spectra<br/>novel spectral representation<br/>(method unpublished)"]
+        INFLIB[("Small empirical library")]
+        INF --> INFLIB
+    end
+
+    SPECLIB -.->|"huge search spaces"| INF
+    RAW -.-> INF
+
+    subgraph P1["MBR pass 1: every run, full predicted library"]
+        CAL["Calibration<br/>mass accuracy from instrument metadata or 1st run;<br/>scan window from 1st run; RT alignment"]
+        DEC["Decoys: terminal-residue mutation<br/>(Proteoforms mode: single-residue)"]
+        SEL["Chromatogram extraction + peak detection near expected RT<br/>best (reference) fragment from top 6<br/>Speed: peak filtering, RT/IM filtering"]
+        SC["~70 scores per peak<br/>(co-elution, MS1, isotopes, mass error, RT, shape, library)"]
+        LIN["Linear classifier (LDA / custom), iterate best-peak choice"]
+        NN["Ensemble of 12 small tanh MLPs<br/>(cross-validated by default)"]
+        Q1["q-values (run-specific + global)<br/>interference: best precursor keeps the signal"]
+        QF[(".quant files per run")]
+        CAL --> SEL --> SC --> LIN --> NN --> Q1 --> QF
+        DEC --> SEL
+    end
+
+    SPECLIB --> P1
+    INFLIB -.-> P1
+    REF -.-> CAL
+    RAW --> P1
+
+    QF --> EMP["Build empirical library<br/>global q-value filter, observed RT/IM/spectra"]
+    EMP --> ELIB[("Empirical library (.parquet)")]
+
+    subgraph P2["MBR pass 2: every run, empirical library"]
+        P2S["Same per-run search, much smaller library"]
+    end
+    ELIB --> P2
+    RAW --> P2
+
+    P2 --> PI["Protein inference<br/>greedy maximum parsimony, proteotypic q-values"]
+    PI --> QU["QuantUMS (default) or legacy quant<br/>RT-dependent normalisation, MaxLFQ"]
+    QU --> REP[/"report.parquet"/]
+    QU --> MAT[/"pg_matrix.tsv, unique_genes_matrix.tsv"/]
+
+    classDef hot fill:#f8d7da,stroke:#c0392b,stroke-width:2px;
+    classDef guess stroke-dasharray: 5 5;
+    class SEL,SC hot;
+    class INF guess;

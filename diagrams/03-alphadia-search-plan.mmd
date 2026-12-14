@@ -1,0 +1,57 @@
+%% AlphaDIA search plan (alphadia@032740a, search_plan.py / search_step.py)
+flowchart TD
+    FASTA[/"FASTA files"/]
+    RAW[/"Raw files"/]
+    CFG[/"config.yaml (defaults: constants/default.yaml)"/]
+
+    subgraph LOAD["SearchStep.load_library"]
+        D["FastaDigest<br/>libtransform/fasta_digest.py"]
+        P["PeptDeepPrediction (AlphaPeptDeep)<br/>libtransform/prediction.py"]
+        H["Harmonize: PrecursorInitializer, AnnotateFasta,<br/>IsotopeGenerator(4), RTNormalization<br/>libtransform/harmonize.py"]
+        DC["DecoyGenerator (diann-style)<br/>libtransform/decoy.py"]
+        FL["FlattenLibrary (top 12 fragments)<br/>libtransform/flatten.py"]
+        RL["RustSpectralLibrary.from_speclib<br/>workflow/peptidecentric/rust/library.py"]
+        D --> P --> H --> DC --> FL --> RL
+    end
+
+    FASTA --> D
+    CFG --> LOAD
+
+    subgraph T["Optional step 'transfer'"]
+        T1["Search all runs"] --> T2["Fine-tune PeptDeep on identifications<br/>transferlearning/train.py"]
+        T2 --> TM[("Fine-tuned model")]
+    end
+
+    subgraph L["Step 'library' (main search)"]
+        L1["For each raw file:<br/>_process_raw_file (see per-run diagram)"]
+        L2[("quant/ folder per run")]
+        L1 --> L2
+    end
+
+    subgraph M["Optional step 'mbr'"]
+        M1["MbrLibraryBuilder: 1% FDR hits,<br/>observed RT -> new library<br/>libtransform/mbr.py"]
+        M2["Re-search all runs with MBR library<br/>and pass-1 tolerances"]
+        M1 --> M2
+    end
+
+    RL --> T1
+    RAW --> T1
+    TM -->|"new prediction"| P
+    RL --> L1
+    RAW --> L1
+    L2 --> M1
+    RAW --> M2
+
+    subgraph O["SearchPlanOutput.build (outputtransform/)"]
+        O1["Precursor table + stats"]
+        O2["Protein grouping<br/>grouping.py (heuristic / parsimony)"]
+        O3["Protein FDR<br/>protein_fdr.py (logistic regression)"]
+        O4["LFQ: varmodel_directlfq / directlfq / QuantSelect<br/>+ intensity-drift correction"]
+        O1 --> O2 --> O3 --> O4
+    end
+
+    L2 --> O1
+    M2 --> O1
+    O4 --> OUT1[/"precursors.parquet"/]
+    O4 --> OUT2[/"protein / peptide / precursor matrices"/]
+    M1 --> OUT3[/"speclib.mbr.hdf"/]
