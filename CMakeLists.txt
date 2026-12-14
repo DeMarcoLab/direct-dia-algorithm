@@ -23,6 +23,7 @@ set_target_properties(fastdia_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(fastdia_core STATIC
   src/library.cpp
   src/mzml.cpp
+  src/library_io.cpp
   src/scout.cpp
   src/run.cpp
   src/run_index.cpp
@@ -67,7 +68,7 @@ target_link_libraries(fastdia PRIVATE fastdia_core)
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
-                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp)
+                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()

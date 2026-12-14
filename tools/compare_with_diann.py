@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Run fastdia and DIA-NN on the same FASTA + runs and compare their outputs.
 
+Both tools search the SAME predicted library: the one tools/diann_library.py finds in the
+default folder (or generates with DIA-NN once, or imports, asking first). So the comparison
+is about the search engines, not about the predictors.
+
 Examples
   # run both tools, then compare
   python3 tools/compare_with_diann.py --fasta human.fasta --run a.mzML --run b.mzML \
-      --diann /path/to/diann --fastdia build/fastdia --out-dir cmp --threads 16
+      --diann /path/to/diann --fastdia build/fastdia --out-dir cmp --threads 16 [--scout-top 3]
 
   # compare reports you already have (no tool is run)
   python3 tools/compare_with_diann.py --fastdia-report cmp/fastdia/report.tsv \
@@ -28,24 +32,21 @@ import sys
 import time
 from collections import defaultdict
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import diann_library as dl  # noqa: E402
+
 Q = 0.01  # precursor q-value cut-off used for every comparison
 
 
 # ------------------------------------------------------------------ running the tools
 def same_settings_args(a):
-    """Search settings shared by both tools (keep these in sync with fastdia's defaults)."""
-    return dict(missed_cleavages=a.missed_cleavages, min_length=a.min_length, max_length=a.max_length,
-                min_charge=a.min_charge, max_charge=a.max_charge, min_mz=a.min_mz, max_mz=a.max_mz,
-                var_mods=a.var_mods)
+    """Search settings shared by both tools."""
+    return dl.settings_of(a)
 
 
-def fastdia_cmd(a, out_report):
-    s = same_settings_args(a)
-    cmd = [a.fastdia, "search", "--fasta", a.fasta, "--out", out_report, "--fdr", str(Q),
-           "--missed-cleavages", str(s["missed_cleavages"]), "--min-length", str(s["min_length"]),
-           "--max-length", str(s["max_length"]), "--min-charge", str(s["min_charge"]),
-           "--max-charge", str(s["max_charge"]), "--min-mz", str(s["min_mz"]), "--max-mz", str(s["max_mz"]),
-           "--var-mods", str(s["var_mods"])]
+def fastdia_cmd(a, out_report, fdlib):
+    cmd = [a.fastdia, "search", "--out", out_report, "--fdr", str(Q)] + dl.settings_flags(same_settings_args(a))
+    cmd += ["--lib", fdlib] if fdlib else ["--fasta", a.fasta]
     for r in a.run:
         cmd += ["--run", r]
     if a.threads:
@@ -55,24 +56,19 @@ def fastdia_cmd(a, out_report):
     return cmd
 
 
-def diann_cmd(a, out_report, out_dir):
-    """DIA-NN library-free search with settings matched to fastdia.
+def diann_cmd(a, out_report, out_dir, lib_source):
+    """DIA-NN with settings matched to fastdia and, when available, the same predicted library.
 
     fastdia: trypsin without cleavage before P, fixed carbamidomethyl C, variable Met oxidation,
     no N-terminal Met excision, no MBR. DIA-NN's own decoys and FDR are used as they are.
     """
     s = same_settings_args(a)
-    cmd = [a.diann, "--fasta", a.fasta, "--fasta-search", "--predictor", "--gen-spec-lib",
-           "--out", out_report, "--out-lib", os.path.join(out_dir, "predicted_lib.parquet"),
-           "--qvalue", str(Q), "--cut", "K*,R*,!*P",
-           "--missed-cleavages", str(s["missed_cleavages"]),
-           "--min-pep-len", str(s["min_length"]), "--max-pep-len", str(s["max_length"]),
-           "--min-pr-charge", str(s["min_charge"]), "--max-pr-charge", str(s["max_charge"]),
-           "--min-pr-mz", str(s["min_mz"]), "--max-pr-mz", str(s["max_mz"]),
-           "--fixed-mod", "UniMod:4,57.021464,C",
-           "--var-mods", str(s["var_mods"]), "--verbose", "1", "--temp", out_dir]
-    if s["var_mods"] > 0:
-        cmd += ["--var-mod", "UniMod:35,15.994915,M"]
+    cmd = [a.diann, "--out", out_report, "--qvalue", str(Q), "--verbose", "1", "--temp", out_dir]
+    if lib_source:
+        cmd += ["--lib", lib_source, "--fasta", a.fasta] + dl.diann_digest_flags(s)
+    else:
+        cmd += ["--fasta", a.fasta, "--fasta-search", "--predictor", "--gen-spec-lib",
+                "--out-lib", os.path.join(out_dir, "predicted_lib.parquet")] + dl.diann_digest_flags(s)
     runs = a.diann_run or a.run  # e.g. give DIA-NN the original .raw files
     for r in runs:
         cmd += ["--f", r]
@@ -295,21 +291,16 @@ def main():
     ap.add_argument("--diann-run", action="append", default=[],
                     help="give DIA-NN these files instead of --run (e.g. the original .raw files)")
     ap.add_argument("--fastdia", default="build/fastdia", help="fastdia executable")
-    ap.add_argument("--diann", help="DIA-NN executable (diann, diann-linux or DiaNN.exe)")
     ap.add_argument("--fastdia-report", help="use this fastdia report instead of running fastdia")
     ap.add_argument("--diann-report", help="use this DIA-NN report (.parquet or .tsv) instead of running DIA-NN")
     ap.add_argument("--out-dir", default="comparison")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--scout-top", type=int, default=0, help="run fastdia in scout-then-expand mode")
     ap.add_argument("--diann-extra", default="", help="extra DIA-NN options, quoted")
-    ap.add_argument("--missed-cleavages", type=int, default=1)
-    ap.add_argument("--min-length", type=int, default=7)
-    ap.add_argument("--max-length", type=int, default=30)
-    ap.add_argument("--min-charge", type=int, default=2)
-    ap.add_argument("--max-charge", type=int, default=3)
-    ap.add_argument("--min-mz", type=float, default=400)
-    ap.add_argument("--max-mz", type=float, default=1200)
-    ap.add_argument("--var-mods", type=int, default=1)
+    ap.add_argument("--stand-in", action="store_true",
+                    help="no predicted library: fastdia uses its stand-in predictor, DIA-NN predicts its own")
+    dl.add_library_args(ap)
+    dl.add_settings_args(ap)
     ap.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.self_test:
@@ -321,18 +312,23 @@ def main():
     if not fd_report or not dn_report:
         if not a.fasta or not a.run:
             ap.error("--fasta and --run are needed unless both reports are given")
+    fdlib = lib_source = None
+    if (not fd_report or not dn_report) and not a.stand_in:
+        fdlib = dl.resolve_library(a, a.fastdia)
+        lib_source = dl.library_source(fdlib)
+        print(f"library: fastdia {fdlib}; DIA-NN {lib_source or 'predicts its own'}", file=sys.stderr)
     if not fd_report:
         d = os.path.join(a.out_dir, "fastdia")
         os.makedirs(d, exist_ok=True)
         fd_report = os.path.join(d, "report.tsv")
-        times["fastdia"] = run_timed(fastdia_cmd(a, fd_report), os.path.join(d, "fastdia.log"))
+        times["fastdia"] = run_timed(fastdia_cmd(a, fd_report, fdlib), os.path.join(d, "fastdia.log"))
     if not dn_report:
         if not a.diann:
             ap.error("--diann (path to the DIA-NN executable) is needed unless --diann-report is given")
         d = os.path.join(a.out_dir, "diann")
         os.makedirs(d, exist_ok=True)
         dn_report = os.path.join(d, "report.parquet")
-        times["DIA-NN"] = run_timed(diann_cmd(a, dn_report, d), os.path.join(d, "diann.log"))
+        times["DIA-NN"] = run_timed(diann_cmd(a, dn_report, d, lib_source), os.path.join(d, "diann.log"))
         if not os.path.exists(dn_report) and os.path.exists(dn_report[:-8] + ".tsv"):
             dn_report = dn_report[:-8] + ".tsv"  # DIA-NN 1.x
     write_outputs(a.out_dir, read_fastdia(fd_report), read_diann(dn_report), times,

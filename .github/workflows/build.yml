@@ -30,3 +30,9 @@ jobs:
           $exe bench --proteins 500 --scout-top 3
       - name: Comparison wrapper self-test
         run: python tools/compare_with_diann.py --self-test
+      - name: Library workflow test (fake DIA-NN)
+        shell: bash
+        run: |
+          python -m pip install --quiet pandas pyarrow
+          exe=build/fastdia; [ -f build/Release/fastdia.exe ] && exe=build/Release/fastdia.exe
+          python tools/test_workflow.py $exe

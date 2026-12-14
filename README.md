@@ -25,7 +25,8 @@ comparison wrapper). Plan, status per step and benchmark: **[docs/architecture.m
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
-./build/fastdia search --fasta proteins.fasta --run run1.mzML --out report.tsv [--scout-top 3]
+# first run: finds (or makes once with DIA-NN) the predicted library, then searches
+python3 tools/fastdia_run.py --fasta proteins.fasta --run run1.mzML --diann /path/to/diann --scout-top 3
 ```
 
 No third-party libraries are required; OpenMP is used when the compiler provides it.

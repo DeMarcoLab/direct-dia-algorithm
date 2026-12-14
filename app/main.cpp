@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 
+#include "fastdia/library_io.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/scout.hpp"
@@ -25,13 +26,21 @@ namespace {
 const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
 
 usage:
-  fastdia search   --fasta FILE --run FILE.mzML [--run FILE2.mzML ...] [options]
+  fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
+  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [filters]
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
-  fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--protein-fraction F] [--present F]
+  fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
 
 simulation: --protein-fraction = share of proteins in the sample (default 1),
             --present = share of their precursors that elute (default 0.3)
   fastdia version | help
+
+library:
+  --lib FILE            predicted spectral library: a DIA-NN-style table (.tsv/.csv, e.g. a DIA-NN
+                        library converted to TSV, see docs/usage.md) or a fastdia .fdlib made by
+                        import-lib. Without --lib, the FASTA is digested and the built-in stand-in
+                        predictor is used (for testing only).
+  --out-lib FILE        import-lib: where to write the .fdlib (fast to load, decoys included)
 
 search / bench options:
   --out FILE            report (default report.tsv; one file for all runs)
@@ -62,7 +71,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -141,11 +150,52 @@ void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int 
   std::cerr << "  " << res_out.n_ids(0.01, lib_out) << " precursors at 1% FDR, search " << secs(t0) << " s\n";
 }
 
+bool ends_with(const std::string& s, const std::string& e) {
+  return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0;
+}
+
+// Library from --lib: .fdlib is loaded as is; a table is imported, decoys added, flattened.
+Library library_from_file(const std::string& path, const Args& a) {
+  const auto t0 = Clock::now();
+  if (ends_with(path, ".fdlib")) {
+    Library lib = load_library(path);
+    std::cerr << "library " << path << ": " << lib.n_targets() << " target precursors + decoys (" << secs(t0) << " s)\n";
+    return lib;
+  }
+  if (ends_with(path, ".speclib") || ends_with(path, ".parquet"))
+    throw std::runtime_error("fastdia reads libraries as TSV or .fdlib; convert " + path +
+                             " first with tools/fastdia_run.py (see docs/usage.md)");
+  const DigestParams dp = digest_params(a);
+  ImportParams ip;
+  ip.min_charge = dp.min_charge; ip.max_charge = dp.max_charge;
+  ip.min_mz = dp.min_mz; ip.max_mz = dp.max_mz; ip.max_var_mods = dp.max_var_mods;
+  ImportStats st;
+  Library lib = read_library_table(path, ip, &st);
+  std::cerr << "library " << path << ": " << st.rows << " rows, " << st.precursors << " precursors kept, "
+            << st.skipped_mods << " skipped (unsupported mods), " << st.skipped_filters << " outside charge/m/z/mod limits, "
+            << st.library_decoys << " library decoy rows ignored\n  columns used: " << st.columns << "\n";
+  add_decoys(lib, ip.fragments);
+  FlattenParams flat;
+  flat.top_k = std::stoi(get(a, "top-fragments", "12"));
+  flatten(lib, flat);
+  std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
+  return lib;
+}
+
+int import_cmd(const Args& a) {
+  if (!a.count("lib") || !a.count("out-lib")) throw std::runtime_error("import-lib needs --lib and --out-lib");
+  const Library lib = library_from_file(get(a, "lib", ""), a);
+  save_library(get(a, "out-lib", ""), lib);
+  std::cerr << "wrote " << get(a, "out-lib", "") << "\n";
+  return 0;
+}
+
 int search_cmd(const Args& a) {
   set_threads(a);
-  if (!a.count("fasta") || !a.count("run")) throw std::runtime_error("search needs --fasta and --run");
+  if ((!a.count("fasta") && !a.count("lib")) || !a.count("run"))
+    throw std::runtime_error("search needs --run and either --lib or --fasta");
   const auto t_all = Clock::now();
-  const Library lib = build_library(read_fasta(get(a, "fasta", "")), a);
+  const Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
   const SearchParams sp = search_params(a);
   const int scout_top = std::stoi(get(a, "scout-top", "0"));
   const std::string out = get(a, "out", "report.tsv");
@@ -214,6 +264,7 @@ int simulate_cmd(const Args& a) {
   RawRun raw = simulate_run(targets, sim, nullptr);
   raw.name = "synthetic";
   write_mzml(get(a, "out-mzml", ""), raw, true);
+  if (a.count("out-lib")) write_library_table(get(a, "out-lib", ""), targets);  // the 'true' predicted library
   std::ofstream f(get(a, "out-fasta", ""));
   for (const auto& p : proteome) {
     f << '>' << p.accession << '\n';
@@ -235,6 +286,7 @@ int main(int argc, char** argv) {
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);
     if (cmd == "simulate") return simulate_cmd(a);
+    if (cmd == "import-lib") return import_cmd(a);
     std::cerr << kUsage;
     return 2;
   } catch (const std::exception& e) {

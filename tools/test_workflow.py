@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""End-to-end test of the library workflow without a real DIA-NN.
+
+A fake 'diann' (this file, called with --fake-diann) answers the two DIA-NN calls the
+workflow makes: predicting a library from a FASTA (it copies the simulated 'true' library)
+and converting a library to .parquet. Needs pandas + pyarrow.
+
+  python3 tools/test_workflow.py build/fastdia
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def fake_diann(argv):
+    args = dict(zip(argv[::2], argv[1::2])) if False else {}
+    i = 0
+    flags = set()
+    while i < len(argv):
+        if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+            args[argv[i]] = argv[i + 1]
+            i += 2
+        else:
+            flags.add(argv[i])
+            i += 1
+    import pandas as pd
+    truth = os.environ["FAKE_DIANN_LIBRARY"]  # the simulated library, TSV
+    if "--fasta-search" in flags:  # predict: write <out-lib stem>.predicted.speclib
+        out = args["--out-lib"]
+        spec = out[: -len(".parquet")] + ".predicted.speclib"
+        shutil.copyfile(truth, spec)  # stands in for DIA-NN's binary format
+        return 0
+    if "--lib" in args and "--out-lib" in args:  # convert
+        pd.read_csv(args["--lib"], sep="\t").to_parquet(args["--out-lib"])
+        return 0
+    print("fake diann: unexpected call", argv, file=sys.stderr)
+    return 2
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--fake-diann":
+        sys.exit(fake_diann(sys.argv[2:]))
+    fastdia = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/fastdia")
+    d = tempfile.mkdtemp()
+    fasta, mzml, lib = (os.path.join(d, f) for f in ("syn.fasta", "syn.mzML", "truth.tsv"))
+    subprocess.check_call([fastdia, "simulate", "--proteins", "300", "--out-mzml", mzml, "--out-fasta", fasta,
+                           "--out-lib", lib])
+    fake = os.path.join(d, "diann.cmd" if os.name == "nt" else "diann")
+    with open(fake, "w") as f:
+        if os.name == "nt":
+            f.write(f'@"{sys.executable}" "{os.path.abspath(__file__)}" --fake-diann %*\n')
+        else:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.abspath(__file__)}" --fake-diann "$@"\n')
+    os.chmod(fake, 0o755)
+    env = dict(os.environ, FAKE_DIANN_LIBRARY=lib, FASTDIA_LIB_DIR=os.path.join(d, "libs"))
+    run = [sys.executable, os.path.join(HERE, "fastdia_run.py"), "--fasta", fasta, "--run", mzml,
+           "--fastdia", fastdia, "--diann", fake, "--yes"]
+
+    # 1. nothing in the library folder and --yes: must fail with a hint
+    p = subprocess.run(run + ["--out", os.path.join(d, "r0.tsv")], env=env, capture_output=True, text=True)
+    assert p.returncode != 0 and "--generate" in p.stderr, p.stderr
+    # 2. --generate: fake DIA-NN predicts, converts; fastdia imports and searches (scout top 3)
+    subprocess.check_call(run + ["--generate", "--scout-top", "3", "--out", os.path.join(d, "r1.tsv")], env=env)
+    libs = os.listdir(os.path.join(d, "libs"))
+    assert any(f.endswith(".fdlib") for f in libs) and any(f.endswith(".predicted.speclib") for f in libs), libs
+    # 3. second run finds the library in the default folder (no --generate, no DIA-NN call needed)
+    subprocess.check_call(run[:-3] + ["--yes", "--out", os.path.join(d, "r2.tsv")],
+                          env=dict(env, FAKE_DIANN_LIBRARY="/nonexistent"))
+    n = sum(1 for _ in open(os.path.join(d, "r2.tsv"))) - 1
+    assert n > 1000, n
+    # 4. import a .parquet given by the user into a fresh folder
+    import pandas as pd
+    pq = os.path.join(d, "user_lib.parquet")
+    pd.read_csv(lib, sep="\t").to_parquet(pq)
+    subprocess.check_call(run + ["--library", pq, "--out", os.path.join(d, "r3.tsv")],
+                          env=dict(env, FASTDIA_LIB_DIR=os.path.join(d, "libs2")))
+    print(f"workflow test passed ({n} precursors at 1% FDR with the imported library)")
+
+
+if __name__ == "__main__":
+    main()

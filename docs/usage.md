@@ -65,10 +65,53 @@ Bruker timsTOF `.d` is not supported yet.
 
 A UniProt FASTA works as is. Contaminants can be appended to the same file.
 
-## 4. Run a search
+## 4. The predicted library (once per FASTA and settings)
+
+fastdia does not predict spectra and retention times itself, and **nothing has to be trained**: it searches a
+library predicted once by DIA-NN's built-in, pre-trained deep-learning predictor. The library depends only on the
+FASTA and the digest settings, so it is made once and reused for every run and every experiment with that FASTA.
+
+`tools/fastdia_run.py` handles this for you:
 
 ```bash
-build/fastdia search --fasta human.fasta --run mzml/run1.mzML --run mzml/run2.mzML --out report.tsv --threads 16
+python3 tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --run mzml/run2.mzML \
+    --diann /path/to/diann --scout-top 3 --threads 16 --out report.tsv
+```
+
+1. It looks for the library in the **default folder**, `~/.fastdia/libraries` (or the folder in the
+   `FASTDIA_LIB_DIR` environment variable, or `--lib-dir`). Files are named
+   `<fasta name>.<key>.*`, where the key changes when the FASTA content or any digest setting changes.
+2. If it is not there, it asks:
+   - **generate it now with DIA-NN**: runs `diann --fasta human.fasta --fasta-search --predictor --gen-spec-lib`
+     with fastdia's digest settings (trypsin without cleavage before P, carbamidomethyl C, Met-ox) and keeps the
+     `.predicted.speclib`;
+   - **import a library you already have**: a DIA-NN `.predicted.speclib`, a `.parquet` library, or a `.tsv`
+     library. DIA-NN libraries next to the FASTA are offered in the list.
+3. The library is converted once: `.speclib` → `.parquet` (by DIA-NN) → `.tsv` → `.fdlib` (fastdia's own format,
+   decoys added, loads in seconds). The next run finds the `.fdlib` and starts searching immediately.
+4. Then it runs `fastdia search --lib <library>.fdlib ...`.
+
+Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`) or `--library FILE`, else
+it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
+library without searching.
+
+Converting `.parquet` needs `pip install pandas pyarrow`. DIA-NN is only needed to generate a library or to convert a
+`.speclib`; a `.tsv` or `.parquet` library can be imported without it.
+
+To use a library by hand: `fastdia import-lib --lib library.tsv --out-lib library.fdlib`, then
+`fastdia search --lib library.fdlib --run ...`. fastdia reads DIA-NN's column names (`Modified.Sequence`,
+`Precursor.Charge`, `RT`, `Protein.Ids`, `Product.Mz`, `Relative.Intensity`, `Fragment.Type`,
+`Fragment.Series.Number`, `Fragment.Charge`) and the older DIA-NN/Spectronaut names (`ModifiedPeptide`,
+`PrecursorCharge`, `Tr_recalibrated`, `ProductMz`, `LibraryIntensity`, ...). Modifications other than
+carbamidomethyl C and oxidised M are skipped and counted in the log.
+
+## 5. Run a search
+
+With the workflow script (recommended), see above. Directly:
+
+```bash
+build/fastdia search --lib ~/.fastdia/libraries/human.<key>.fdlib --run mzml/run1.mzML --out report.tsv --threads 16
+build/fastdia search --fasta human.fasta --run mzml/run1.mzML      # stand-in predictor: for testing only
 ```
 
 The log prints, per run, the calibration result (mass error, tolerances), the time of each step and the number of
@@ -78,7 +121,8 @@ precursors at 1 % FDR.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--fasta FILE` | required | protein database |
+| `--lib FILE` | | predicted library: `.fdlib`, or a DIA-NN-style `.tsv` (imported on the fly) |
+| `--fasta FILE` | | protein database; without `--lib` the stand-in predictor is used |
 | `--run FILE.mzML` | required | a run; repeat for more runs |
 | `--out FILE` | `report.tsv` | precursor report (all runs in one file) |
 | `--threads N` | all cores | worker threads |
@@ -116,7 +160,7 @@ proteins the scout found and how big the expanded search was.
 (modified sequence + charge, same as DIA-NN's `Precursor.Id`), `mz`, `decoy`, `proteins`, `rt_pred_norm`,
 `rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas).
 
-## 5. Compare with DIA-NN
+## 6. Compare with DIA-NN
 
 `tools/compare_with_diann.py` runs fastdia and DIA-NN on the same FASTA and runs, with matched settings, and
 compares the results. Python 3.8+ is enough; reading DIA-NN 2.x's `.parquet` report also needs
@@ -129,8 +173,11 @@ python3 tools/compare_with_diann.py \
     --threads 16 --out-dir comparison
 ```
 
-- DIA-NN is run library-free (`--fasta-search --predictor`) with the same digest, charges, m/z range and mods as
-  fastdia, Trypsin rule `K*,R*,!*P`, fixed carbamidomethyl C, Met-ox, and no MBR.
+- **Both tools search the same predicted library**, found or made as in section 4 (same prompts and options:
+  `--library`, `--generate`, `--lib-dir`, `--yes`). DIA-NN gets the original `.predicted.speclib`/`.parquet` with
+  `--lib`, fastdia gets the `.fdlib`. So the comparison measures the search engines, not the predictors.
+  `--stand-in` skips the library: fastdia then uses its stand-in predictor and DIA-NN predicts its own.
+- Same digest, charges, m/z range and mods in both, Trypsin rule `K*,R*,!*P`, fixed carbamidomethyl C, Met-ox, no MBR.
 - `--diann-run run1.raw --diann-run run2.raw` gives DIA-NN the original Thermo files instead of the mzML (DIA-NN
   reads .raw itself). Run names must match (`run1.raw` ↔ `run1.mzML`).
 - `--scout-top N` runs fastdia in scout mode.
@@ -150,7 +197,7 @@ Output in `--out-dir`:
 Both tools use their own decoys to estimate FDR, so the overlap is the main sanity check: precursors found by
 fastdia only, with RTs far from DIA-NN's, are the first place to look for false positives.
 
-## 6. Try it without data
+## 7. Try it without data
 
 ```bash
 build/fastdia bench --proteins 2000                    # simulate a run, search it, print timings
@@ -163,8 +210,8 @@ real-world sensitivity.
 
 ## Current limitations
 
-- **The predictor is a stand-in** (rule-based RT and fragment intensities). On real data fastdia will find far fewer
-  precursors than DIA-NN until a real predicted library is used. This is the next item in
-  [architecture.md](architecture.md).
+- Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
+  testing only. The import is tested with simulated data and a fake DIA-NN (`tools/test_workflow.py`), not yet with
+  a real DIA-NN binary: the first real run should check the import log (columns used, precursors skipped).
 - No MS1 scoring, no MBR, no protein inference or protein FDR, no cross-run normalisation yet.
 - Input: centroided mzML only (no Thermo .raw, Bruker .d, Sciex .wiff); the whole mzML is read into memory.
