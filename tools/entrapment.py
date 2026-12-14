@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Entrapment check of the false discovery rate (docs/goals.md R12).
+
+Entrapment = add proteins that cannot be in the sample to the FASTA, search, and count how
+many of them are reported. Following Wen et al. (Nature Methods 2025), with r = entrapment /
+original database size, the "combined" estimate of the false discovery proportion among
+reported precursors is
+
+    FDP ~= N_e * (1 + 1/r) / (N_t + N_e)
+
+where N_e = reported precursors that map only to entrapment proteins and N_t = the others.
+If it is clearly above the reported q-value cut-off (e.g. 1 %), FDR control is broken.
+
+1. Make the FASTA (shuffled copies of the original proteins, tryptic C-terminal K/R kept):
+     python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta [--ratio 1]
+2. Search with that FASTA as usual (the predicted library is made for it):
+     python3 tools/fastdia_run.py --fasta human_entrap.fasta --run a.mzML --scout-top 3 --out rep.tsv ...
+   (to check DIA-NN too, run tools/compare_with_diann.py with the same FASTA)
+3. Evaluate a fastdia or DIA-NN report:
+     python3 tools/entrapment.py evaluate --report rep.tsv [--ratio 1] [--q 0.01]
+"""
+import argparse
+import csv
+import os
+import random
+import sys
+
+PREFIX = "ENTRAP_"
+
+
+def read_fasta(path):
+    out, name, seq = [], None, []
+    with open(path) as f:
+        for line in f:
+            line = line.rstrip()
+            if line.startswith(">"):
+                if name is not None:
+                    out.append((name, "".join(seq)))
+                name, seq = line[1:], []
+            elif line:
+                seq.append(line)
+    if name is not None:
+        out.append((name, "".join(seq)))
+    return out
+
+
+def shuffle_tryptic(seq, rng):
+    """Shuffle residues inside each tryptic segment, keeping the cleavage residue (K/R) at its end."""
+    out, seg = [], []
+    for c in seq:
+        if c in "KR":
+            rng.shuffle(seg)
+            out += seg + [c]
+            seg = []
+        else:
+            seg.append(c)
+    rng.shuffle(seg)
+    return "".join(out + seg)
+
+
+def make(a):
+    prots = read_fasta(a.fasta)
+    rng = random.Random(a.seed)
+    with open(a.out, "w") as f:
+        for name, seq in prots:
+            f.write(f">{name}\n{seq}\n")
+        for k in range(a.ratio):
+            for name, seq in prots:
+                acc = name.split()[0]
+                f.write(f">{PREFIX}{k}_{acc} entrapment (shuffled)\n{shuffle_tryptic(seq, rng)}\n")
+    print(f"wrote {a.out}: {len(prots)} proteins + {a.ratio * len(prots)} entrapment proteins (r = {a.ratio})")
+
+
+def is_entrapment(proteins):
+    accs = [p for p in proteins.replace(",", ";").split(";") if p]
+    return bool(accs) and all(p.startswith(PREFIX) or p.split("|")[-1].startswith(PREFIX) for p in accs)
+
+
+def evaluate_rows(rows, r, q):
+    n_t = n_e = 0
+    for prot, qv in rows:
+        if qv > q:
+            continue
+        if is_entrapment(prot):
+            n_e += 1
+        else:
+            n_t += 1
+    fdp = n_e * (1 + 1 / r) / (n_t + n_e) if n_t + n_e else 0.0
+    return n_t, n_e, fdp
+
+
+def load_report(path):
+    if path.endswith(".parquet"):
+        import pandas as pd
+        d = pd.read_parquet(path)
+        if "Decoy" in d.columns:
+            d = d[d["Decoy"] == 0]
+        return list(zip(d["Protein.Ids"].astype(str), d["Q.Value"].astype(float)))
+    with open(path, newline="") as f:
+        rd = csv.DictReader(f, delimiter="\t")
+        rows = []
+        for x in rd:
+            if "qvalue" in x:  # fastdia
+                if x.get("decoy", "0") == "1":
+                    continue
+                rows.append((x["proteins"], float(x["qvalue"])))
+            else:  # DIA-NN tsv
+                rows.append((x["Protein.Ids"], float(x["Q.Value"])))
+        return rows
+
+
+def evaluate(a):
+    n_t, n_e, fdp = evaluate_rows(load_report(a.report), a.ratio, a.q)
+    print(f"{os.path.basename(a.report)}: {n_t + n_e} precursors at q <= {a.q}, {n_e} entrapment only")
+    print(f"estimated false discovery proportion (combined method, r = {a.ratio}): {100 * fdp:.2f} %"
+          f" (reported cut-off {100 * a.q:.2f} %)")
+    if fdp > 2 * a.q:
+        print("WARNING: more than twice the reported FDR; FDR control is not trustworthy here")
+        return 1
+    return 0
+
+
+def self_test():
+    rng = random.Random(1)
+    s = shuffle_tryptic("ABCDKEFGRHIJ", rng)
+    assert s[4] == "K" and s[8] == "R" and sorted(s) == sorted("ABCDKEFGRHIJ"), s
+    rows = [("P1", 0.001)] * 98 + [("ENTRAP_0_P2", 0.005)] + [("P3;ENTRAP_0_P4", 0.005)] + [("ENTRAP_0_P5", 0.5)]
+    n_t, n_e, fdp = evaluate_rows(rows, 1, 0.01)
+    assert (n_t, n_e) == (99, 1) and abs(fdp - 0.02) < 1e-12, (n_t, n_e, fdp)
+    print("self-test passed")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd")
+    m = sub.add_parser("make")
+    m.add_argument("--fasta", required=True)
+    m.add_argument("--out", required=True)
+    m.add_argument("--ratio", type=int, default=1, help="entrapment copies per original protein (r)")
+    m.add_argument("--seed", type=int, default=1)
+    e = sub.add_parser("evaluate")
+    e.add_argument("--report", required=True)
+    e.add_argument("--ratio", type=float, default=1.0)
+    e.add_argument("--q", type=float, default=0.01)
+    sub.add_parser("self-test")
+    a = ap.parse_args()
+    if a.cmd == "make":
+        make(a)
+    elif a.cmd == "evaluate":
+        sys.exit(evaluate(a))
+    elif a.cmd == "self-test":
+        self_test()
+    else:
+        ap.print_help()
+
+
+if __name__ == "__main__":
+    main()

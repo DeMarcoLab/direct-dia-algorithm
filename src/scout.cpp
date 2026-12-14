@@ -85,20 +85,39 @@ std::vector<int64_t> expand_rows(const Library& lib, const std::vector<uint8_t>&
   return rows;
 }
 
+int64_t mark_seen(const Library& sl, const RunResult& r, double protein_q, std::vector<uint8_t>& seen) {
+  std::vector<uint8_t> by_target(seen.size(), 0), by_decoy(seen.size(), 0);
+  for (int64_t i = 0; i < sl.size(); ++i) {
+    if (r.qvalue[i] > protein_q || sl.prot_stop[i] - sl.prot_start[i] != 1) continue;  // proteotypic only
+    (sl.decoy[i] ? by_decoy : by_target)[sl.prot_ids[sl.prot_start[i]]] = 1;
+  }
+  int64_t decoy_only = 0;
+  for (size_t k = 0; k < seen.size(); ++k) {
+    if (by_decoy[k] && !by_target[k] && !seen[k]) ++decoy_only;
+    seen[k] |= by_target[k] | by_decoy[k];
+  }
+  return decoy_only;
+}
+
+ScoutStage scout_stage(const Library& lib, const std::vector<int64_t>& rows, const DiaRun& run, const SearchParams& p) {
+  ScoutStage s;
+  s.scout_lib = subset(lib, rows);
+  s.result = search_run(s.scout_lib, run, p, &s.calibration);
+  return s;
+}
+
 ScoutResult scout_search(const Library& lib, const DiaRun& run, const SearchParams& p, const ScoutParams& sp) {
   using Clock = std::chrono::steady_clock;
   ScoutResult r;
   auto t0 = Clock::now();
-  r.scout_lib = subset(lib, scout_rows(lib, std::max(1, sp.top_n)));
-  r.scout = search_run(r.scout_lib, run, p, &r.calibration);
+  ScoutStage st = scout_stage(lib, scout_rows(lib, std::max(1, sp.top_n)), run, p);
+  r.scout_lib = std::move(st.scout_lib);
+  r.scout = std::move(st.result);
+  r.calibration = st.calibration;
   r.t_scout = std::chrono::duration<double>(Clock::now() - t0).count();
 
   std::vector<uint8_t> seen(lib.protein_names.size(), 0);
-  for (int64_t i = 0; i < r.scout_lib.size(); ++i) {
-    if (r.scout_lib.decoy[i] || r.scout.qvalue[i] > sp.protein_q) continue;
-    if (r.scout_lib.prot_stop[i] - r.scout_lib.prot_start[i] != 1) continue;  // proteotypic only
-    seen[r.scout_lib.prot_ids[r.scout_lib.prot_start[i]]] = 1;
-  }
+  r.n_seen_by_decoy = mark_seen(r.scout_lib, r.scout, sp.protein_q, seen);
   std::vector<uint8_t> has_peptide(lib.protein_names.size(), 0);
   for (uint32_t id : lib.prot_ids) has_peptide[id] = 1;
   for (size_t k = 0; k < seen.size(); ++k) { r.n_seen += seen[k]; r.n_proteins += has_peptide[k]; }

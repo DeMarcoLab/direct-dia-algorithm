@@ -49,6 +49,9 @@ search / bench options:
   --scout-top N         scout-then-expand: search the top N peptides per protein first,
                         then all peptides of the proteins found (N = 2, 3, 4, 5, ...).
                         0 or absent = normal search of the whole library.
+  --scout-q Q           scout gate: precursor q-value that marks a protein as seen (default 0.05).
+                        Targets and decoys pass the same gate; with several runs the seen
+                        proteins are pooled over all runs before the expand search.
   --missed-cleavages N  (default 1)       --min-length N / --max-length N  (7 / 30)
   --min-charge N        (default 2)       --max-charge N                   (3)
   --min-mz X            (default 400)     --max-mz X                       (1200)
@@ -71,7 +74,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -126,15 +129,17 @@ Library build_library(const std::vector<Protein>& proteins, const Args& a) {
 }
 
 // One run: normal search or scout-then-expand. Returns the library the result refers to.
-void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int scout_top, Library& lib_out,
-             RunResult& res_out) {
+void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int scout_top, double scout_q,
+             Library& lib_out, RunResult& res_out) {
   const auto t0 = Clock::now();
   if (scout_top > 0) {
     ScoutParams sc;
     sc.top_n = scout_top;
+    sc.protein_q = scout_q;
     ScoutResult r = scout_search(lib, run, sp, sc);
     std::cerr << "  scout (top " << scout_top << "/protein): " << r.scout_lib.n_targets() << " targets, "
-              << r.n_seen << " of " << r.n_proteins << " proteins seen (" << r.t_scout << " s)\n"
+              << r.n_seen << " of " << r.n_proteins << " proteins seen, " << r.n_seen_by_decoy
+              << " of them only through a decoy (" << r.t_scout << " s)\n"
               << "  expand: " << r.expand_lib.n_targets() << " targets (" << r.t_expand << " s)\n";
     lib_out = std::move(r.expand_lib);
     res_out = std::move(r.expand);
@@ -198,19 +203,21 @@ int search_cmd(const Args& a) {
   const Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
   const SearchParams sp = search_params(a);
   const int scout_top = std::stoi(get(a, "scout-top", "0"));
+  const double scout_q = std::stod(get(a, "scout-q", "0.05"));
   const std::string out = get(a, "out", "report.tsv");
-  std::ofstream(out).close();  // truncate; runs are appended below
-  bool first = true;
-  const auto runs = a.equal_range("run");
-  for (auto it = runs.first; it != runs.second; ++it) {
+  std::vector<std::string> runs;
+  for (auto it = a.equal_range("run").first; it != a.equal_range("run").second; ++it) runs.push_back(it->second);
+  auto load = [&](const std::string& path) {
     auto t0 = Clock::now();
-    const RawRun raw = read_run(it->second);
-    const DiaRun run = index_run(raw, IndexParams{});
+    const RawRun raw = read_run(path);
+    DiaRun run = index_run(raw, IndexParams{});
     std::cerr << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
               << run.n_cycles() << " cycles (read + index " << secs(t0) << " s)\n";
-    Library used;
-    RunResult r;
-    run_one(lib, run, sp, scout_top, used, r);
+    return run;
+  };
+  std::ofstream(out).close();  // truncate; runs are appended below
+  bool first = true;
+  auto append = [&](const Library& used, const DiaRun& run, const RunResult& r) {
     const std::string tmp = out + ".part";
     write_report(tmp, used, run, r, sp.report_fdr);
     std::ifstream in(tmp);
@@ -225,6 +232,47 @@ int search_cmd(const Args& a) {
     in.close();
     std::remove(tmp.c_str());
     first = false;
+  };
+
+  if (scout_top <= 0) {
+    for (const auto& path : runs) {
+      const DiaRun run = load(path);
+      Library used;
+      RunResult r;
+      run_one(lib, run, sp, 0, scout_q, used, r);
+      append(used, run, r);
+    }
+  } else {
+    // Scout every run and pool the seen proteins (same gate for targets and decoys, union over
+    // runs: docs/goals.md R10-R11). Then search the one expand library in every run, reusing that
+    // run's scout calibration. With one run the indexed run is kept; with several, runs are read again.
+    const auto rows = scout_rows(lib, scout_top);
+    std::vector<uint8_t> seen(lib.protein_names.size(), 0);
+    std::vector<Calibration> cals;
+    DiaRun kept;
+    int64_t decoy_only = 0;
+    for (const auto& path : runs) {
+      DiaRun run = load(path);
+      const auto t0 = Clock::now();
+      ScoutStage st = scout_stage(lib, rows, run, sp);
+      decoy_only += mark_seen(st.scout_lib, st.result, scout_q, seen);
+      cals.push_back(st.calibration);
+      std::cerr << "  scout (top " << scout_top << "/protein): " << st.scout_lib.n_targets() << " targets, "
+                << st.result.n_ids(scout_q, st.scout_lib) << " at q <= " << scout_q << " (" << secs(t0) << " s)\n";
+      if (runs.size() == 1) kept = std::move(run);
+    }
+    int64_t n_seen = 0;
+    for (uint8_t v : seen) n_seen += v;
+    const Library expand = subset(lib, expand_rows(lib, seen));
+    std::cerr << "seen proteins (all runs): " << n_seen << " of " << lib.protein_names.size() << ", " << decoy_only
+              << " only through a decoy; expand library: " << expand.n_targets() << " targets\n";
+    for (size_t k = 0; k < runs.size(); ++k) {
+      const DiaRun run = runs.size() == 1 ? std::move(kept) : load(runs[k]);
+      const auto t0 = Clock::now();
+      const RunResult r = search(expand, run, cals[k], sp);
+      std::cerr << "  expand: " << r.n_ids(0.01, expand) << " precursors at 1% FDR (" << secs(t0) << " s)\n";
+      append(expand, run, r);
+    }
   }
   std::cerr << "report: " << out << " (total " << secs(t_all) << " s)\n";
   return 0;
@@ -240,7 +288,11 @@ int bench(const Args& a) {
   const auto proteome = random_proteome(n_prot, 350, 11);
   Library targets = digest(proteome, digest_params(a));
   HeuristicPredictor().predict(targets, FragmentParams{});
-  const RawRun raw = simulate_run(targets, sim, nullptr);
+  std::vector<uint8_t> present;
+  const RawRun raw = simulate_run(targets, sim, &present);
+  std::set<std::string> truth;
+  for (int64_t i = 0; i < targets.size(); ++i)
+    if (present[i]) truth.insert(targets.sequence[i] + "/" + std::to_string(targets.charge[i]));
   std::cerr << "simulated run: " << raw.n_spectra() << " spectra, " << raw.mz.size() << " peaks (" << secs(t0) << " s)\n";
   const Library lib = build_library(proteome, a);
   t0 = Clock::now();
@@ -248,7 +300,16 @@ int bench(const Args& a) {
   std::cerr << "step 5 index: " << run.n_windows() << " windows x " << run.n_cycles() << " cycles (" << secs(t0) << " s)\n";
   Library used;
   RunResult r;
-  run_one(lib, run, search_params(a), std::stoi(get(a, "scout-top", "0")), used, r);
+  run_one(lib, run, search_params(a), std::stoi(get(a, "scout-top", "0")), std::stod(get(a, "scout-q", "0.05")), used, r);
+  // Ground truth is known here: the real false-target rate among reported targets (docs/goals.md R12).
+  int64_t ids = 0, wrong = 0;
+  for (int64_t i = 0; i < used.size(); ++i) {
+    if (used.decoy[i] || r.qvalue[i] > 0.01) continue;
+    ++ids;
+    wrong += !truth.count(used.sequence[i] + "/" + std::to_string(used.charge[i]));
+  }
+  std::cerr << "true false-target rate at 1% FDR: " << (ids ? 100.0 * wrong / ids : 0.0) << " % (" << wrong << " of "
+            << ids << " not in the simulated sample)\n";
   return 0;
 }
 

@@ -128,6 +128,7 @@ precursors at 1 % FDR.
 | `--threads N` | all cores | worker threads |
 | `--fdr Q` | 0.01 | precursor q-value cut-off of the report |
 | `--scout-top N` | off | **scout-then-expand search**, see below |
+| `--scout-q Q` | 0.05 | scout gate (precursor q-value that lets a protein into the expand search) |
 | `--missed-cleavages N` | 1 | trypsin (K/R, not before P) |
 | `--min-length N`, `--max-length N` | 7, 30 | peptide length |
 | `--min-charge N`, `--max-charge N` | 2, 3 | precursor charge |
@@ -149,7 +150,9 @@ The idea in [proposal-protein-guided-search.md](proposal-protein-guided-search.m
 build/fastdia search --fasta human.fasta --run run1.mzML --scout-top 3 --out report_scout3.tsv
 ```
 
-N can be 1, 2, 3, 4, 5 or any number. Smaller N is faster but misses more proteins; the
+N can be 1, 2, 3, 4, 5 or any number. The gate is symmetric: a protein enters the expand search when any of its scout
+precursors passes `--scout-q` (default 5 %), **target or decoy**, so decoys keep mirroring false targets. With several
+`--run` files, every run is scouted first and the expand library is the union of proteins seen in any run. Smaller N is faster but misses more proteins; the
 [feasibility test](../feasibility/README.md) on public DIA-NN reports suggests 3 to 5. Peptides are ranked by the
 same hand-made rules as that test (no missed cleavage, no Met, length near 13, ...). The log reports how many
 proteins the scout found and how big the expanded search was.
@@ -197,10 +200,24 @@ Output in `--out-dir`:
 Both tools use their own decoys to estimate FDR, so the overlap is the main sanity check: precursors found by
 fastdia only, with RTs far from DIA-NN's, are the first place to look for false positives.
 
-## 7. Try it without data
+## 7. Check the FDR with entrapment
+
+Before trusting a mode that affects FDR (for example the scout), add proteins that cannot be in the sample and count
+how many are reported (docs/goals.md R12):
 
 ```bash
-build/fastdia bench --proteins 2000                    # simulate a run, search it, print timings
+python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta          # + shuffled copies, r = 1
+python3 tools/fastdia_run.py --fasta human_entrap.fasta --run run1.mzML --scout-top 3 --out rep.tsv --diann ...
+python3 tools/entrapment.py evaluate --report rep.tsv                                  # also takes a DIA-NN report
+```
+
+`evaluate` prints the estimated false discovery proportion (Wen et al., Nat Methods 2025, combined method) and warns
+when it is more than twice the reported cut-off. The entrapment FASTA gets its own predicted library.
+
+## 8. Try it without data
+
+```bash
+build/fastdia bench --proteins 2000                    # simulate a run, search it, print timings and the real false rate
 build/fastdia bench --proteins 2000 --scout-top 3      # same with scout-then-expand
 build/fastdia simulate --proteins 500 --out-mzml syn.mzML --out-fasta syn.fasta   # write a synthetic mzML
 ```

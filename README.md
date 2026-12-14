@@ -19,7 +19,8 @@ step can be expanded into a detailed spec later.
 ## fastdia: the engine (C++)
 
 This repository also holds **fastdia**, a from-scratch C++17 implementation of the pipeline below, built
-step by step. **Install and run: [docs/usage.md](docs/usage.md)** (incl. Thermo .raw → mzML and the DIA-NN
+step by step. **Goals and rules every change is checked against: [docs/goals.md](docs/goals.md)**
+(latest audit: [docs/audit.md](docs/audit.md)). **Install and run: [docs/usage.md](docs/usage.md)** (incl. Thermo .raw → mzML and the DIA-NN
 comparison wrapper). Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
 
 ```bash

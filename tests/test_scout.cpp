@@ -62,3 +62,25 @@ TEST(scout_search_end_to_end) {
   CHECK(r.expand_lib.size() < lib.size() * 0.6);
   CHECK(ids_scout > ids_full * 0.9);
 }
+
+TEST(scout_gate_is_symmetric) {
+  // two proteins; protein 0 passes only through its decoy, protein 1 through its target
+  Library l;
+  l.protein_names = {"A", "B"};
+  for (int i = 0; i < 4; ++i) {
+    l.sequence.push_back("PEPTIDEK"); l.charge.push_back(2); l.mz.push_back(500); l.rt.push_back(0.5f);
+    l.decoy.push_back(i % 2); l.pair.push_back(i ^ 1);
+    l.prot_start.push_back(static_cast<int64_t>(l.prot_ids.size()));
+    l.prot_ids.push_back(static_cast<uint32_t>(i / 2));
+    l.prot_stop.push_back(static_cast<int64_t>(l.prot_ids.size()));
+    l.frag_start.push_back(0); l.frag_stop.push_back(0);
+  }
+  RunResult r;
+  r.qvalue = {0.5f, 0.01f, 0.02f, 0.5f};  // rows: A target, A decoy, B target, B decoy
+  std::vector<uint8_t> seen(2, 0);
+  const int64_t decoy_only = mark_seen(l, r, 0.05, seen);
+  CHECK(seen[0] == 1 && seen[1] == 1);
+  CHECK(decoy_only == 1);
+  const auto rows = expand_rows(l, seen);
+  CHECK(rows.size() == 4);  // both proteins enter with their targets and decoys
+}

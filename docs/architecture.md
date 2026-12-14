@@ -41,7 +41,7 @@ ctest --test-dir build -C Release --output-on-failure
 | 8 Scoring | `src/scoring.cpp` | **Fresh kernel**: 12 features (co-elution, spectral angle, mass error, RT error, matched fraction, hyperscore, ...). |
 | 9 FDR | `src/fdr.cpp`, `compete` in `src/pipeline.cpp` | Semi-supervised iterative LDA, best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again. |
 | 10 Quant | `src/pipeline.cpp` `search` | First version: sum of the 3 largest fragment areas. |
-| Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test), then all peptides of proteins seen. |
+| Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test); symmetric target/decoy gate at `--scout-q` 5 %; union of seen proteins over runs; then all peptides of proteins seen. |
 | 11-13 MBR, proteins, LFQ | `include/fastdia/pipeline.hpp` (interfaces described) | Planned. |
 
 The data passed between steps is plain structure-of-arrays (`Library`, `RawRun`, `DiaRun`, `Queries`,
@@ -76,18 +76,17 @@ Benchmark `fastdia bench --proteins 8000` (1.42 M precursors incl. decoys, 32 wi
 ### Scout-then-expand on synthetic data
 
 `fastdia bench --proteins 8000 --protein-fraction 0.4 --present 0.5 --scout-top N` (708 k target precursors,
-40 % of proteins in the sample, 4 cores). Search time excludes library building and indexing.
+40 % of proteins in the sample, 4 cores). Search time excludes library building and indexing. "Real false rate" is
+measured against the simulation's ground truth.
 
-| mode | scout targets | proteins seen | expand targets | precursors at 1 % FDR | search time |
+| mode | proteins seen (via decoy only) | expand targets | precursors at 1 % FDR | real false rate | search time |
 |---|---|---|---|---|---|
-| full library | - | - | 708 k | 133.6 k | 19.0 s |
-| `--scout-top 2` | 28 k | 2,881 | 255 k | 120.2 k (90 %) | 10.1 s |
-| `--scout-top 3` | 41 k | 3,170 | 280 k | 131.4 k (98 %) | 11.2 s |
-| `--scout-top 5` | 67 k | 3,326 | 293 k | 135.7 k (102 %) | 12.1 s |
+| full library | - | 708 k | 133.6 k | 1.50 % | 19.4 s |
+| `--scout-top 3` | 3,622 (206) | 319 k | 133.0 k (99.5 %) | 1.37 % | 11.9 s |
+| `--scout-top 5` | 3,956 (321) | 349 k | 135.9 k (102 %) | 1.48 % | 13.0 s |
 
-Top 5 reporting *more* than the full search is the subset-search FDR effect named in the proposal: a smaller
-library with only the seen proteins' decoys makes the decoy-based FDR estimate easier to pass. It has to be
-checked with an entrapment test or against DIA-NN before the scout mode is trusted.
+With the symmetric gate the scout's real false rate is no higher than the full search's. The full search is itself
+above the nominal 1 % (goals.md G2, see [audit.md](audit.md)); MS1 features are the planned fix.
 
 ## Next steps, in order
 

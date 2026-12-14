@@ -29,7 +29,9 @@ jobs:
           $exe bench --proteins 500
           $exe bench --proteins 500 --scout-top 3
       - name: Comparison wrapper self-test
-        run: python tools/compare_with_diann.py --self-test
+        run: |
+          python tools/compare_with_diann.py --self-test
+          python tools/entrapment.py self-test
       - name: Library workflow test (fake DIA-NN)
         shell: bash
         run: |

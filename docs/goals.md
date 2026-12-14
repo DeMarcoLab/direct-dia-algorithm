@@ -1,0 +1,74 @@
+# Goals and rules (single source of truth)
+
+Every change to this repository is checked against this page (see the PR checklist in
+`.github/pull_request_template.md`). If a change needs to break a rule, change this page first, in the same
+PR, and say why. Decisions are Alex's unless marked otherwise; dates are when they were made.
+
+## Goal
+
+**G1. The fastest library-free (direct-DIA, FASTA-only) search we can build**, as an alternative to DIA-NN,
+whose engine is closed. (2026-12-14)
+
+**G2. Results must stay trustworthy while getting faster.** Speed never comes from loosening FDR control:
+reported q-values must mean what they say, and every speed-up is validated against DIA-NN on the same data.
+(Follows from G1 and the validation rules below.)
+
+## Rules
+
+### Language, build and portability
+
+- **R1. All C++, one binary** (`fastdia`). C++17, CMake. (2026-12-14, Alex chose this over Python + C++.)
+- **R2. Compiles easily on any machine.** Linux, macOS and Windows with a stock compiler; no required third-party
+  libraries (small permissively licensed code may be vendored in `third_party/`); optional speed-ups (OpenMP,
+  `-march=native`) must fall back cleanly. CI builds and tests on all three systems. (2026-12-14: "as long as we
+  can compile it easily on any machine. consider portability and environment".)
+- **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN, converting its
+  `.parquet` library and comparing reports are done by Python scripts in `tools/`, because they orchestrate
+  another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
+  [pipeline.md](pipeline.md)) runs in the C++ binary. *(Engineering decision, 2026-12-14; flagged to Alex for
+  confirmation, see "Open decisions".)*
+
+### Reuse and licensing
+
+- **R4. Keep what exists and works; write the slow parts fresh.** Candidate selection and scoring (the hotspots in
+  [hotspots.md](hotspots.md)) are written from scratch for speed. (2026-12-14)
+- **R5. AlphaDIA (Apache-2.0) may be reused or ported, with attribution** in `NOTICE` and in the header of every
+  file that contains ported code. (2026-12-14)
+- **R6. Never copy DIA-NN code.** Its repository is "all rights reserved" and the engine is not public; only methods
+  described in its papers and documentation are reimplemented, and each is cited. (2026-12-14)
+
+### Predicted library
+
+- **R7. No predictor of our own, no training.** Spectra, RT (and IM) come from a library predicted once by DIA-NN's
+  pre-trained predictor and imported into fastdia. (2026-12-14)
+- **R8. One library per FASTA + settings, in a default location** (`~/.fastdia/libraries` or `$FASTDIA_LIB_DIR`).
+  The workflow looks there first; if the library is missing it **asks** whether to generate it with DIA-NN or to
+  import an existing one, and never silently searches without it. (2026-12-14)
+
+### Search strategy and FDR
+
+- **R9. Scout-then-expand search with `--scout-top N`**, N = 2, 3, 4, 5 or any n, as described in
+  [proposal-protein-guided-search.md](proposal-protein-guided-search.md). (2026-12-14)
+- **R10. Symmetric decoy gating in the scout.** Decoy proteins go through the same scout gate as target proteins,
+  and whatever passes the gate enters the expand search with its target/decoy partners, so the decoys keep
+  mirroring false targets (Jeong, Kim & Bandeira 2012). (Proposal, 2026-12-14)
+- **R11. Lenient scout gate, final FDR only in the expand stage** (proposal: scout q-value 5-10 %), and seen proteins
+  are the **union across all runs** before expanding. (Proposal, 2026-12-14)
+- **R12. Entrapment checks.** No FDR-relevant mode (scout, new scores, new classifiers) is trusted until an
+  entrapment experiment (foreign proteome added to the FASTA; Wen et al., Nat Methods 2025) shows the reported 1 %
+  is close to the real false rate. (Proposal, 2026-12-14)
+
+### Validation
+
+- **R13. Keep the DIA-NN comparison** (`tools/compare_with_diann.py`): same input files, same predicted library,
+  matched settings; it reports run time, IDs, overlap, RT and quantity agreement. (2026-12-14)
+- **R14. Input: Thermo data through mzML** (ThermoRawFileParser or msconvert) until a native reader is worth it.
+  (2026-12-14)
+- **R15. Installation and usage are documented** in [usage.md](usage.md) and kept in step with the CLI. (2026-12-14)
+
+## Open decisions
+
+| # | Question | Default until Alex decides |
+|---|---|---|
+| D1 | Are Python helper scripts acceptable next to the C++ binary (R3)? The alternative is porting them to C++, which needs a Parquet library (Apache Arrow) and breaks R2. | Keep them in Python. |
+| D2 | Which entrapment proteome and size ratio to use for R12 (e.g. Arabidopsis or a shuffled human proteome, 1:1)? | Shuffled target proteome, 1:1, made by `tools/entrapment.py`. |
