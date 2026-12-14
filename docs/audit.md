@@ -4,15 +4,15 @@ Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
 ## 2026-12-14 (branch of PR 3, after the library-import commit)
 
-Result: **5 deviations found. 4 are fixed in this PR, 1 needs work (engine FDR), and 2 need a decision from Alex.**
+Result: **5 deviations found. 4 are fixed in this PR, 1 needs work (engine FDR).** Alex confirmed R3 (Python helpers) the same day.
 
 | Rule | Status | Evidence |
 |---|---|---|
 | G1 speed | OK | Selection and scoring are new C++ kernels; synthetic 708 k-target search 19 s full, 12 s with `--scout-top 3` (4 cores). |
 | **G2 trustworthy FDR** | **Deviation, open** | On synthetic data the engine's real false rate at a reported 1 % is **1.5 %** (`fastdia bench`, ground truth known). An entrapment check (1,000 proteins + 1,000 shuffled entrapment proteins) estimates **2.2 %** for the full search. Main cause seen so far: Met / Met-ox forms of the same peptide sharing fragments, with no MS1 score to separate them (architecture.md). Fix planned: MS1 features, then re-check with `tools/entrapment.py`. |
 | R1 all C++, one binary | OK | `fastdia` holds steps 1-10; no Python in the search path. |
-| R2 builds anywhere | OK (macOS pending) | CI green on Linux and Windows for this branch. The macOS jobs were **cancelled by GitHub** ("not acquired by runner", capacity), not failed; the last macOS run that started (PR 2) passed. Re-checked on the next push. No required dependencies; miniz vendored (MIT). |
-| R3 helper scripts | **Needs Alex** (D1) | `tools/*.py` drive DIA-NN, convert `.parquet`, compare and run entrapment. The search is C++ only. |
+| R2 builds anywhere | OK | CI green on Linux, macOS and Windows for this branch (incl. the library workflow test with a fake DIA-NN). No required dependencies; miniz vendored (MIT). |
+| R3 helper scripts | OK (confirmed by Alex) | `tools/*.py` drive DIA-NN, convert `.parquet`, compare and run entrapment. The search is C++ only. |
 | R4 slow parts fresh | OK | `src/selection.cpp`, `src/scoring.cpp` written from scratch. |
 | R5 AlphaDIA attribution | OK | No AlphaDIA code ported yet; `NOTICE` lists AlphaDIA as design reference. |
 | R6 no DIA-NN code | OK | Only the published decoy scheme (`src/library.cpp`, cites Demichev 2020); DIA-NN is called as an external program and never copied. |

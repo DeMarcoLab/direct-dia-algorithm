@@ -25,8 +25,7 @@ reported q-values must mean what they say, and every speed-up is validated again
 - **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN, converting its
   `.parquet` library and comparing reports are done by Python scripts in `tools/`, because they orchestrate
   another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
-  [pipeline.md](pipeline.md)) runs in the C++ binary. *(Engineering decision, 2026-12-14; flagged to Alex for
-  confirmation, see "Open decisions".)*
+  [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.)
 
 ### Reuse and licensing
 
@@ -70,5 +69,4 @@ reported q-values must mean what they say, and every speed-up is validated again
 
 | # | Question | Default until Alex decides |
 |---|---|---|
-| D1 | Are Python helper scripts acceptable next to the C++ binary (R3)? The alternative is porting them to C++, which needs a Parquet library (Apache Arrow) and breaks R2. | Keep them in Python. |
-| D2 | Which entrapment proteome and size ratio to use for R12 (e.g. Arabidopsis or a shuffled human proteome, 1:1)? | Shuffled target proteome, 1:1, made by `tools/entrapment.py`. |
+| D1 | Which entrapment proteome and size ratio to use for R12 (e.g. Arabidopsis or a shuffled human proteome, 1:1)? | Shuffled target proteome, 1:1, made by `tools/entrapment.py`. |
