@@ -1,0 +1,117 @@
+// Steps 1-4: the search space. A Library is a flat, structure-of-arrays table of
+// precursors and their fragments; every later step reads it by row index.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fastdia {
+
+// Residues: the 20 standard amino acids in upper case. Modified residues get their own
+// letter so that one char == one residue everywhere:
+//   'm' = oxidised methionine (M + 15.9949)
+// Cysteine 'C' is always carbamidomethylated (fixed mod, + 57.0215).
+double residue_mass(char aa);  // returns < 0 for unknown residues
+
+struct Protein {
+  std::string accession;
+  std::string sequence;
+};
+
+struct Library {
+  // --- precursors (one row each) ---
+  std::vector<std::string> sequence;  // modified sequence, see residue_mass
+  std::vector<int8_t> charge;
+  std::vector<double> mz;
+  std::vector<float> rt;              // predicted, normalised to [0, 1] of the gradient
+  std::vector<uint8_t> decoy;         // 1 = decoy
+  std::vector<int64_t> pair;          // row of the target/decoy partner, -1 if none
+  std::vector<int64_t> prot_start;    // proteins of row i: prot_ids[prot_start[i] .. prot_stop[i])
+  std::vector<int64_t> prot_stop;
+  std::vector<uint32_t> prot_ids;     // index into protein_names
+  std::vector<std::string> protein_names;
+
+  // --- fragments of row i: [frag_start[i], frag_stop[i]) ---
+  std::vector<int64_t> frag_start;
+  std::vector<int64_t> frag_stop;
+  std::vector<float> frag_mz;
+  std::vector<float> frag_int;        // relative, highest = 1 after step 4
+  std::vector<uint8_t> frag_type;     // 'b' or 'y'
+  std::vector<uint8_t> frag_num;      // ion number (b3 = 3)
+  std::vector<uint8_t> frag_charge;
+
+  int64_t size() const { return static_cast<int64_t>(mz.size()); }
+  int64_t n_targets() const;
+  void check() const;  // throws std::logic_error if arrays are inconsistent
+};
+
+// ---- Step 1: in-silico digestion -------------------------------------------------
+struct DigestParams {
+  int missed_cleavages = 1;
+  int min_length = 7;
+  int max_length = 30;
+  int min_charge = 2;
+  int max_charge = 3;
+  double min_mz = 400.0;
+  double max_mz = 1200.0;
+  int max_var_mods = 1;      // oxidised Met
+  bool cut_before_p = false; // trypsin rule: no cleavage before P unless true
+};
+
+std::vector<Protein> read_fasta(const std::string& path);
+std::vector<Protein> parse_fasta(const std::string& text);
+
+// Produces target precursors only, with empty rt/fragments (filled by step 2).
+Library digest(const std::vector<Protein>& proteins, const DigestParams& p);
+
+double precursor_mz(const std::string& seq, int charge);
+
+// ---- Step 2: prediction ------------------------------------------------------------
+// A Predictor fills rt and the fragment table. The built-in HeuristicPredictor is a
+// stand-in so the pipeline runs end to end; it is meant to be replaced by a real
+// deep-learning predictor or by importing a predicted library (see docs/architecture.md).
+struct FragmentParams {
+  double min_mz = 200.0;
+  double max_mz = 1800.0;
+  int min_ion_number = 3;    // drop b1/b2/y1/y2, as both DIA-NN and AlphaDIA do
+  int max_fragment_charge = 2;
+};
+
+class Predictor {
+ public:
+  virtual ~Predictor() = default;
+  virtual void predict(Library& lib, const FragmentParams& fp) const = 0;
+};
+
+class HeuristicPredictor : public Predictor {
+ public:
+  void predict(Library& lib, const FragmentParams& fp) const override;
+};
+
+// Theoretical b/y ions for one sequence (no intensities), used by steps 2 and 3.
+void fragment_ions(const std::string& seq, int precursor_charge, const FragmentParams& fp,
+                   std::vector<float>& mz, std::vector<uint8_t>& type, std::vector<uint8_t>& num,
+                   std::vector<uint8_t>& charge);
+
+// ---- Step 3: decoys -------------------------------------------------------------------
+// One decoy per target, by the residue-mutation scheme described for DIA-NN
+// (Demichev et al., Nat Methods 2020): the 2nd and the 2nd-to-last residues are swapped
+// using GAVLIFMPWSCTYHKRQEND -> LLLVVLLLLTSSSSLLNDQE. The decoy keeps the target's RT and
+// fragment intensities, and gets recomputed precursor and fragment m/z.
+std::string mutate_decoy(const std::string& target);
+void add_decoys(Library& lib, const FragmentParams& fp);
+
+// ---- Step 4: flatten + index ------------------------------------------------------------
+struct FlattenParams {
+  int top_k = 12;
+  float min_rel_intensity = 0.01f;
+};
+// Sorts fragments of every precursor by intensity (highest first), keeps the top k,
+// normalises them to max 1 and sorts precursors by m/z (pairs are re-linked).
+void flatten(Library& lib, const FlattenParams& p);
+
+// Keeps only the given rows (in the given order); fixes up pair links (-1 if the
+// partner is dropped). Used for calibration subsets and the scout/expand proposal.
+Library subset(const Library& lib, const std::vector<int64_t>& rows);
+
+}  // namespace fastdia
