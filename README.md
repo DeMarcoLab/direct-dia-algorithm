@@ -54,6 +54,7 @@ Full step-by-step description: **[docs/pipeline.md](docs/pipeline.md)**
 Where the time goes and what to make faster: **[docs/hotspots.md](docs/hotspots.md)**
 DIA-NN vs AlphaDIA side by side: **[docs/differences.md](docs/differences.md)**
 Sources and pinned commits: **[docs/sources.md](docs/sources.md)**
+Proposal: protein-guided two-stage search: **[docs/proposal-protein-guided-search.md](docs/proposal-protein-guided-search.md)**
 
 ## The core idea in five sentences
 
