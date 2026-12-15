@@ -31,6 +31,10 @@ ctest --test-dir build --output-on-failure
 python3 tools/fastdia_run.py --fasta proteins.fasta --run run1.mzML --diann /path/to/diann --scout-top 3
 ```
 
+The scout-then-expand search can also run with **DIA-NN alone** (no fastdia): `tools/diann_scout.py` makes DIA-NN
+search the top N peptides per protein first, then every peptide of the proteins it found
+([docs/usage.md](docs/usage.md) section 9).
+
 The engine needs no third-party libraries; OpenMP is used when the compiler provides it. The conda environment
 ([environment.yml](environment.yml)) is optional for the engine but gives the Python helpers everything they import.
 Without conda, see [docs/usage.md](docs/usage.md) section 1, option B.

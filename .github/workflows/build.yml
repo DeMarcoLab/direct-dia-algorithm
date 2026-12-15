@@ -47,6 +47,7 @@ jobs:
         run: |
           python tools/compare_with_diann.py --self-test
           python tools/entrapment.py self-test
+          python tools/diann_scout.py --self-test
       - name: Library workflow test (fake DIA-NN)
         shell: bash
         run: |
@@ -124,6 +125,8 @@ jobs:
         run: python tools/compare_with_diann.py --self-test
       - name: Entrapment self-test
         run: python tools/entrapment.py self-test
+      - name: DIA-NN-only scout self-test (fake DIA-NN)
+        run: python tools/diann_scout.py --self-test
       - name: Library workflow test (fake DIA-NN)
         run: python tools/test_workflow.py build/fastdia
       - name: Feasibility script imports

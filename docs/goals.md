@@ -13,6 +13,10 @@ whose engine is closed. (2026-12-14)
 reported q-values must mean what they say, and every speed-up is validated against DIA-NN on the same data.
 (Follows from G1 and the validation rules below.)
 
+**G3. Speed up DIA-NN itself with the scout-then-expand search**, as a DIA-NN-only workflow
+(`tools/diann_scout.py`) next to fastdia, with the same scout ranking and the same FDR rules (R9-R12). (2026-12-15,
+Alex: "can we also do the speedup by only running DIA-NN with the scouting approach?")
+
 ## Rules
 
 ### Language, build and portability
@@ -24,8 +28,9 @@ reported q-values must mean what they say, and every speed-up is validated again
   plus the oldest supported toolchain (GCC 9, CMake 3.16) and a build without OpenMP; the build downloads nothing.
   Requirements and minimum versions are listed in [usage.md](usage.md) §1. (2026-12-14: "as long as we
   can compile it easily on any machine. consider portability and environment".)
-- **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN, converting its
-  `.parquet` library and comparing reports are done by Python scripts in `tools/`, because they orchestrate
+- **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN (including the DIA-NN-only
+  scout search of G3, where DIA-NN does the searching), converting its `.parquet` library and comparing reports are
+  done by Python scripts in `tools/`, because they orchestrate
   another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
   [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.)
 
@@ -54,6 +59,8 @@ reported q-values must mean what they say, and every speed-up is validated again
 
 - **R9. Scout-then-expand search with `--scout-top N`**, N = 2, 3, 4, 5 or any n, as described in
   [proposal-protein-guided-search.md](proposal-protein-guided-search.md). (2026-12-14)
+  The DIA-NN-only version (G3) ranks peptides with the same rules, checked by a shared test list, and limits DIA-NN
+  with its own `--fasta-filter` (or a filtered predicted library), never with a FASTA of peptides. (2026-12-15)
 - **R10. Symmetric decoy gating in the scout.** Decoy proteins go through the same scout gate as target proteins,
   and whatever passes the gate enters the expand search with its target/decoy partners, so the decoys keep
   mirroring false targets (Jeong, Kim & Bandeira 2012). (Proposal, 2026-12-14)

@@ -337,6 +337,72 @@ build/fastdia simulate --proteins 500 --out-mzml syn.mzML --out-fasta syn.fasta 
 The synthetic data come from a random proteome and fastdia's stand-in predictor, so they test the program, not its
 real-world sensitivity.
 
+## 9. Scout-then-expand with DIA-NN only (no fastdia)
+
+`tools/diann_scout.py` runs the same scout-then-expand idea with **DIA-NN as the search engine**: two ordinary
+DIA-NN runs, no fastdia binary. It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested so far only
+with a fake DIA-NN, see below) and, for `.parquet` reports, pandas + pyarrow from `environment.yml`.
+
+```bash
+python3 tools/diann_scout.py --diann /path/to/diann --fasta human.fasta \
+    --run run1.raw --run run2.raw --scout-top 3 --threads 16 --out-dir scout_out --compare-full
+```
+
+What it does:
+
+1. **Digest and rank** (Python, seconds): the FASTA is digested with the same rules as DIA-NN gets
+   (`K*,R*,!*P`, settings from section 4) and every protein's proteotypic peptides are ranked with the same
+   detectability rules as `fastdia --scout-top N`. A unit test in each language checks that both pick the same
+   peptides. `--scores file.tsv` (peptide, score) replaces the rules with any ranking, for example a model trained on
+   your own past runs (see the [feasibility test](../feasibility/README.md)).
+2. **Stage 1, scout**: DIA-NN searches only the top N peptides per protein (`stage1/scout_peptides.txt`), all runs
+   together, with `--qvalue` = `--scout-q` (default 0.05) and `--report-decoys`.
+3. **Gate**: a protein is "seen" when any of its proteotypic precursors passes `--scout-q` in any run, **target or
+   decoy** (goals R10, R11). The tool stops if the report has no decoys or their protein IDs do not match the FASTA,
+   because then the gate would not be symmetric.
+4. **Stage 2, expand**: DIA-NN searches every peptide of the seen proteins (`stage2/expand_peptides.txt`) at `--fdr`
+   (default 0.01). By default it reuses the MS2/MS1 mass accuracies and scan window that DIA-NN reported at the end of
+   stage 1 (`--mass-acc`, `--mass-acc-ms1`, `--window`), so it skips that optimisation;
+   `--no-reuse-calibration` turns this off. **The result is `stage2/report.parquet`.**
+5. `--compare-full` also runs the normal full search with the same settings and reports time and IDs of both.
+
+How DIA-NN is limited to a peptide subset (`--via`):
+
+| `--via` | How | When |
+|---|---|---|
+| `fasta-filter` (default) | DIA-NN's own `--fasta-filter peptides.txt`: DIA-NN digests the **full** FASTA and keeps only the listed peptides. Protein annotation, proteotypicity, decoys and protein inference are exactly DIA-NN's, as in a normal library-free run. DIA-NN predicts spectra only for the kept peptides, in each stage. | First choice: closest to a normal DIA-NN run, no library editing. |
+| `library` | The full predicted library (made once per FASTA + settings in `~/.fastdia/libraries`, section 4; `--generate` to make it, `--library FILE` to use one) is filtered to the subset, keeping column types and fragment order as the DIA-NN README requires, and given with `--lib`. | Same FASTA searched again and again: no prediction per stage. |
+
+A FASTA made of the peptides themselves is deliberately not used: DIA-NN would treat every entry as a protein, which
+changes protein annotation, proteotypicity and protein-level FDR, and digesting joined peptides creates
+false junction peptides.
+
+Other options: `--expand-extra "--reanalyse"` (MBR, stage 2 and the full search only), `--diann-extra "..."` (every
+search), `--dry-run` (write the scout list and print the stage-1 command, run nothing), and the digest options of
+section 4.
+
+Output in `--out-dir`: `stage1/`, `stage2/` (peptide lists, filtered libraries with `--via library`, DIA-NN
+report and log), `full/` with `--compare-full`, `summary.md` and `summary.tsv` (search-space sizes, proteins seen by
+target and only by decoy, time per stage, IDs, speed-up).
+
+**FDR: not trusted yet.** Stage 2 searches a subset chosen from the same data, so its q-values can be optimistic
+(proposal, risks 1 to 4: subset-search inflation, data used twice, protein-level FDR). Run the entrapment check of
+section 7 on it before using the results (goals R12):
+
+```bash
+python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta
+python3 tools/diann_scout.py --diann /path/to/diann --fasta human_entrap.fasta --run run1.raw --scout-top 3 \
+    --out-dir entrap_scout --compare-full
+python3 tools/entrapment.py evaluate --report entrap_scout/stage2/report.parquet
+python3 tools/entrapment.py evaluate --report entrap_scout/full/report.parquet     # the normal search, for reference
+```
+
+Tested without DIA-NN: `python3 tools/diann_scout.py --self-test` drives a fake DIA-NN through both `--via` modes
+(symmetric gate, expand set, calibration reuse, library filtering). The DIA-NN log lines it reads the calibration
+from and the protein IDs on decoy rows have not been checked on a real DIA-NN yet: the first real run should look at
+`summary.md` (proteins seen only by a decoy should be a small non-zero number) and at the stage-2 command in the
+console.
+
 ## Current limitations
 
 - Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
