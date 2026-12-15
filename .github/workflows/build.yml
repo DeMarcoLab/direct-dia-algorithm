@@ -50,10 +50,13 @@ jobs:
         include:
           - os: ubuntu-latest
             shell: bash -el {0}
+            init: bash
           - os: macos-latest
             shell: bash -el {0}
+            init: bash
           - os: windows-latest
             shell: cmd /C CALL {0}
+            init: cmd.exe
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -63,9 +66,7 @@ jobs:
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
-          init-shell: >-
-            bash
-            cmd.exe
+          init-shell: ${{ matrix.init }}
           cache-environment: true
       - name: Environment report
         run: python tools/check_env.py --imports
