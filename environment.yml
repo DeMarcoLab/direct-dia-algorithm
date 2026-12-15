@@ -1,0 +1,29 @@
+# Conda environment for fastdia: build tools for the C++ engine and every
+# library the Python helper scripts import (tools/, feasibility/).
+#
+#   conda env create -f environment.yml      # once
+#   conda activate fastdia
+#   conda env update -f environment.yml --prune   # after this file changes
+#
+# Versions are pinned to a minor release (patch updates allowed) so the same
+# file solves on Linux, macOS (Intel and Apple silicon) and Windows.
+# Thermo .raw conversion is an optional extra (environment-raw.yml), because
+# bioconda only builds it for Linux and Intel macOS.
+# See docs/usage.md section 1 for details.
+name: fastdia
+channels:
+  - conda-forge
+dependencies:
+  # Python helpers (tools/*.py, feasibility/*.py)
+  - python=3.12
+  - pandas=3.1
+  - pyarrow=26.0
+  - numpy=2.5
+  - scikit-learn=1.10
+  # Building the C++ engine (C++17, CMake >= 3.16)
+  - cmake=4.5
+  - ninja=1.13
+  - cxx-compiler=1.11
+  - llvm-openmp=23.1      # OpenMP runtime for clang (macOS); harmless elsewhere
+  # Checks used by CI and the PR template
+  - pyflakes=3.4

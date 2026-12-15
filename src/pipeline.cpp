@@ -1,0 +1,325 @@
+#include "fastdia/pipeline.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace fastdia {
+
+namespace {
+
+double seconds_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+double quantile(std::vector<double> v, double q) {
+  if (v.empty()) return 0.0;
+  const size_t k = std::min(v.size() - 1, static_cast<size_t>(q * (v.size() - 1) + 0.5));
+  std::nth_element(v.begin(), v.begin() + k, v.end());
+  return v[k];
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- RT model
+double RtModel::predict(double v) const {
+  const size_t n = x.size();
+  if (n == 0) return v;
+  if (n == 1) return y[0];
+  size_t i = std::upper_bound(x.begin(), x.end(), v) - x.begin();
+  i = std::clamp<size_t>(i, 1, n - 1);  // extrapolate with the end segments
+  const double f = (v - x[i - 1]) / (x[i] - x[i - 1]);
+  return y[i - 1] + f * (y[i] - y[i - 1]);
+}
+
+Calibration Calibration::initial(const DiaRun& run, double ppm) {
+  Calibration c;
+  c.rt.x = {0.0, 1.0};
+  c.rt.y = {run.cycle_rt.front(), run.cycle_rt.back()};
+  c.rt_tol = 1e9;
+  c.ppm_tol = ppm;
+  return c;
+}
+
+// ---------------------------------------------------------------- queries
+QueryArrays make_queries(const Library& lib, const DiaRun& run, const Calibration& cal) {
+  const int64_t n = lib.size();
+  QueryArrays a;
+  a.window.resize(n); a.c0.resize(n); a.c1.resize(n); a.center.resize(n);
+  const int nc = run.n_cycles();
+  const double cycle_time = nc > 1 ? (run.cycle_rt.back() - run.cycle_rt.front()) / (nc - 1) : 1.0;
+  for (int64_t i = 0; i < n; ++i) {
+    a.window[i] = run.window_of(lib.mz[i]);
+    const double rt = cal.rt.predict(lib.rt[i]);
+    if (cal.rt_tol > 1e8) {
+      a.c0[i] = 0; a.c1[i] = nc;
+    } else {
+      a.c0[i] = run.cycle_at(rt - cal.rt_tol);
+      a.c1[i] = std::min(nc, run.cycle_at(rt + cal.rt_tol) + 1);
+    }
+    a.center[i] = static_cast<float>(run.cycle_at(rt) + 0.0);
+    (void)cycle_time;
+  }
+  return a;
+}
+
+Queries QueryArrays::view(const Library& lib) const {
+  Queries q;
+  q.n = static_cast<int64_t>(window.size());
+  q.window = window.data(); q.c0 = c0.data(); q.c1 = c1.data(); q.rt_center = center.data();
+  q.frag_start = lib.frag_start.data(); q.frag_stop = lib.frag_stop.data();
+  q.frag_mz = lib.frag_mz.data(); q.frag_int = lib.frag_int.data();
+  return q;
+}
+
+// ---------------------------------------------------------------- steps 7-10
+namespace {
+
+// Returns the number of precursors that lost. Losers get best = -1.
+// Fragment-indexed: kept peak groups are registered under the log-m/z bins of their top
+// fragments, so a new candidate only meets kept candidates that share a fragment bin.
+int64_t compete(const Library& lib, const QueryArrays& qa, const Candidates& c, const CompetitionParams& p,
+                int top_f, std::vector<int64_t>& best, const std::vector<float>& cand_score,
+                const std::vector<float>& qvalue) {
+  struct Item { int64_t row; int32_t window, apex; float score; };
+  std::vector<Item> items;
+  for (int64_t i = 0; i < lib.size(); ++i)
+    if (best[i] >= 0 && qvalue[i] <= p.max_q && qa.window[i] >= 0)
+      items.push_back({i, qa.window[i], c.apex[best[i]], cand_score[best[i]]});
+  std::stable_sort(items.begin(), items.end(), [](const Item& x, const Item& y) { return x.score > y.score; });
+
+  const double inv_step = 1.0 / std::log1p(p.ppm * 1e-6);
+  auto key = [](int32_t window, int64_t bin) {
+    return (static_cast<uint64_t>(window) << 40) ^ static_cast<uint64_t>(bin);
+  };
+  std::unordered_map<uint64_t, std::vector<std::pair<int32_t, uint32_t>>> kept;  // -> (apex, item)
+  kept.reserve(items.size() * 4);
+  std::vector<uint32_t> hits;  // one entry per (fragment, kept item) match
+  std::vector<int64_t> bins;
+  int64_t lost = 0;
+  for (uint32_t k = 0; k < items.size(); ++k) {
+    const Item& it = items[k];
+    const int64_t fs = lib.frag_start[it.row];
+    const int64_t fe = std::min(lib.frag_stop[it.row], fs + top_f);
+    bins.clear();
+    for (int64_t f = fs; f < fe; ++f)
+      bins.push_back(static_cast<int64_t>(std::floor(std::log(lib.frag_mz[f]) * inv_step)));
+    hits.clear();
+    for (int64_t b : bins) {
+      const size_t mark = hits.size();  // count each kept item once per fragment
+      for (int64_t d = -1; d <= 1; ++d) {
+        const auto e = kept.find(key(it.window, b + d));
+        if (e == kept.end()) continue;
+        for (const auto& [apex, other] : e->second) {
+          if (std::abs(apex - it.apex) > p.max_apex_dist) continue;
+          if (std::find(hits.begin() + mark, hits.end(), other) == hits.end()) hits.push_back(other);
+        }
+      }
+    }
+    std::sort(hits.begin(), hits.end());
+    bool loses = false;
+    for (size_t h = 0; h < hits.size() && !loses;) {
+      size_t e = h;
+      while (e < hits.size() && hits[e] == hits[h]) ++e;
+      if (static_cast<int>(e - h) >= p.min_shared) loses = true;
+      h = e;
+    }
+    if (loses) {
+      best[it.row] = -1;
+      ++lost;
+      continue;
+    }
+    for (int64_t b : bins) kept[key(it.window, b)].push_back({it.apex, k});
+  }
+  return lost;
+}
+}  // namespace
+
+int64_t RunResult::n_ids(double fdr, const Library& lib) const {
+  int64_t m = 0;
+  for (int64_t i = 0; i < lib.size(); ++i) m += (!lib.decoy[i] && qvalue[i] <= fdr);
+  return m;
+}
+
+RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, const SearchParams& p,
+                 StepTimes* times) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const QueryArrays qa = make_queries(lib, run, cal);
+  const Queries q = qa.view(lib);
+
+  SelectionParams sp = p.selection;
+  sp.ppm = cal.ppm_tol;
+  sp.ppm_offset = cal.ppm_offset;
+  ScoringParams sc = p.scoring;
+  sc.ppm = cal.ppm_tol;
+  sc.ppm_offset = cal.ppm_offset;
+  sc.top_f = sp.top_f;
+
+  RunResult r;
+  auto t = std::chrono::steady_clock::now();
+  r.candidates = select_candidates(run.ms2, q, sp);
+  if (times) times->selection += seconds_since(t);
+  t = std::chrono::steady_clock::now();
+  r.scores = score_candidates(run.ms2, q, r.candidates, sc);
+  if (times) times->scoring += seconds_since(t);
+  t = std::chrono::steady_clock::now();
+  FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), p.fdr);
+  if (p.competition.enabled) {
+    r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
+    // q-values again over the precursors that kept a peak group
+    std::vector<float> s2;
+    std::vector<uint8_t> d2;
+    std::vector<int64_t> rows;
+    for (int64_t i = 0; i < lib.size(); ++i)
+      if (f.best[i] >= 0) { s2.push_back(f.cand_score[f.best[i]]); d2.push_back(lib.decoy[i]); rows.push_back(i); }
+    const auto q2 = qvalues(s2, d2);
+    std::fill(f.qvalue.begin(), f.qvalue.end(), 1.f);
+    for (size_t k = 0; k < rows.size(); ++k) f.qvalue[rows[k]] = q2[k];
+  }
+  if (times) times->fdr += seconds_since(t);
+
+  const int64_t n = lib.size();
+  r.best = f.best;
+  r.qvalue = f.qvalue;
+  r.score.assign(n, -std::numeric_limits<float>::infinity());
+  r.rt_obs.assign(n, std::numeric_limits<double>::quiet_NaN());
+  r.quantity.assign(n, 0.f);
+  std::vector<float> areas;
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t k = r.best[i];
+    if (k < 0) continue;
+    r.score[i] = f.cand_score[k];
+    r.rt_obs[i] = run.rt_of_cycle(r.candidates.apex[k]);
+    // Step 10 (first version): sum of the 3 largest fragment areas.
+    areas.assign(r.scores.frag_area.begin() + k * sc.top_f, r.scores.frag_area.begin() + (k + 1) * sc.top_f);
+    std::partial_sort(areas.begin(), areas.begin() + std::min<size_t>(3, areas.size()), areas.end(),
+                      std::greater<float>());
+    for (size_t j = 0; j < std::min<size_t>(3, areas.size()); ++j) r.quantity[i] += areas[j];
+  }
+  if (times) times->total += seconds_since(t0);
+  return r;
+}
+
+// ---------------------------------------------------------------- step 6
+namespace {
+
+Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams& cp, const Calibration& prev) {
+  std::vector<std::pair<double, double>> pts;  // (lib rt, obs rt)
+  std::vector<double> ppm;
+  for (int64_t i = 0; i < lib.size(); ++i) {
+    if (lib.decoy[i] || r.qvalue[i] > cp.fdr || r.best[i] < 0) continue;
+    pts.emplace_back(lib.rt[i], r.rt_obs[i]);
+    ppm.push_back(r.scores.at(r.best[i], kMassErrSigned));
+  }
+  Calibration c = prev;
+  c.n_ids = static_cast<int64_t>(pts.size());
+  if (pts.size() < 10) return c;
+  std::sort(pts.begin(), pts.end());
+  // Binned medians -> monotone piecewise-linear model.
+  const size_t nb = std::clamp<size_t>(pts.size() / 25, 2, 20);
+  c.rt.x.clear(); c.rt.y.clear();
+  for (size_t b = 0; b < nb; ++b) {
+    const size_t a = b * pts.size() / nb, e = (b + 1) * pts.size() / nb;
+    std::vector<double> xs, ys;
+    for (size_t k = a; k < e; ++k) { xs.push_back(pts[k].first); ys.push_back(pts[k].second); }
+    const double mx = quantile(xs, 0.5), my = quantile(ys, 0.5);
+    if (!c.rt.x.empty() && mx <= c.rt.x.back()) continue;
+    c.rt.x.push_back(mx);
+    c.rt.y.push_back(c.rt.y.empty() ? my : std::max(my, c.rt.y.back()));
+  }
+  std::vector<double> res;
+  for (const auto& pt : pts) res.push_back(std::abs(pt.second - c.rt.predict(pt.first)));
+  c.rt_tol = std::max(cp.min_rt_tol, cp.tol_factor * quantile(res, cp.tol_quantile));
+  c.ppm_offset = quantile(ppm, 0.5);
+  std::vector<double> dev;
+  for (double e : ppm) dev.push_back(std::abs(e - c.ppm_offset));
+  c.ppm_tol = std::max(cp.min_ppm_tol, cp.tol_factor * quantile(dev, cp.tol_quantile));
+  c.ppm_tol = std::min(c.ppm_tol, prev.ppm_tol);  // never widen
+  return c;
+}
+
+}  // namespace
+
+Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams& p, StepTimes* times) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const CalibrationParams& cp = p.calibration;
+  std::vector<int64_t> targets;
+  for (int64_t i = 0; i < lib.size(); ++i)
+    if (!lib.decoy[i] && run.window_of(lib.mz[i]) >= 0) targets.push_back(i);
+  std::mt19937_64 rng(cp.seed);
+  // Fisher-Yates with our own index draw, so the order is identical on every platform.
+  for (size_t k = targets.size(); k > 1; --k) std::swap(targets[k - 1], targets[rng() % k]);
+
+  SearchParams sp = p;
+  sp.selection.n_candidates = 1;  // as in calibration rounds of AlphaDIA
+
+  Calibration cal = Calibration::initial(run, cp.initial_ppm);
+  int64_t size = std::min<int64_t>(cp.start_size, targets.size());
+  for (int round = 0; round < cp.max_rounds; ++round) {
+    std::vector<int64_t> rows(targets.begin(), targets.begin() + size);
+    for (int64_t i = 0; i < size; ++i)
+      if (lib.pair[targets[i]] >= 0) rows.push_back(lib.pair[targets[i]]);
+    std::sort(rows.begin(), rows.end());
+    const Library sub = subset(lib, rows);
+    const RunResult r = search(sub, run, cal, sp);
+    const int64_t ids = r.n_ids(cp.fdr, sub);
+    if (ids < cp.min_ids && size < static_cast<int64_t>(targets.size()) && size < cp.max_size) {
+      size = std::min<int64_t>({size * 2, static_cast<int64_t>(targets.size()), cp.max_size});
+      cal.rounds = round + 1;
+      continue;
+    }
+    const Calibration next = fit(sub, r, cp, cal);
+    const bool converged = cal.rt_tol < 1e8 && next.rt_tol > 0.8 * cal.rt_tol && next.ppm_tol > 0.8 * cal.ppm_tol;
+    cal = next;
+    cal.rounds = round + 1;
+    if (converged) break;
+  }
+  if (times) times->calibration += seconds_since(t0);
+  return cal;
+}
+
+RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& p, Calibration* cal_out,
+                     StepTimes* times) {
+  const Calibration cal = calibrate(lib, run, p, times);
+  if (cal_out) *cal_out = cal;
+  return search(lib, run, cal, p, times);
+}
+
+std::string diann_style(const std::string& seq) {
+  std::string o;
+  for (char c : seq) {
+    if (c == 'm') o += "M(UniMod:35)";
+    else if (c == 'C') o += "C(UniMod:4)";
+    else o += c;
+  }
+  return o;
+}
+
+void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
+                  double fdr) {
+  std::ofstream o(path);
+  if (!o) throw std::runtime_error("cannot write " + path);
+  o.precision(8);
+  o << "run\tmodified_sequence\tstripped_sequence\tcharge\tprecursor_id\tmz\tdecoy\tproteins\trt_pred_norm\trt_obs"
+       "\tscore\tqvalue\tquantity\n";
+  for (int64_t i = 0; i < lib.size(); ++i) {
+    if (r.qvalue[i] > fdr) continue;
+    const std::string mod = diann_style(lib.sequence[i]);
+    std::string stripped = lib.sequence[i];
+    for (char& c : stripped) if (c == 'm') c = 'M';
+    o << run.name << '\t' << mod << '\t' << stripped << '\t' << int(lib.charge[i]) << '\t' << mod << int(lib.charge[i])
+      << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t';
+    for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
+      o << (k > lib.prot_start[i] ? ";" : "") << lib.protein_names[lib.prot_ids[k]];
+    o << '\t' << lib.rt[i] << '\t' << r.rt_obs[i] << '\t' << r.score[i] << '\t' << r.qvalue[i] << '\t'
+      << r.quantity[i] << '\n';
+  }
+}
+
+}  // namespace fastdia

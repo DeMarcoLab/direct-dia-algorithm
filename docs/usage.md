@@ -1,0 +1,346 @@
+# Installing and running fastdia
+
+fastdia is one command-line program written in C++17. It needs a C++ compiler and CMake. No other
+libraries are needed: the only third-party code (miniz, for compressed mzML) is included in the repository.
+The helper scripts in `tools/` (library workflow, DIA-NN comparison, entrapment) are Python and need
+pandas and pyarrow; `feasibility/` also needs numpy and scikit-learn. The conda environment below
+installs all of it, with the same pinned versions on every system.
+
+## 1. Set up the environment (once)
+
+### Option A (recommended): conda environment
+
+[`environment.yml`](../environment.yml) pins everything the project uses: Python 3.12, pandas, pyarrow, numpy,
+scikit-learn, CMake, Ninja, a C++ compiler and the OpenMP runtime. It solves on Linux, macOS (Intel and Apple
+silicon, macOS 11 or newer) and Windows.
+
+1. Install conda if you don't have it. [Miniforge](https://github.com/conda-forge/miniforge#install) is the
+   smallest option and uses conda-forge by default; Anaconda, Miniconda and mamba/micromamba also work.
+2. From the repository root:
+
+   ```bash
+   conda env create -f environment.yml      # creates the env "fastdia" (a few minutes, once)
+   conda activate fastdia                   # in every new terminal
+   python tools/check_env.py                # lists what is installed and what is missing
+   ```
+
+3. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
+
+   ```bash
+   conda env update -n fastdia -f environment-raw.yml
+   ```
+
+   On Windows and Apple silicon, use the ThermoRawFileParser release zip instead (section 3).
+
+When `environment.yml` changes (after a `git pull`), update the env with
+`conda env update -n fastdia -f environment.yml --prune`. To start over:
+`conda env remove -n fastdia`, then create it again.
+
+**Windows**: conda's compiler package uses Microsoft's compiler, so the
+[Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) ("Desktop development with C++")
+must still be installed once. Run the commands in the "Anaconda Prompt" / "Miniforge Prompt".
+
+If a helper script stops with `needs the Python library 'pyarrow'` (or another library), the environment is
+not active: run `conda activate fastdia`.
+
+### Option B: system tools, no conda
+
+| System | Install |
+|---|---|
+| **Linux** (Ubuntu/Debian) | `sudo apt install build-essential cmake git` |
+| **Linux** (Fedora/RHEL) | `sudo dnf install gcc-c++ cmake git` |
+| **macOS** | `xcode-select --install`, then `brew install cmake libomp` (libomp is optional: it gives multithreading) |
+| **Windows** | [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++" (includes CMake), and [Git](https://git-scm.com/download/win). Use the "Developer PowerShell for VS 2022". |
+
+#### What the C++ build needs
+
+That's all: a C++17 compiler, CMake and, optionally, OpenMP. The build downloads nothing and finds no
+library except OpenMP, so it also works offline. The only third-party code (miniz, for zlib-compressed mzML)
+is in `third_party/` and compiled with the rest.
+
+| Requirement | Minimum | Tested in CI |
+|---|---|---|
+| CMake | 3.16 (3.20 for `ctest --test-dir`) | 3.16 and current |
+| GCC (Linux) | 9 | 9 and the runner's default |
+| Clang / Apple Clang | no minimum checked yet; any recent Xcode works | Apple Clang (current Xcode), conda clang 19; Clang 18, and Clang 19 with libc++, checked by hand |
+| MSVC (Windows) | Visual Studio 2019 16.10 (`/openmp:llvm`) | current Visual Studio, conda's vs2022 |
+| OpenMP | optional: without it fastdia builds and runs single-threaded | with and without |
+
+MinGW/MSYS2 on Windows and 32-bit systems are not tested.
+
+For the helper scripts, Python 3.8 or newer with
+`pip install pandas pyarrow` (and `numpy scikit-learn` for `feasibility/`). Versions other than those in
+`environment.yml` are not tested.
+
+## 2. Build
+
+```bash
+git clone https://github.com/DeMarcoLab/direct-dia-algorithm.git
+cd direct-dia-algorithm
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure     # optional: run the tests
+```
+
+`ctest --test-dir` needs CMake 3.20. With CMake 3.16 to 3.19, run the tests from inside the build folder:
+`cd build`, then `ctest -C Release --output-on-failure`.
+
+Inside the conda environment, Ninja is faster and puts the program at `build/fastdia` (`build\fastdia.exe`
+on Windows) on every system:
+
+```bash
+conda activate fastdia
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+The program is `build/fastdia` (Linux/macOS) or `build\Release\fastdia.exe` (Windows).
+The build log says `fastdia: OpenMP enabled` when multithreading is on.
+
+- **macOS multithreading**: Apple's compiler has no OpenMP. `brew install libomp` is enough: the build finds
+  Homebrew's libomp (or the conda environment's) on its own. If it is somewhere else, add
+  `-DOpenMP_ROOT=/path/to/libomp`. Without libomp fastdia builds and runs on one core.
+- **Check the build log** for `fastdia: OpenMP enabled`. `OpenMP not found, building single-threaded` means
+  it works but uses one core.
+- **Moving the program to another computer**: copy `fastdia` and make sure the OpenMP runtime is there too:
+  `libgomp` (Linux, part of GCC's runtime, installed almost everywhere), `libomp.dylib` (macOS: `brew install
+  libomp` on that computer) or `libomp140.x86_64.dll` (Windows: the latest
+  [Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)).
+  A binary built inside the conda environment needs that environment on the other computer as well, so
+  build with the system tools (option B) for a program you want to copy. Or build with
+  `-DFASTDIA_OPENMP=OFF` for a program with no runtime dependencies beyond the C++ runtime, at the cost of
+  using one core.
+- **Warnings as errors**: `-DFASTDIA_WERROR=ON` (CI uses it on every system).
+- **Faster binary for one machine**: add `-DFASTDIA_NATIVE=ON` (uses `-march=native`). The binary then may not
+  run on other CPUs.
+
+## 3. Prepare the input
+
+fastdia reads **centroided mzML**. It does not read Thermo `.raw` directly yet.
+
+### Thermo .raw → mzML
+
+**Option A: ThermoRawFileParser** (Linux, macOS, Windows; [releases](https://github.com/compomics/ThermoRawFileParser/releases)
+or `conda env update -n fastdia -f environment-raw.yml` on Linux and Intel macOS, see section 1). Its defaults (vendor peak picking, zlib compression) are what
+fastdia needs:
+
+```bash
+ThermoRawFileParser -i=run1.raw -o=mzml/ -f=1          # one file
+ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=1       # a whole folder
+```
+
+Don't use `-g` (gzip) or `-p` (no peak picking).
+
+**Option B: msconvert** (ProteoWizard; Windows, or its Docker image on Linux/macOS):
+
+```bash
+msconvert run1.raw --mzML --zlib --filter "peakPicking vendor msLevel=1-" -o mzml/
+```
+
+Don't use the `--numpress*` options (not supported). For staggered/overlapping DIA windows, add
+`--filter "demultiplex optimization=overlap_only"` before peak picking.
+
+Bruker timsTOF `.d` is not supported yet.
+
+### FASTA
+
+A UniProt FASTA works as is. Contaminants can be appended to the same file.
+
+## 4. The predicted library (once per FASTA and settings)
+
+fastdia does not predict spectra and retention times itself, and **nothing has to be trained**: it searches a
+library predicted once by DIA-NN's built-in, pre-trained deep-learning predictor. The library depends only on the
+FASTA and the digest settings, so it is made once and reused for every run and every experiment with that FASTA.
+
+`tools/fastdia_run.py` handles this for you:
+
+```bash
+python3 tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --run mzml/run2.mzML \
+    --diann /path/to/diann --scout-top 3 --threads 16 --out report.tsv
+```
+
+1. It looks for the library in the **default folder**, `~/.fastdia/libraries` (or the folder in the
+   `FASTDIA_LIB_DIR` environment variable, or `--lib-dir`). Files are named
+   `<fasta name>.<key>.*`, where the key changes when the FASTA content or any digest setting changes.
+2. If it is not there, it asks:
+   - **generate it now with DIA-NN**: runs `diann --fasta human.fasta --fasta-search --predictor --gen-spec-lib`
+     with fastdia's digest settings (trypsin without cleavage before P, carbamidomethyl C, Met-ox) and keeps the
+     `.predicted.speclib`;
+   - **import a library you already have**: a DIA-NN `.predicted.speclib`, a `.parquet` library, or a `.tsv`
+     library. DIA-NN libraries next to the FASTA are offered in the list.
+3. The library is converted once: `.speclib` → `.parquet` (by DIA-NN) → `.tsv` → `.fdlib` (fastdia's own format,
+   decoys added, loads in seconds). The next run finds the `.fdlib` and starts searching immediately.
+4. Then it runs `fastdia search --lib <library>.fdlib ...`.
+
+Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`) or `--library FILE`, else
+it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
+library without searching.
+
+Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
+`.speclib`; a `.tsv` or `.parquet` library can be imported without it.
+
+### Reuse a ready library: steps 1-4 skipped
+
+The `.fdlib` is the library with steps 1-4 already done: digest, prediction, decoys and the flattened fragment
+table. A search that starts from it skips all four and starts with the runs (on a 27 k-precursor test library: 0.01 s to load instead of
+0.7 s to import from TSV, plus the DIA-NN prediction and conversion the first time). You can pick one directly:
+
+```bash
+# first time: make it and give it a name
+python3 tools/fastdia_run.py --fasta hela.fasta --label HeLa --diann /path/to/diann --run day1.mzML
+# from then on: select it by name, no FASTA or DIA-NN needed
+python3 tools/fastdia_run.py --library HeLa --run day2_60min.mzML --run day2_120min.mzML
+python3 tools/fastdia_run.py --list            # what is in the library folder: label, FASTA, settings, size
+fastdia lib-info ~/.fastdia/libraries/hela.<key>.fdlib    # everything stored in one file
+```
+
+`--library` takes a label, a file name from `--list`, or the path of any `.fdlib` (used in place, not copied).
+With the plain binary: `fastdia search --fasta hela.fasta --save-lib hela.fdlib --label HeLa --run ...` once,
+then `fastdia search --lib hela.fdlib --run ...`.
+
+- **The gradient does not matter.** Predicted retention times are relative (0 to 1 over the gradient) and each
+  run is calibrated on its own in step 6, which takes well under a second. So one HeLa library serves 30, 60 and
+  120 min gradients and every instrument. A new library is only needed when the FASTA, the digest settings or the
+  predictor change.
+- **What is stored**: each `.fdlib` records how it was made (source library or FASTA, predictor, decoy method,
+  digest settings, top fragments, fastdia version, date, label). `fastdia lib-info` prints it.
+- **Settings are checked**: if you pass digest options that differ from the ones stored in the library (for
+  example `--min-length 8` with a library built with 7), fastdia warns that they are ignored and tells you to
+  rebuild. It never re-digests silently.
+- `.fdlib` files from before this change still load; they just have no stored provenance.
+
+To use a library by hand: `fastdia import-lib --lib library.tsv --out-lib library.fdlib`, then
+`fastdia search --lib library.fdlib --run ...`. fastdia reads DIA-NN's column names (`Modified.Sequence`,
+`Precursor.Charge`, `RT`, `Protein.Ids`, `Product.Mz`, `Relative.Intensity`, `Fragment.Type`,
+`Fragment.Series.Number`, `Fragment.Charge`) and the older DIA-NN/Spectronaut names (`ModifiedPeptide`,
+`PrecursorCharge`, `Tr_recalibrated`, `ProductMz`, `LibraryIntensity`, ...). Modifications other than
+carbamidomethyl C and oxidised M are skipped and counted in the log.
+
+## 5. Run a search
+
+With the workflow script (recommended), see above. Directly:
+
+```bash
+build/fastdia search --lib ~/.fastdia/libraries/human.<key>.fdlib --run mzml/run1.mzML --out report.tsv --threads 16
+build/fastdia search --fasta human.fasta --run mzml/run1.mzML      # stand-in predictor: for testing only
+```
+
+The log prints, per run, the calibration result (mass error, tolerances), the time of each step and the number of
+precursors at 1 % FDR.
+
+### Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--lib FILE` | | predicted library: `.fdlib`, or a DIA-NN-style `.tsv` (imported on the fly) |
+| `--fasta FILE` | | protein database; without `--lib` the stand-in predictor is used |
+| `--run FILE.mzML` | required | a run; repeat for more runs |
+| `--out FILE` | `report.tsv` | precursor report (all runs in one file) |
+| `--threads N` | all cores | worker threads |
+| `--fdr Q` | 0.01 | precursor q-value cut-off of the report |
+| `--scout-top N` | off | **scout-then-expand search**, see below |
+| `--scout-q Q` | 0.05 | scout gate (precursor q-value that lets a protein into the expand search) |
+| `--missed-cleavages N` | 1 | trypsin (K/R, not before P) |
+| `--min-length N`, `--max-length N` | 7, 30 | peptide length |
+| `--min-charge N`, `--max-charge N` | 2, 3 | precursor charge |
+| `--min-mz X`, `--max-mz X` | 400, 1200 | precursor m/z; set to your DIA isolation range |
+| `--var-mods N` | 1 | max oxidised Met per peptide (0 = no variable mods) |
+| `--top-fragments N` | 12 | fragments per precursor |
+
+Fixed modification: carbamidomethyl C. `fastdia help` prints the same list.
+
+### Scout-then-expand (`--scout-top N`)
+
+The idea in [proposal-protein-guided-search.md](proposal-protein-guided-search.md):
+
+1. **Scout**: search only the N most likely detectable proteotypic peptides of every protein (all their charge
+   states and Met-ox forms, plus decoys), and calibrate on them.
+2. **Expand**: search every peptide of the proteins that the scout found at 1 % FDR, with the scout's calibration.
+
+```bash
+build/fastdia search --fasta human.fasta --run run1.mzML --scout-top 3 --out report_scout3.tsv
+```
+
+N can be 1, 2, 3, 4, 5 or any number. The gate is symmetric: a protein enters the expand search when any of its scout
+precursors passes `--scout-q` (default 5 %), **target or decoy**, so decoys keep mirroring false targets. With several
+`--run` files, every run is scouted first and the expand library is the union of proteins seen in any run. Smaller N is faster but misses more proteins; the
+[feasibility test](../feasibility/README.md) on public DIA-NN reports suggests 3 to 5. Peptides are ranked by the
+same hand-made rules as that test (no missed cleavage, no Met, length near 13, ...). The log reports how many
+proteins the scout found and how big the expanded search was.
+
+### Report columns
+
+`run`, `modified_sequence` (DIA-NN style, e.g. `M(UniMod:35)`), `stripped_sequence`, `charge`, `precursor_id`
+(modified sequence + charge, same as DIA-NN's `Precursor.Id`), `mz`, `decoy`, `proteins`, `rt_pred_norm`,
+`rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas).
+
+## 6. Compare with DIA-NN
+
+`tools/compare_with_diann.py` runs fastdia and DIA-NN on the same FASTA and runs, with matched settings, and
+compares the results. Python 3.8+ is enough; reading DIA-NN 2.x's `.parquet` report also needs
+`pip install pandas pyarrow`.
+
+```bash
+python3 tools/compare_with_diann.py \
+    --fasta human.fasta --run mzml/run1.mzML --run mzml/run2.mzML \
+    --fastdia build/fastdia --diann /path/to/diann-linux \
+    --threads 16 --out-dir comparison
+```
+
+- **Both tools search the same predicted library**, found or made as in section 4 (same prompts and options:
+  `--library`, `--generate`, `--lib-dir`, `--yes`). DIA-NN gets the original `.predicted.speclib`/`.parquet` with
+  `--lib`, fastdia gets the `.fdlib`. So the comparison measures the search engines, not the predictors.
+  `--stand-in` skips the library: fastdia then uses its stand-in predictor and DIA-NN predicts its own.
+- Same digest, charges, m/z range and mods in both, Trypsin rule `K*,R*,!*P`, fixed carbamidomethyl C, Met-ox, no MBR.
+- `--diann-run run1.raw --diann-run run2.raw` gives DIA-NN the original Thermo files instead of the mzML (DIA-NN
+  reads .raw itself). Run names must match (`run1.raw` ↔ `run1.mzML`).
+- `--scout-top N` runs fastdia in scout mode.
+- `--diann-report existing/report.parquet` reuses a DIA-NN result instead of running DIA-NN again;
+  `--fastdia-report` does the same for fastdia.
+- `--diann-extra "--mass-acc 10 --mass-acc-ms1 10"` passes extra options to DIA-NN.
+
+Output in `--out-dir`:
+
+| File | Contents |
+|---|---|
+| `summary.md` | wall time of each tool and, per run: precursors, peptides and proteins found by each tool and by both, Jaccard overlap, share of DIA-NN's precursors that fastdia also found, RT agreement and quantity correlation on shared precursors |
+| `summary.tsv` | the same, one row per run |
+| `precursors.tsv` | every precursor found by either tool, with both tools' q-value, RT and quantity |
+| `fastdia/`, `diann/` | each tool's report and log |
+
+Both tools use their own decoys to estimate FDR, so the overlap is the main sanity check: precursors found by
+fastdia only, with RTs far from DIA-NN's, are the first place to look for false positives.
+
+## 7. Check the FDR with entrapment
+
+Before trusting a mode that affects FDR (for example the scout), add proteins that cannot be in the sample and count
+how many are reported (docs/goals.md R12):
+
+```bash
+python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta          # + shuffled copies, r = 1
+python3 tools/fastdia_run.py --fasta human_entrap.fasta --run run1.mzML --scout-top 3 --out rep.tsv --diann ...
+python3 tools/entrapment.py evaluate --report rep.tsv                                  # also takes a DIA-NN report
+```
+
+`evaluate` prints the estimated false discovery proportion (Wen et al., Nat Methods 2025, combined method) and warns
+when it is more than twice the reported cut-off. The entrapment FASTA gets its own predicted library.
+
+## 8. Try it without data
+
+```bash
+build/fastdia bench --proteins 2000                    # simulate a run, search it, print timings and the real false rate
+build/fastdia bench --proteins 2000 --scout-top 3      # same with scout-then-expand
+build/fastdia simulate --proteins 500 --out-mzml syn.mzML --out-fasta syn.fasta   # write a synthetic mzML
+```
+
+The synthetic data come from a random proteome and fastdia's stand-in predictor, so they test the program, not its
+real-world sensitivity.
+
+## Current limitations
+
+- Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
+  testing only. The import is tested with simulated data and a fake DIA-NN (`tools/test_workflow.py`), not yet with
+  a real DIA-NN binary: the first real run should check the import log (columns used, precursors skipped).
+- No MS1 scoring, no MBR, no protein inference or protein FDR, no cross-run normalisation yet.
+- Input: centroided mzML only (no Thermo .raw, Bruker .d, Sciex .wiff); the whole mzML is read into memory.

@@ -1,0 +1,116 @@
+// Steps 6-10 for one run, and the glue that turns a Library + DiaRun into Queries.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "fastdia/fdr.hpp"
+#include "fastdia/library.hpp"
+#include "fastdia/run.hpp"
+#include "fastdia/scoring.hpp"
+#include "fastdia/selection.hpp"
+
+namespace fastdia {
+
+// ---- Step 6: calibration ---------------------------------------------------------
+// Piecewise-linear map from library RT (0..1) to observed RT (minutes).
+struct RtModel {
+  std::vector<double> x, y;  // knots, x strictly increasing
+  double predict(double lib_rt) const;
+};
+
+struct Calibration {
+  RtModel rt;
+  double rt_tol = 1e9;      // minutes; huge = search the whole gradient
+  double ppm_offset = 0.0;  // observed - theoretical, MS2
+  double ppm_tol = 20.0;
+  int64_t n_ids = 0;        // IDs the last fit used
+  int rounds = 0;
+  static Calibration initial(const DiaRun& run, double ppm);
+};
+
+struct CalibrationParams {
+  int64_t start_size = 2000;   // targets in the first subset (decoys added)
+  int64_t max_size = 64000;
+  int64_t min_ids = 200;       // IDs at 1 % FDR needed to fit
+  double initial_ppm = 20.0;
+  double fdr = 0.01;
+  int max_rounds = 6;
+  double tol_quantile = 0.95;
+  double tol_factor = 1.5;
+  double min_rt_tol = 0.2;     // minutes
+  double min_ppm_tol = 4.0;
+  uint64_t seed = 1;
+};
+
+// Step 9b: shared-signal competition. When two precursors in the same isolation window
+// claim peak groups within max_apex_dist cycles that share >= min_shared fragment m/z,
+// only the higher-scoring one keeps its peak group (DIA-NN reports only the best
+// precursor for shared signal; AlphaDIA calls this fragment competition).
+struct CompetitionParams {
+  bool enabled = true;
+  int max_apex_dist = 6;  // TODO: express in units of the calibrated peak width
+  int min_shared = 3;
+  double ppm = 10.0;
+  double max_q = 0.5;  // only candidates below this q-value take part
+};
+
+struct SearchParams {
+  SelectionParams selection;
+  ScoringParams scoring;
+  FdrParams fdr;
+  CompetitionParams competition;
+  CalibrationParams calibration;
+  double report_fdr = 0.01;
+};
+
+// ---- Queries for a library on a run, given a calibration ------------------------
+struct QueryArrays {
+  std::vector<int32_t> window, c0, c1;
+  std::vector<float> center;
+  Queries view(const Library& lib) const;
+};
+QueryArrays make_queries(const Library& lib, const DiaRun& run, const Calibration& cal);
+
+// ---- Steps 7-10 -------------------------------------------------------------------
+struct StepTimes {
+  double calibration = 0, selection = 0, scoring = 0, fdr = 0, total = 0;
+};
+
+struct RunResult {
+  // per library row
+  std::vector<int64_t> best;      // candidate index, -1 if none
+  std::vector<float> qvalue;
+  std::vector<float> score;
+  std::vector<double> rt_obs;     // minutes, NaN if no candidate
+  std::vector<float> quantity;    // step 10: sum of the 3 largest fragment areas
+  Candidates candidates;
+  Scores scores;
+  int64_t n_competed = 0;         // precursors that lost their peak group in step 9b
+  int64_t n_ids(double fdr, const Library& lib) const;
+};
+
+RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, const SearchParams& p,
+                 StepTimes* times = nullptr);
+
+Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams& p,
+                      StepTimes* times = nullptr);
+
+// Calibrate, then search the whole library.
+RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& p, Calibration* cal_out = nullptr,
+                     StepTimes* times = nullptr);
+
+// DIA-NN-style modified sequence: oxidised M -> M(UniMod:35), C -> C(UniMod:4).
+std::string diann_style(const std::string& seq);
+
+// Precursor report (TSV) of targets and decoys passing report_fdr. precursor_id is
+// modified_sequence + charge, the same convention as DIA-NN's Precursor.Id.
+void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
+                  double fdr);
+
+// ---- Steps 11-13 (planned, see docs/architecture.md) ----------------------------
+// 11 MBR: build an empirical Library from RunResults of all runs and search again.
+// 12 Protein inference: parsimony over prot_ids of identified precursors + protein FDR.
+// 13 Cross-run normalisation and LFQ.
+
+}  // namespace fastdia

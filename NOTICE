@@ -1,0 +1,21 @@
+fastdia
+Copyright (c) 2026 DeMarcoLab. Licensed under the MIT License (see LICENSE).
+
+Apart from third_party/, all code in this repository was written for fastdia. It reimplements methods described
+in the following publications and open-source projects; no source code was copied.
+When code from an Apache-2.0 project is ported in the future, the file will say so in its
+header and the project will be listed here with its copyright notice.
+
+Third-party code included:
+- third_party/miniz (miniz 3.0.2, Copyright 2013-2014 RAD Game Tools and Valve Software,
+  Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC), MIT License, see
+  third_party/miniz/LICENSE. Used to decompress/compress zlib arrays in mzML.
+
+Methods reimplemented:
+- DIA-NN (Demichev et al., Nature Methods 17, 41-44, 2020, and later DIA-NN releases).
+  DIA-NN's source is not public and its repository is "all rights reserved"; only methods
+  described in its papers and documentation are reimplemented (e.g. the decoy
+  residue-mutation scheme in src/library.cpp).
+- AlphaDIA (MannLabs/alphadia) and alphadia-search-rs (MannLabs/alphadia-search-rs),
+  Copyright MannLabs, Apache License 2.0. Used as a reference for the pipeline structure,
+  calibration loop and peak-group selection/scoring design.
