@@ -13,6 +13,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _deps import require  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -27,7 +30,8 @@ def fake_diann(argv):
         else:
             flags.add(argv[i])
             i += 1
-    import pandas as pd
+    pd = require("pandas", "the workflow test")
+    require("pyarrow", "the workflow test")
     truth = os.environ["FAKE_DIANN_LIBRARY"]  # the simulated library, TSV
     if "--fasta-search" in flags:  # predict: write <out-lib stem>.predicted.speclib
         out = args["--out-lib"]
@@ -42,6 +46,8 @@ def fake_diann(argv):
 
 
 def main():
+    require("pandas", "the workflow test")  # check up front: the fake DIA-NN needs them too
+    require("pyarrow", "the workflow test")
     if len(sys.argv) > 1 and sys.argv[1] == "--fake-diann":
         sys.exit(fake_diann(sys.argv[2:]))
     fastdia = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/fastdia")
@@ -73,7 +79,8 @@ def main():
     n = sum(1 for _ in open(os.path.join(d, "r2.tsv"))) - 1
     assert n > 1000, n
     # 4. import a .parquet given by the user into a fresh folder
-    import pandas as pd
+    pd = require("pandas", "the workflow test")
+    require("pyarrow", "the workflow test")
     pq = os.path.join(d, "user_lib.parquet")
     pd.read_csv(lib, sep="\t").to_parquet(pq)
     subprocess.check_call(run + ["--library", pq, "--out", os.path.join(d, "r3.tsv")],

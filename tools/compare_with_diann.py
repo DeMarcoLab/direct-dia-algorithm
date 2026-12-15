@@ -20,7 +20,7 @@ Outputs in --out-dir:
   precursors.tsv  every precursor found by either tool, with q-value, RT and quantity from both
 
 Needs Python >= 3.8 only. Reading a DIA-NN 2.x .parquet report also needs pandas + pyarrow
-(pip install pandas pyarrow); a .tsv report needs nothing extra.
+(both in environment.yml); a .tsv report needs nothing extra.
 """
 import argparse
 import csv
@@ -126,10 +126,8 @@ def read_fastdia(path):
 def read_diann(path):
     cols = ["Run", "Precursor.Id", "Stripped.Sequence", "Protein.Ids", "Q.Value", "RT", "Precursor.Quantity"]
     if path.endswith(".parquet"):
-        try:
-            import pandas as pd
-        except ImportError:
-            sys.exit("reading a .parquet report needs pandas and pyarrow: pip install pandas pyarrow")
+        pd = dl.require("pandas", "reading a DIA-NN .parquet report")
+        dl.require("pyarrow", "reading a DIA-NN .parquet report")
         df = pd.read_parquet(path)
         if "Decoy" in df.columns:
             df = df[df["Decoy"] == 0]

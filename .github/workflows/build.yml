@@ -38,3 +38,51 @@ jobs:
           python -m pip install --quiet pandas pyarrow
           exe=build/fastdia; [ -f build/Release/fastdia.exe ] && exe=build/Release/fastdia.exe
           python tools/test_workflow.py $exe
+      - name: Every Python import is declared in environment.yml
+        run: python tools/check_env.py --imports
+
+  # The documented setup (docs/usage.md section 1, option A): create the conda
+  # environment from environment.yml, build with its compiler, run every helper.
+  conda:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: bash -el {0}
+          - os: macos-latest
+            shell: bash -el {0}
+          - os: windows-latest
+            shell: cmd /C CALL {0}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: environment.yml
+          init-shell: >-
+            bash
+            cmd.exe
+          cache-environment: true
+      - name: Environment report
+        run: python tools/check_env.py --imports
+      - name: Configure (Ninja, conda compiler)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      # one command per step: a multi-line cmd.exe script would not stop at the first failure
+      - name: Environment check with the built binary
+        run: python tools/check_env.py --fastdia build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Comparison wrapper self-test
+        run: python tools/compare_with_diann.py --self-test
+      - name: Entrapment self-test
+        run: python tools/entrapment.py self-test
+      - name: Library workflow test (fake DIA-NN)
+        run: python tools/test_workflow.py build/fastdia
+      - name: Feasibility script imports
+        run: python feasibility/scout_recall.py --help

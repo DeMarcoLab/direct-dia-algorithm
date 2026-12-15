@@ -25,6 +25,9 @@ import os
 import random
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _deps import require  # noqa: E402
+
 PREFIX = "ENTRAP_"
 
 
@@ -91,7 +94,8 @@ def evaluate_rows(rows, r, q):
 
 def load_report(path):
     if path.endswith(".parquet"):
-        import pandas as pd
+        pd = require("pandas", "reading a DIA-NN .parquet report")
+        require("pyarrow", "reading a DIA-NN .parquet report")
         d = pd.read_parquet(path)
         if "Decoy" in d.columns:
             d = d[d["Decoy"] == 0]

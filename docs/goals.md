@@ -64,6 +64,14 @@ reported q-values must mean what they say, and every speed-up is validated again
 - **R14. Input: Thermo data through mzML** (ThermoRawFileParser or msconvert) until a native reader is worth it.
   (2026-12-14)
 - **R15. Installation and usage are documented** in [usage.md](usage.md) and kept in step with the CLI. (2026-12-14)
+- **R16. One reproducible environment.** Every tool and library the project uses (Python libraries for `tools/`
+  and `feasibility/`, CMake, compiler, OpenMP) is declared with pinned versions in
+  [`environment.yml`](../environment.yml); ThermoRawFileParser is the optional extra `environment-raw.yml`.
+  A new import must be added there in the same change (CI runs `tools/check_env.py --imports`), and a helper that
+  misses a library stops with a message naming it and how to install it, not a traceback. CI creates the
+  environment and runs everything in it on Linux, macOS and Windows. The engine itself still needs no
+  third-party library (R2). (2026-12-15, Alex: "make sure a proper conda environment is created and that the
+  documentation is present".)
 
 ## Open decisions
 

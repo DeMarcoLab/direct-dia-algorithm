@@ -19,8 +19,9 @@ Tick each line, or explain the deviation and update `docs/goals.md` in this PR.
 - [ ] **R9 scout**: `--scout-top N` still works for any N.
 - [ ] **R13 comparison**: `tools/compare_with_diann.py` still runs with the change.
 - [ ] **R15 docs**: `docs/usage.md` and `docs/architecture.md` match the change.
+- [ ] **R16 environment**: any new Python import or tool is pinned in `environment.yml` (`python tools/check_env.py --imports`).
 
 ## Test plan
 
-- [ ] `ctest` passes
+- [ ] `ctest` passes (built inside `conda activate fastdia`)
 - [ ] `python tools/test_workflow.py build/fastdia` passes

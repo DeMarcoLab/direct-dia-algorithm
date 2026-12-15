@@ -24,13 +24,16 @@ step by step. **Goals and rules every change is checked against: [docs/goals.md]
 comparison wrapper). Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
+conda env create -f environment.yml && conda activate fastdia   # once: compiler, CMake, Python libraries (pinned)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 # first run: finds (or makes once with DIA-NN) the predicted library, then searches
 python3 tools/fastdia_run.py --fasta proteins.fasta --run run1.mzML --diann /path/to/diann --scout-top 3
 ```
 
-No third-party libraries are required; OpenMP is used when the compiler provides it.
+The engine needs no third-party libraries; OpenMP is used when the compiler provides it. The conda environment
+([environment.yml](environment.yml)) is optional for the engine but gives the Python helpers everything they import.
+Without conda, see [docs/usage.md](docs/usage.md) section 1, option B.
 
 ## How to read the claims
 

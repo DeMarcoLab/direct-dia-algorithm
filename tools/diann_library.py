@@ -25,6 +25,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _deps import require  # noqa: E402
+
 DEFAULTS = dict(missed_cleavages=1, min_length=7, max_length=30, min_charge=2, max_charge=3,
                 min_mz=400.0, max_mz=1200.0, var_mods=1)
 LIB_COLUMNS = ("Product.Mz", "ProductMz", "FragmentMz")  # a table with one of these is a library
@@ -103,10 +106,7 @@ def run(cmd, log):
 
 def is_library_table(path):
     if path.endswith(".parquet"):
-        try:
-            import pyarrow.parquet as pq
-        except ImportError:
-            return True  # cannot check; assume yes
+        pq = require("pyarrow.parquet", "reading a .parquet library")
         names = pq.ParquetFile(path).schema_arrow.names
     else:
         with open(path) as f:
@@ -115,10 +115,7 @@ def is_library_table(path):
 
 
 def parquet_to_tsv(src, dst):
-    try:
-        import pyarrow.parquet as pq
-    except ImportError:
-        sys.exit("converting a .parquet library needs pyarrow (and pandas): pip install pandas pyarrow")
+    pq = require("pyarrow.parquet", "converting a .parquet library")
     pf = pq.ParquetFile(src)
     t0 = time.time()
     first = True

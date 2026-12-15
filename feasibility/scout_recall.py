@@ -16,9 +16,14 @@ import argparse
 import re
 from collections import defaultdict
 
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier
+try:
+    import numpy as np
+    import pandas as pd
+    from sklearn.ensemble import HistGradientBoostingClassifier
+except ImportError as e:
+    raise SystemExit(f"error: scout_recall.py needs numpy, pandas, pyarrow and scikit-learn ({e}).\n"
+                     "Install the project environment: conda env create -f environment.yml; "
+                     "conda activate fastdia (see docs/usage.md section 1).")
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 # Kyte-Doolittle hydropathy, used as a crude RT/ionisation proxy

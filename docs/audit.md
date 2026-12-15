@@ -2,6 +2,18 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-15 (environment)
+
+Result: **1 deviation found and fixed.** The Python helpers imported pandas, pyarrow, numpy and scikit-learn,
+but nothing declared or installed them, so a fresh machine failed with a bare `ImportError` (Alex, 2026-12-15).
+New rule R16.
+
+| Rule | Status | Evidence |
+|---|---|---|
+| **R16 one environment** | **Deviation, fixed here** | `environment.yml` (Python 3.12, pandas 3.1, pyarrow 26.0, numpy 2.5, scikit-learn 1.10, CMake 4.5, Ninja 1.13, cxx-compiler 1.11, llvm-openmp 23.1, pyflakes 3.4) solves for linux-64, osx-64, osx-arm64 and win-64; `environment-raw.yml` (ThermoRawFileParser 1.4.5) solves for linux-64 and osx-64. Created on Linux: fastdia builds with OpenMP, 22/22 tests, all helper self-tests and the workflow test pass inside it. Missing libraries now stop with a message naming the library and `conda activate fastdia` (`tools/_deps.py`). `tools/check_env.py` reports what is installed; `--imports` (in CI) fails if a script imports something not in `environment.yml`. A new CI job creates the environment on all three systems. |
+| R2 builds anywhere | OK | The engine still needs no third-party library; conda is optional (usage.md §1 option B). |
+| R15 docs | OK | `docs/usage.md` §1 rewritten (conda option A, system tools option B), README quick start uses the environment. |
+
 ## 2026-12-14 (branch of PR 3, after the library-import commit)
 
 Result: **5 deviations found. 4 are fixed in this PR, 1 needs work (engine FDR).** Alex confirmed R3 (Python helpers) the same day.

@@ -2,8 +2,48 @@
 
 fastdia is one command-line program written in C++17. It needs a C++ compiler and CMake. No other
 libraries are needed: the only third-party code (miniz, for compressed mzML) is included in the repository.
+The helper scripts in `tools/` (library workflow, DIA-NN comparison, entrapment) are Python and need
+pandas and pyarrow; `feasibility/` also needs numpy and scikit-learn. The conda environment below
+installs all of it, with the same pinned versions on every system.
 
-## 1. Install the build tools (once)
+## 1. Set up the environment (once)
+
+### Option A (recommended): conda environment
+
+[`environment.yml`](../environment.yml) pins everything the project uses: Python 3.12, pandas, pyarrow, numpy,
+scikit-learn, CMake, Ninja, a C++ compiler and the OpenMP runtime. It solves on Linux, macOS (Intel and Apple
+silicon, macOS 11 or newer) and Windows.
+
+1. Install conda if you don't have it. [Miniforge](https://github.com/conda-forge/miniforge#install) is the
+   smallest option and uses conda-forge by default; Anaconda, Miniconda and mamba/micromamba also work.
+2. From the repository root:
+
+   ```bash
+   conda env create -f environment.yml      # creates the env "fastdia" (a few minutes, once)
+   conda activate fastdia                   # in every new terminal
+   python tools/check_env.py                # lists what is installed and what is missing
+   ```
+
+3. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
+
+   ```bash
+   conda env update -n fastdia -f environment-raw.yml
+   ```
+
+   On Windows and Apple silicon, use the ThermoRawFileParser release zip instead (section 3).
+
+When `environment.yml` changes (after a `git pull`), update the env with
+`conda env update -n fastdia -f environment.yml --prune`. To start over:
+`conda env remove -n fastdia`, then create it again.
+
+**Windows**: conda's compiler package uses Microsoft's compiler, so the
+[Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) ("Desktop development with C++")
+must still be installed once. Run the commands in the "Anaconda Prompt" / "Miniforge Prompt".
+
+If a helper script stops with `needs the Python library 'pyarrow'` (or another library), the environment is
+not active: run `conda activate fastdia`.
+
+### Option B: system tools, no conda
 
 | System | Install |
 |---|---|
@@ -12,7 +52,9 @@ libraries are needed: the only third-party code (miniz, for compressed mzML) is 
 | **macOS** | `xcode-select --install`, then `brew install cmake libomp` (libomp is optional: it gives multithreading) |
 | **Windows** | [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++" (includes CMake), and [Git](https://git-scm.com/download/win). Use the "Developer PowerShell for VS 2022". |
 
-CMake 3.16 or newer is needed (`cmake --version`).
+CMake 3.16 or newer is needed (`cmake --version`). For the helper scripts, Python 3.8 or newer with
+`pip install pandas pyarrow` (and `numpy scikit-learn` for `feasibility/`). Versions other than those in
+`environment.yml` are not tested.
 
 ## 2. Build
 
@@ -24,10 +66,20 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure     # optional: run the tests
 ```
 
+Inside the conda environment, Ninja is faster and puts the program at `build/fastdia` (`build\fastdia.exe`
+on Windows) on every system:
+
+```bash
+conda activate fastdia
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
 The program is `build/fastdia` (Linux/macOS) or `build\Release\fastdia.exe` (Windows).
 The build log says `fastdia: OpenMP enabled` when multithreading is on.
 
-- **macOS multithreading**: Apple's compiler has no OpenMP, so without libomp fastdia runs on one core.
+- **macOS multithreading**: the conda environment includes OpenMP. Without conda, Apple's compiler has no OpenMP, so without libomp fastdia runs on one core.
   After `brew install libomp`, configure with
   `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOpenMP_ROOT=$(brew --prefix libomp)`.
 - **Faster binary for one machine**: add `-DFASTDIA_NATIVE=ON` (uses `-march=native`). The binary then may not
@@ -40,7 +92,7 @@ fastdia reads **centroided mzML**. It does not read Thermo `.raw` directly yet.
 ### Thermo .raw → mzML
 
 **Option A: ThermoRawFileParser** (Linux, macOS, Windows; [releases](https://github.com/compomics/ThermoRawFileParser/releases)
-or `conda install -c bioconda thermorawfileparser`). Its defaults (vendor peak picking, zlib compression) are what
+or `conda env update -n fastdia -f environment-raw.yml` on Linux and Intel macOS, see section 1). Its defaults (vendor peak picking, zlib compression) are what
 fastdia needs:
 
 ```bash
@@ -95,7 +147,7 @@ Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `
 it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
 library without searching.
 
-Converting `.parquet` needs `pip install pandas pyarrow`. DIA-NN is only needed to generate a library or to convert a
+Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
 `.speclib`; a `.tsv` or `.parquet` library can be imported without it.
 
 To use a library by hand: `fastdia import-lib --lib library.tsv --out-lib library.fdlib`, then
