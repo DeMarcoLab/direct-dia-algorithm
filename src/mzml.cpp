@@ -176,8 +176,11 @@ RawRun parse_mzml(const std::string& s, const std::string& name) {
       else if (find_cv(acv, "MS:1000515")) ints = decode_array(s, p, pe, expected);
     }
     if (mzs.size() != ints.size()) throw std::runtime_error("mzML: m/z and intensity arrays differ in length");
-    mz.assign(mzs.begin(), mzs.end());
-    in.assign(ints.begin(), ints.end());
+    // mzML stores 64-bit values; the index keeps 32-bit floats (enough for ppm-level m/z).
+    mz.resize(mzs.size());
+    in.resize(ints.size());
+    for (size_t i = 0; i < mzs.size(); ++i) mz[i] = static_cast<float>(mzs[i]);
+    for (size_t i = 0; i < ints.size(); ++i) in[i] = static_cast<float>(ints[i]);
     run.add_spectrum(level, rt, lo, hi, mz, in);
   }
   if (run.n_spectra() == 0) throw std::runtime_error("no MS1/MS2 spectra found in " + name);

@@ -32,7 +32,7 @@ struct RunIndex {
                         const float* peak_mz, const float* peak_intensity, double bin_ppm,
                         double mz_min, double mz_max);
 
-  int64_t bin_of(double mz) const;
+  int64_t bin_of(double mz_value) const;
 
   // Adds intensities of peaks with mz in [mz_lo, mz_hi] and cycle in [c0, c1) into
   // out[cycle - c0]. If mz_acc is not null, also adds intensity * (mz - mz_ref) / mz_ref * 1e6

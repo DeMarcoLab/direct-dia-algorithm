@@ -22,7 +22,7 @@ void convolve(const float* in, int n, const std::vector<float>& k, float* out) {
   const int h = static_cast<int>(k.size() / 2);
   for (int t = 0; t < n; ++t) {
     float acc = 0.f;
-    const int j0 = std::max(0, h - t), j1 = std::min<int>(k.size(), n - t + h);
+    const int j0 = std::max(0, h - t), j1 = std::min(static_cast<int>(k.size()), n - t + h);
     for (int j = j0; j < j1; ++j) acc += k[j] * in[t + j - h];
     out[t] = acc;
   }

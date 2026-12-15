@@ -52,7 +52,23 @@ not active: run `conda activate fastdia`.
 | **macOS** | `xcode-select --install`, then `brew install cmake libomp` (libomp is optional: it gives multithreading) |
 | **Windows** | [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++" (includes CMake), and [Git](https://git-scm.com/download/win). Use the "Developer PowerShell for VS 2022". |
 
-CMake 3.16 or newer is needed (`cmake --version`). For the helper scripts, Python 3.8 or newer with
+#### What the C++ build needs
+
+That's all: a C++17 compiler, CMake and, optionally, OpenMP. The build downloads nothing and finds no
+library except OpenMP, so it also works offline. The only third-party code (miniz, for zlib-compressed mzML)
+is in `third_party/` and compiled with the rest.
+
+| Requirement | Minimum | Tested in CI |
+|---|---|---|
+| CMake | 3.16 (3.20 for `ctest --test-dir`) | 3.16 and current |
+| GCC (Linux) | 9 | 9 and the runner's default |
+| Clang / Apple Clang | no minimum checked yet; any recent Xcode works | Apple Clang (current Xcode), conda clang 19; Clang 18, and Clang 19 with libc++, checked by hand |
+| MSVC (Windows) | Visual Studio 2019 16.10 (`/openmp:llvm`) | current Visual Studio, conda's vs2022 |
+| OpenMP | optional: without it fastdia builds and runs single-threaded | with and without |
+
+MinGW/MSYS2 on Windows and 32-bit systems are not tested.
+
+For the helper scripts, Python 3.8 or newer with
 `pip install pandas pyarrow` (and `numpy scikit-learn` for `feasibility/`). Versions other than those in
 `environment.yml` are not tested.
 
@@ -65,6 +81,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure     # optional: run the tests
 ```
+
+`ctest --test-dir` needs CMake 3.20. With CMake 3.16 to 3.19, run the tests from inside the build folder:
+`cd build`, then `ctest -C Release --output-on-failure`.
 
 Inside the conda environment, Ninja is faster and puts the program at `build/fastdia` (`build\fastdia.exe`
 on Windows) on every system:
@@ -79,9 +98,20 @@ ctest --test-dir build --output-on-failure
 The program is `build/fastdia` (Linux/macOS) or `build\Release\fastdia.exe` (Windows).
 The build log says `fastdia: OpenMP enabled` when multithreading is on.
 
-- **macOS multithreading**: the conda environment includes OpenMP. Without conda, Apple's compiler has no OpenMP, so without libomp fastdia runs on one core.
-  After `brew install libomp`, configure with
-  `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOpenMP_ROOT=$(brew --prefix libomp)`.
+- **macOS multithreading**: Apple's compiler has no OpenMP. `brew install libomp` is enough: the build finds
+  Homebrew's libomp (or the conda environment's) on its own. If it is somewhere else, add
+  `-DOpenMP_ROOT=/path/to/libomp`. Without libomp fastdia builds and runs on one core.
+- **Check the build log** for `fastdia: OpenMP enabled`. `OpenMP not found, building single-threaded` means
+  it works but uses one core.
+- **Moving the program to another computer**: copy `fastdia` and make sure the OpenMP runtime is there too:
+  `libgomp` (Linux, part of GCC's runtime, installed almost everywhere), `libomp.dylib` (macOS: `brew install
+  libomp` on that computer) or `libomp140.x86_64.dll` (Windows: the latest
+  [Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)).
+  A binary built inside the conda environment needs that environment on the other computer as well, so
+  build with the system tools (option B) for a program you want to copy. Or build with
+  `-DFASTDIA_OPENMP=OFF` for a program with no runtime dependencies beyond the C++ runtime, at the cost of
+  using one core.
+- **Warnings as errors**: `-DFASTDIA_WERROR=ON` (CI uses it on every system).
 - **Faster binary for one machine**: add `-DFASTDIA_NATIVE=ON` (uses `-march=native`). The binary then may not
   run on other CPUs.
 

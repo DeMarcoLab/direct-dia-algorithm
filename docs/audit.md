@@ -2,6 +2,22 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-15 (C++ build requirements)
+
+Alex asked to look for any forgotten library or environment requirement for the C++ code. Result: **no missing
+library**, and 4 gaps were fixed.
+
+| Check | Result |
+|---|---|
+| External libraries / downloads | None. Only OpenMP is looked up (optional). No FetchContent, no submodules; miniz is vendored. Builds offline. |
+| Headers self-contained | Every header in `include/fastdia/` compiles on its own (GCC 13, Clang 18). The build is clean with libc++ and `_LIBCPP_REMOVE_TRANSITIVE_INCLUDES` (Clang 19), which catches missing `#include`s the way macOS would. |
+| No non-portable APIs | No `std::filesystem`, floating-point `from_chars`, POSIX-only or compiler-specific calls; `omp.h` only under `#ifdef _OPENMP`. |
+| Toolchains built and tested by hand | GCC 9.5 + CMake 3.16.5, GCC 13 + CMake 3.16.8, Clang 18, Clang 19 + libc++ + llvm-openmp, without OpenMP: all 22 tests pass. |
+| **Gap: `ctest --test-dir`** | Fixed in docs. It needs CMake 3.20, but the docs said 3.16. |
+| **Gap: macOS OpenMP** | Fixed. The macOS CI built single-threaded, and the documented `-DOpenMP_ROOT` flag was never tested. CMake now finds Homebrew's or conda's libomp on its own, and CI installs libomp and fails if OpenMP is off. |
+| **Gap: MSVC warnings** | Fixed. 3 warnings (C4244 double→float in the mzML reader, C4267, C4458). CI now builds with warnings as errors (`FASTDIA_WERROR`) on every system. |
+| **Gap: minimums not tested** | Fixed. A new CI job builds and tests with GCC 9 + CMake 3.16, and another builds without OpenMP. Runtime libraries needed when copying the binary are documented (usage.md §2). |
+
 ## 2026-12-15 (environment)
 
 Result: **1 deviation found and fixed.** The Python helpers imported pandas, pyarrow, numpy and scikit-learn,

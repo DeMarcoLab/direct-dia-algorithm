@@ -16,8 +16,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install libomp (macOS, as in docs/usage.md option B)
+        if: runner.os == 'macOS'
+        run: brew install libomp
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFASTDIA_WERROR=ON | tee configure.log
+          grep -q "fastdia: OpenMP enabled" configure.log || { echo "::error::OpenMP not found"; exit 1; }
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -40,6 +46,32 @@ jobs:
           python tools/test_workflow.py $exe
       - name: Every Python import is declared in environment.yml
         run: python tools/check_env.py --imports
+
+  # Oldest supported toolchain (docs/usage.md: CMake 3.16, GCC 9) and the
+  # single-threaded fallback. Uses only what the repository contains: no downloads at build time.
+  oldest-toolchain:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: oldest
+          create-args: gcc_linux-64=9 gxx_linux-64=9 cmake=3.16 make
+          init-shell: bash
+      - name: Build and test with GCC 9 + CMake 3.16, warnings as errors
+        run: |
+          cmake --version | head -1; $CXX --version | head -1
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFASTDIA_WERROR=ON
+          cmake --build build --parallel
+          cd build && ctest --output-on-failure
+      - name: Build and test without OpenMP
+        run: |
+          cmake -S . -B build-noomp -DCMAKE_BUILD_TYPE=Release -DFASTDIA_OPENMP=OFF -DFASTDIA_WERROR=ON
+          cmake --build build-noomp --parallel
+          cd build-noomp && ctest --output-on-failure
 
   # The documented setup (docs/usage.md section 1, option A): create the conda
   # environment from environment.yml, build with its compiler, run every helper.
@@ -71,7 +103,7 @@ jobs:
       - name: Environment report
         run: python tools/check_env.py --imports
       - name: Configure (Ninja, conda compiler)
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTDIA_WERROR=ON
       - name: Build
         run: cmake --build build --parallel
       - name: Test

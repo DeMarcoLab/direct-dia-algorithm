@@ -20,7 +20,9 @@ reported q-values must mean what they say, and every speed-up is validated again
 - **R1. All C++, one binary** (`fastdia`). C++17, CMake. (2026-12-14, Alex chose this over Python + C++.)
 - **R2. Compiles easily on any machine.** Linux, macOS and Windows with a stock compiler; no required third-party
   libraries (small permissively licensed code may be vendored in `third_party/`); optional speed-ups (OpenMP,
-  `-march=native`) must fall back cleanly. CI builds and tests on all three systems. (2026-12-14: "as long as we
+  `-march=native`) must fall back cleanly. CI builds and tests on all three systems with warnings as errors,
+  plus the oldest supported toolchain (GCC 9, CMake 3.16) and a build without OpenMP; the build downloads nothing.
+  Requirements and minimum versions are listed in [usage.md](usage.md) §1. (2026-12-14: "as long as we
   can compile it easily on any machine. consider portability and environment".)
 - **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN, converting its
   `.parquet` library and comparing reports are done by Python scripts in `tools/`, because they orchestrate

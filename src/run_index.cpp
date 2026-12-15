@@ -7,8 +7,8 @@
 
 namespace fastdia {
 
-int64_t RunIndex::bin_of(double mz) const {
-  return static_cast<int64_t>(std::floor(std::log(mz) * inv_log_step)) - min_bin;
+int64_t RunIndex::bin_of(double mz_value) const {
+  return static_cast<int64_t>(std::floor(std::log(mz_value) * inv_log_step)) - min_bin;
 }
 
 RunIndex RunIndex::build(int n_windows, int n_cycles, int64_t n_spec, const int32_t* spec_window,
