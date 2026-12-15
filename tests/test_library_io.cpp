@@ -1,5 +1,9 @@
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <iterator>
+#include <string>
 
 #include "check.hpp"
 #include "fastdia/library_io.hpp"
@@ -48,8 +52,15 @@ TEST(import_diann_style_table_and_cache) {
 
   add_decoys(lib, ip.fragments);
   flatten(lib, FlattenParams{});
+  lib.set_info("label", "HeLa");
+  lib.set_info("min-length", "7");
+  lib.set_info("label", "HeLa 2");  // overwrites, does not append
   save_library(cache, lib);
   const Library back = load_library(cache);
+  CHECK(back.info.size() == 2);
+  CHECK(back.info_value("label") == "HeLa 2");
+  CHECK(back.info_value("min-length") == "7");
+  CHECK(back.info_value("missing").empty());
   CHECK(back.size() == lib.size());
   CHECK(back.sequence == lib.sequence);
   CHECK(back.frag_mz == lib.frag_mz);
@@ -57,6 +68,35 @@ TEST(import_diann_style_table_and_cache) {
   CHECK(back.protein_names == lib.protein_names);
   std::remove(path.c_str());
   std::remove(cache.c_str());
+}
+
+// Files written before provenance was added (FDLIB001) must still load, with empty info.
+TEST(fdlib_version1_still_loads) {
+  const std::string v2 = "test_v1_tmp.fdlib", v1 = "test_v1_tmp_old.fdlib";
+  Library lib;
+  lib.sequence = {"PEPTIDEK"}; lib.charge = {2}; lib.mz = {precursor_mz("PEPTIDEK", 2)}; lib.rt = {0.5f};
+  lib.decoy = {0}; lib.pair = {-1}; lib.prot_start = {0}; lib.prot_stop = {1}; lib.prot_ids = {0};
+  lib.protein_names = {"P1"}; lib.frag_start = {0}; lib.frag_stop = {1}; lib.frag_mz = {500.f};
+  lib.frag_int = {1.f}; lib.frag_type = {'y'}; lib.frag_num = {4}; lib.frag_charge = {1};
+  lib.set_info("label", "x");
+  save_library(v2, lib);
+  // Rewrite as version 1: old magic, no info block (one empty-vector count of 8 bytes).
+  std::ifstream in(v2, std::ios::binary);
+  std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  in.close();
+  uint64_t n_info = 0;
+  std::memcpy(&n_info, bytes.data() + 8, sizeof n_info);
+  CHECK(n_info == 1);
+  // skip the info block: count (8 bytes) + one string (4-byte length + "label=x")
+  const size_t info_bytes = 8 + 4 + std::string("label=x").size();
+  std::string old = std::string("FDLIB001") + bytes.substr(8 + info_bytes);
+  std::ofstream(v1, std::ios::binary) << old;
+  const Library back = load_library(v1);
+  CHECK(back.info.empty());
+  CHECK(back.sequence == lib.sequence);
+  CHECK(back.frag_mz == lib.frag_mz);
+  std::remove(v2.c_str());
+  std::remove(v1.c_str());
 }
 
 TEST(import_rejects_missing_columns) {

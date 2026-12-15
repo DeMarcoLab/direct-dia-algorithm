@@ -205,7 +205,9 @@ void write_library_table(const std::string& path, const Library& lib) {
 // ---------------------------------------------------------------- binary cache
 namespace {
 
-constexpr char kMagic[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '1'};
+// Version 2 adds the provenance lines (Library::info) after the magic; version 1 files still load.
+constexpr char kMagic[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '2'};
+constexpr char kMagicV1[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '1'};
 
 template <class T>
 void put(std::ofstream& o, const std::vector<T>& v) {
@@ -250,6 +252,7 @@ void save_library(const std::string& path, const Library& lib) {
   std::ofstream o(path, std::ios::binary);
   if (!o) throw std::runtime_error("cannot write " + path);
   o.write(kMagic, sizeof kMagic);
+  put(o, lib.info);
   put(o, lib.sequence); put(o, lib.charge); put(o, lib.mz); put(o, lib.rt); put(o, lib.decoy); put(o, lib.pair);
   put(o, lib.prot_start); put(o, lib.prot_stop); put(o, lib.prot_ids); put(o, lib.protein_names);
   put(o, lib.frag_start); put(o, lib.frag_stop); put(o, lib.frag_mz); put(o, lib.frag_int);
@@ -262,8 +265,11 @@ Library load_library(const std::string& path) {
   if (!in) throw std::runtime_error("cannot open " + path);
   char magic[8];
   in.read(magic, sizeof magic);
-  if (!in || std::memcmp(magic, kMagic, sizeof magic) != 0) throw std::runtime_error(path + " is not a fastdia .fdlib file (or another version)");
+  const bool v2 = in && std::memcmp(magic, kMagic, sizeof magic) == 0;
+  const bool v1 = in && std::memcmp(magic, kMagicV1, sizeof magic) == 0;
+  if (!v1 && !v2) throw std::runtime_error(path + " is not a fastdia .fdlib file (or a newer version)");
   Library lib;
+  if (v2) get(in, lib.info);
   get(in, lib.sequence); get(in, lib.charge); get(in, lib.mz); get(in, lib.rt); get(in, lib.decoy); get(in, lib.pair);
   get(in, lib.prot_start); get(in, lib.prot_stop); get(in, lib.prot_ids); get(in, lib.protein_names);
   get(in, lib.frag_start); get(in, lib.frag_stop); get(in, lib.frag_mz); get(in, lib.frag_int);

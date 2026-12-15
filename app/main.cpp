@@ -1,5 +1,6 @@
 // fastdia command line. Run `fastdia help` for the options; docs/usage.md explains them.
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -27,7 +28,8 @@ const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
 
 usage:
   fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
-  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [filters]
+  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [filters]
+  fastdia lib-info   FILE.fdlib
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
   fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
 
@@ -41,6 +43,13 @@ library:
                         import-lib. Without --lib, the FASTA is digested and the built-in stand-in
                         predictor is used (for testing only).
   --out-lib FILE        import-lib: where to write the .fdlib (fast to load, decoys included)
+  --save-lib FILE       search: also save the library built in steps 1-4 as an .fdlib, so the next
+                        search with the same FASTA/library and settings starts from it (--lib FILE)
+  --label NAME          a name stored in the .fdlib (e.g. "HeLa"); shown by lib-info
+
+  An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
+  made. It does not depend on the gradient: retention times are relative and are calibrated per
+  run, so one .fdlib serves every gradient length and every run of that FASTA.
 
 search / bench options:
   --out FILE            report (default report.tsv; one file for all runs)
@@ -74,7 +83,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -115,6 +124,61 @@ SearchParams search_params(const Args& a) {
   return sp;
 }
 
+const char* const kDigestKeys[] = {"missed-cleavages", "min-length", "max-length", "min-charge",
+                                   "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments"};
+
+std::string now_utc() {
+  const std::time_t t = std::time(nullptr);
+  char buf[32];
+  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
+  return buf;
+}
+
+// Records how a library was made, so a saved .fdlib can be checked before reuse.
+void stamp_library(Library& lib, const Args& a, const std::string& source, const std::string& predictor) {
+  const DigestParams dp = digest_params(a);
+  lib.set_info("fastdia", "0.0.1");
+  lib.set_info("created", now_utc());
+  lib.set_info("source", source);
+  lib.set_info("predictor", predictor);
+  lib.set_info("decoys", "mutation, Demichev 2020 (fastdia add_decoys v1)");
+  lib.set_info("missed-cleavages", std::to_string(dp.missed_cleavages));
+  lib.set_info("min-length", std::to_string(dp.min_length));
+  lib.set_info("max-length", std::to_string(dp.max_length));
+  lib.set_info("min-charge", std::to_string(dp.min_charge));
+  lib.set_info("max-charge", std::to_string(dp.max_charge));
+  lib.set_info("min-mz", get(a, "min-mz", "400"));
+  lib.set_info("max-mz", get(a, "max-mz", "1200"));
+  lib.set_info("var-mods", std::to_string(dp.max_var_mods));
+  lib.set_info("top-fragments", get(a, "top-fragments", "12"));
+  if (a.count("label")) lib.set_info("label", get(a, "label", ""));
+}
+
+// A saved library keeps the settings it was made with. Warn when the command line asks
+// for different ones, because they cannot be applied without rebuilding steps 1-4.
+void check_saved_settings(const Library& lib, const Args& a, const std::string& path) {
+  if (lib.info.empty()) {
+    std::cerr << "  (no provenance stored: " << path << " was saved by an older fastdia)\n";
+    return;
+  }
+  int n = 0;
+  for (const char* k : kDigestKeys) {
+    if (!a.count(k)) continue;
+    const std::string saved = lib.info_value(k), asked = get(a, k, "");
+    if (saved.empty() || saved == asked) continue;
+    bool same = false;
+    try { same = std::stod(saved) == std::stod(asked); } catch (const std::exception&) {}
+    if (same) continue;
+    std::cerr << "  warning: --" << k << " " << asked << " ignored, this library was built with " << saved << "\n";
+    ++n;
+  }
+  if (n) std::cerr << "  to apply new settings, rebuild the library (search --fasta/--lib TABLE --save-lib)\n";
+}
+
+void print_info(const Library& lib, std::ostream& os, const std::string& indent) {
+  for (const auto& line : lib.info) os << indent << line << "\n";
+}
+
 Library build_library(const std::vector<Protein>& proteins, const Args& a) {
   const auto t0 = Clock::now();
   FragmentParams fp;
@@ -124,6 +188,7 @@ Library build_library(const std::vector<Protein>& proteins, const Args& a) {
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);                                 // step 4
+  stamp_library(lib, a, get(a, "fasta", ""), "built-in stand-in (HeuristicPredictor)");
   std::cerr << "steps 1-4 library: " << lib.n_targets() << " target precursors + decoys (" << secs(t0) << " s)\n";
   return lib;
 }
@@ -164,7 +229,10 @@ Library library_from_file(const std::string& path, const Args& a) {
   const auto t0 = Clock::now();
   if (ends_with(path, ".fdlib")) {
     Library lib = load_library(path);
-    std::cerr << "library " << path << ": " << lib.n_targets() << " target precursors + decoys (" << secs(t0) << " s)\n";
+    const std::string label = lib.info_value("label");
+    std::cerr << "library " << path << (label.empty() ? "" : " [" + label + "]") << ": " << lib.n_targets()
+              << " target precursors + decoys, steps 1-4 reused (" << secs(t0) << " s)\n";
+    check_saved_settings(lib, a, path);
     return lib;
   }
   if (ends_with(path, ".speclib") || ends_with(path, ".parquet"))
@@ -183,15 +251,27 @@ Library library_from_file(const std::string& path, const Args& a) {
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);
+  stamp_library(lib, a, path, "imported table");
   std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
   return lib;
 }
 
 int import_cmd(const Args& a) {
   if (!a.count("lib") || !a.count("out-lib")) throw std::runtime_error("import-lib needs --lib and --out-lib");
-  const Library lib = library_from_file(get(a, "lib", ""), a);
+  Library lib = library_from_file(get(a, "lib", ""), a);
+  if (a.count("label")) lib.set_info("label", get(a, "label", ""));
   save_library(get(a, "out-lib", ""), lib);
   std::cerr << "wrote " << get(a, "out-lib", "") << "\n";
+  return 0;
+}
+
+int lib_info_cmd(int argc, char** argv) {
+  if (argc < 3) throw std::runtime_error("lib-info needs a .fdlib file");
+  const Library lib = load_library(argv[2]);
+  std::cout << argv[2] << "\n  n_targets=" << lib.n_targets() << "\n  n_decoys=" << lib.size() - lib.n_targets()
+            << "\n  n_fragments=" << lib.frag_mz.size() << "\n  n_proteins=" << lib.protein_names.size() << "\n";
+  if (lib.info.empty()) std::cout << "  (no provenance stored: saved by an older fastdia)\n";
+  print_info(lib, std::cout, "  ");
   return 0;
 }
 
@@ -200,7 +280,12 @@ int search_cmd(const Args& a) {
   if ((!a.count("fasta") && !a.count("lib")) || !a.count("run"))
     throw std::runtime_error("search needs --run and either --lib or --fasta");
   const auto t_all = Clock::now();
-  const Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
+  Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
+  if (a.count("save-lib")) {
+    if (a.count("label")) lib.set_info("label", get(a, "label", ""));
+    save_library(get(a, "save-lib", ""), lib);
+    std::cerr << "saved steps 1-4 library: " << get(a, "save-lib", "") << " (next time: --lib " << get(a, "save-lib", "") << ")\n";
+  }
   const SearchParams sp = search_params(a);
   const int scout_top = std::stoi(get(a, "scout-top", "0"));
   const double scout_q = std::stod(get(a, "scout-q", "0.05"));
@@ -343,6 +428,7 @@ int main(int argc, char** argv) {
     const std::string cmd = argv[1];
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { std::cout << kUsage; return 0; }
     if (cmd == "version" || cmd == "--version") { std::cout << "fastdia 0.0.1\n"; return 0; }
+    if (cmd == "lib-info") return lib_info_cmd(argc, argv);
     const Args a = parse_args(argc, argv, 2);
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);

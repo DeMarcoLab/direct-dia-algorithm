@@ -395,4 +395,18 @@ void flatten(Library& lib, const FlattenParams& p) {
   lib = subset(lib, order);
 }
 
+std::string Library::info_value(const std::string& key) const {
+  const std::string k = key + "=";
+  for (const auto& line : info)
+    if (line.compare(0, k.size(), k) == 0) return line.substr(k.size());
+  return "";
+}
+
+void Library::set_info(const std::string& key, const std::string& value) {
+  const std::string k = key + "=";
+  for (auto& line : info)
+    if (line.compare(0, k.size(), k) == 0) { line = k + value; return; }
+  info.push_back(k + value);
+}
+
 }  // namespace fastdia

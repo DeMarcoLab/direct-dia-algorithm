@@ -32,7 +32,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Step | File | Status in this version |
 |---|---|---|
 | 1 Digest | `src/library.cpp` `digest`, `read_fasta` | Trypsin/P, missed cleavages, length, charge, m/z range, fixed CAM, variable Met-ox. |
-| 2 Predict RT / MS2 | `src/library_io.cpp`, `tools/diann_library.py` | **Imported from DIA-NN's pre-trained predictor** (`.predicted.speclib` → `.parquet` → `.tsv` → `.fdlib`), found/generated once per FASTA + settings in `~/.fastdia/libraries`. `HeuristicPredictor` remains as a stand-in for tests. |
+| 2 Predict RT / MS2 | `src/library_io.cpp`, `tools/diann_library.py` | **Imported from DIA-NN's pre-trained predictor** (`.predicted.speclib` → `.parquet` → `.tsv` → `.fdlib`), found/generated once per FASTA + settings in `~/.fastdia/libraries`. The `.fdlib` (format 2) stores steps 1-4 done plus provenance (source, predictor, decoys, settings, label); `search --lib X.fdlib` skips steps 1-4, `--save-lib` writes one, `lib-info` shows it. `HeuristicPredictor` remains as a stand-in for tests. |
 | 3 Decoys | `src/library.cpp` `add_decoys` | DIA-NN's published residue-mutation scheme; target/decoy rows are paired. |
 | 4 Flatten | `src/library.cpp` `flatten`, `subset` | Top-k fragments, normalised; precursors sorted by m/z. `subset` is the hook for calibration and scout/expand. |
 | 5 Raw data | `src/mzml.cpp`, `src/run.cpp`, `src/run_index.cpp` | mzML reader (zlib via vendored miniz), isolation-scheme detection, cycle assignment, **log-m/z bucketed, cycle-sorted index** built in parallel per window. |

@@ -83,8 +83,21 @@ def main():
     require("pyarrow", "the workflow test")
     pq = os.path.join(d, "user_lib.parquet")
     pd.read_csv(lib, sep="\t").to_parquet(pq)
-    subprocess.check_call(run + ["--library", pq, "--out", os.path.join(d, "r3.tsv")],
-                          env=dict(env, FASTDIA_LIB_DIR=os.path.join(d, "libs2")))
+    libs2 = dict(env, FASTDIA_LIB_DIR=os.path.join(d, "libs2"))
+    subprocess.check_call(run + ["--library", pq, "--label", "HeLa", "--out", os.path.join(d, "r3.tsv")], env=libs2)
+    # 5. reuse the saved library by its label, with no FASTA and no DIA-NN: steps 1-4 skipped
+    reuse = [sys.executable, os.path.join(HERE, "fastdia_run.py"), "--library", "hela", "--run", mzml,
+             "--fastdia", fastdia, "--yes", "--out", os.path.join(d, "r4.tsv")]
+    p = subprocess.run(reuse, env=dict(libs2, FAKE_DIANN_LIBRARY="/nonexistent"), capture_output=True, text=True)
+    assert p.returncode == 0 and "steps 1-4 reused" in p.stderr and "[HeLa]" in p.stderr, p.stderr
+    with open(os.path.join(d, "r3.tsv")) as f3, open(os.path.join(d, "r4.tsv")) as f4:
+        assert f3.read() == f4.read(), "same library, same run: reports must match"
+    lst = subprocess.run([sys.executable, os.path.join(HERE, "fastdia_run.py"), "--list"], env=libs2,
+                         capture_output=True, text=True, check=True).stdout
+    assert "HeLa" in lst and "1 libraries" in lst, lst
+    # 6. an unknown label fails with a hint
+    p = subprocess.run(reuse[:3] + ["nope"] + reuse[4:], env=libs2, capture_output=True, text=True)
+    assert p.returncode != 0 and "--list" in p.stderr, p.stderr
     print(f"workflow test passed ({n} precursors at 1% FDR with the imported library)")
 
 

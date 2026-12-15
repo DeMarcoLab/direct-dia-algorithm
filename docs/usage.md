@@ -180,6 +180,36 @@ library without searching.
 Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
 `.speclib`; a `.tsv` or `.parquet` library can be imported without it.
 
+### Reuse a ready library: steps 1-4 skipped
+
+The `.fdlib` is the library with steps 1-4 already done: digest, prediction, decoys and the flattened fragment
+table. A search that starts from it skips all four and starts with the runs (on a 27 k-precursor test library: 0.01 s to load instead of
+0.7 s to import from TSV, plus the DIA-NN prediction and conversion the first time). You can pick one directly:
+
+```bash
+# first time: make it and give it a name
+python3 tools/fastdia_run.py --fasta hela.fasta --label HeLa --diann /path/to/diann --run day1.mzML
+# from then on: select it by name, no FASTA or DIA-NN needed
+python3 tools/fastdia_run.py --library HeLa --run day2_60min.mzML --run day2_120min.mzML
+python3 tools/fastdia_run.py --list            # what is in the library folder: label, FASTA, settings, size
+fastdia lib-info ~/.fastdia/libraries/hela.<key>.fdlib    # everything stored in one file
+```
+
+`--library` takes a label, a file name from `--list`, or the path of any `.fdlib` (used in place, not copied).
+With the plain binary: `fastdia search --fasta hela.fasta --save-lib hela.fdlib --label HeLa --run ...` once,
+then `fastdia search --lib hela.fdlib --run ...`.
+
+- **The gradient does not matter.** Predicted retention times are relative (0 to 1 over the gradient) and each
+  run is calibrated on its own in step 6, which takes well under a second. So one HeLa library serves 30, 60 and
+  120 min gradients and every instrument. A new library is only needed when the FASTA, the digest settings or the
+  predictor change.
+- **What is stored**: each `.fdlib` records how it was made (source library or FASTA, predictor, decoy method,
+  digest settings, top fragments, fastdia version, date, label). `fastdia lib-info` prints it.
+- **Settings are checked**: if you pass digest options that differ from the ones stored in the library (for
+  example `--min-length 8` with a library built with 7), fastdia warns that they are ignored and tells you to
+  rebuild. It never re-digests silently.
+- `.fdlib` files from before this change still load; they just have no stored provenance.
+
 To use a library by hand: `fastdia import-lib --lib library.tsv --out-lib library.fdlib`, then
 `fastdia search --lib library.fdlib --run ...`. fastdia reads DIA-NN's column names (`Modified.Sequence`,
 `Precursor.Charge`, `RT`, `Protein.Ids`, `Product.Mz`, `Relative.Intensity`, `Fragment.Type`,

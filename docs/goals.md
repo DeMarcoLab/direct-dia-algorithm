@@ -45,6 +45,10 @@ reported q-values must mean what they say, and every speed-up is validated again
 - **R8. One library per FASTA + settings, in a default location** (`~/.fastdia/libraries` or `$FASTDIA_LIB_DIR`).
   The workflow looks there first; if the library is missing it **asks** whether to generate it with DIA-NN or to
   import an existing one, and never silently searches without it. (2026-12-14)
+  A ready `.fdlib` (steps 1-4 done) can be selected directly, by path or by a label such as "HeLa", with no FASTA
+  or DIA-NN; it records how it was made, and fastdia warns when the command line asks for different digest
+  settings. The library does not depend on the gradient (RT is relative, calibrated per run). (2026-12-15, Alex:
+  "if we run the same fasta with the same gradient we don't need to recalculate this step".)
 
 ### Search strategy and FDR
 

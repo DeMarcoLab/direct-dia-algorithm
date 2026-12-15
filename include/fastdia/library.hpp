@@ -40,6 +40,12 @@ struct Library {
   std::vector<uint8_t> frag_num;      // ion number (b3 = 3)
   std::vector<uint8_t> frag_charge;
 
+  // --- provenance (saved in .fdlib): "key=value" lines, e.g. source, digest settings,
+  // decoy method, label. Lets a saved library be reused safely (steps 1-4 skipped).
+  std::vector<std::string> info;
+  std::string info_value(const std::string& key) const;  // "" if absent
+  void set_info(const std::string& key, const std::string& value);
+
   int64_t size() const { return static_cast<int64_t>(mz.size()); }
   int64_t n_targets() const;
   void check() const;  // throws std::logic_error if arrays are inconsistent

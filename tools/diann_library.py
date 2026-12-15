@@ -13,8 +13,14 @@ File names:        <fasta name>.<settings key>.<ext>, where ext is
                      .fdlib              fastdia's own cache (decoys added, fast to load)
                      .json               where it came from and with which settings
 
+The .fdlib holds steps 1-4 already done (digest, prediction, decoys, flattened fragments), so
+a search that finds it skips them. It does not depend on the gradient: retention times are
+relative and calibrated per run. Give one a name with --label (e.g. HeLa) and reuse it by name:
+  python3 tools/fastdia_run.py --library HeLa --run a.mzML        (no FASTA needed)
+  python3 tools/diann_library.py --list                           (what is in the folder)
+
 Run as a script to prepare a library without searching:
-  python3 tools/diann_library.py --fasta human.fasta [--diann /path/to/diann] [--library FILE] [--yes]
+  python3 tools/diann_library.py --fasta human.fasta [--diann /path/to/diann] [--library FILE] [--label NAME] [--yes]
 """
 import argparse
 import hashlib
@@ -46,8 +52,10 @@ def add_settings_args(ap):
 
 def add_library_args(ap):
     ap.add_argument("--diann", help="DIA-NN executable, used to generate or convert a library")
-    ap.add_argument("--library", help="import this library (.predicted.speclib, .parquet, .tsv or .fdlib) "
-                                      "instead of looking in the default location")
+    ap.add_argument("--library", help="use this library: a ready .fdlib, the label or name of one in the library "
+                                      "folder (see --list), or a file to import (.predicted.speclib, .parquet, .tsv)")
+    ap.add_argument("--label", help="name to store with a newly made library (e.g. HeLa), to select it later "
+                                    "with --library NAME")
     ap.add_argument("--lib-dir", help="library folder (default $FASTDIA_LIB_DIR or ~/.fastdia/libraries)")
     ap.add_argument("--generate", action="store_true", help="generate with DIA-NN without asking if none is found")
     ap.add_argument("--yes", action="store_true", help="never ask; fail if no library can be found or made")
@@ -185,10 +193,48 @@ def to_fdlib(fastdia, source, d, name, settings, a, log):
         parquet_to_tsv(src, tsv)
         src = tsv
     fd = os.path.join(d, name + ".fdlib")
-    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings), log)
+    label = getattr(a, "label", None)
+    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings)
+        + (["--label", label] if label else []), log)
     with open(os.path.join(d, name + ".json"), "w") as f:
-        json.dump(dict(source=os.path.abspath(source), settings=settings, created=time.ctime()), f, indent=2)
+        json.dump(dict(source=os.path.abspath(source), fasta=os.path.abspath(a.fasta) if a.fasta else "",
+                       label=label or "", settings=settings, created=time.ctime()), f, indent=2)
     return fd
+
+
+def read_meta(fdlib):
+    meta = fdlib[: -len(".fdlib")] + ".json"
+    if os.path.exists(meta):
+        with open(meta) as f:
+            return json.load(f)
+    return {}
+
+
+def list_libraries(d):
+    """The .fdlib files in the library folder with their label, settings and source."""
+    out = []
+    if not os.path.isdir(d):
+        return out
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".fdlib"):
+            p = os.path.join(d, f)
+            m = read_meta(p)
+            out.append(dict(path=p, name=f[: -len(".fdlib")], label=m.get("label", ""),
+                            fasta=m.get("fasta", ""), source=m.get("source", ""), created=m.get("created", ""),
+                            settings=m.get("settings", {}), mb=os.path.getsize(p) / 1e6))
+    return out
+
+
+def find_by_name(d, ref):
+    """A library in the folder whose label, name or name stem matches ref (case-insensitive)."""
+    r = ref.lower()
+    hits = [x for x in list_libraries(d) if r in (x["label"].lower(), x["name"].lower())]
+    if not hits:
+        hits = [x for x in list_libraries(d) if x["name"].lower().split(".")[0] == r]
+    if len(hits) > 1:
+        sys.exit(f"--library {ref} matches {len(hits)} libraries in {d}; give the full name:\n  "
+                 + "\n  ".join(x["name"] for x in hits))
+    return hits[0]["path"] if hits else None
 
 
 def find_existing(d, name, fasta):
@@ -218,6 +264,17 @@ def resolve_library(a, fastdia):
     """Returns the path of a ready .fdlib for a.fasta + settings, making it if needed."""
     settings = settings_of(a)
     d = lib_dir(a)
+    if a.library and not os.path.exists(a.library):
+        found = find_by_name(d, a.library)
+        if not found:
+            sys.exit(f"--library {a.library}: no such file, and no library with that label or name in {d} "
+                     "(see --list)")
+        a.library = found
+    if a.library and a.library.endswith(".fdlib"):
+        print(f"library: {a.library} (steps 1-4 reused)", file=sys.stderr)
+        return a.library  # ready to search: used in place, settings stored inside it
+    if not a.fasta:
+        sys.exit("give --fasta (to find or make its library) or --library (a ready .fdlib or its label)")
     name = library_key(a.fasta, settings)
     log = os.path.join(d, name + ".log")
     if a.library:
@@ -267,14 +324,30 @@ def library_source(fdlib):
     return None
 
 
+def print_libraries(d):
+    libs = list_libraries(d)
+    print(f"{len(libs)} libraries in {d}")
+    for x in libs:
+        s = x["settings"]
+        st = (f"mc {s.get('missed_cleavages')}, len {s.get('min_length')}-{s.get('max_length')}, "
+              f"z {s.get('min_charge')}-{s.get('max_charge')}, m/z {s.get('min_mz')}-{s.get('max_mz')}, "
+              f"var mods {s.get('var_mods')}") if s else "settings: see fastdia lib-info"
+        print(f"  {x['label'] or '-':<12} {x['name']}  ({x['mb']:.0f} MB, {x['created'] or '?'})\n"
+              f"               FASTA {x['fasta'] or '?'}; {st}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--fasta", required=True)
+    ap.add_argument("--fasta")
     ap.add_argument("--fastdia", default="build/fastdia")
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--list", action="store_true", help="list the libraries in the library folder and exit")
     add_library_args(ap)
     add_settings_args(ap)
     a = ap.parse_args()
+    if a.list:
+        print_libraries(lib_dir(a))
+        return
     print(resolve_library(a, a.fastdia))
 
 
