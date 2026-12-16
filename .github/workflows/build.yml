@@ -170,5 +170,6 @@ jobs:
         run: cmake --build build --parallel
       - name: AlphaPeptDeep self-test (downloads the pretrained models, ~30 MB)
         run: ${{ matrix.apd }} tools/alphapeptdeep_library.py --self-test
+      # explicit env: on Windows (cmd) creating a second env left "python" without the main env's pandas
       - name: Library workflow with --predictor alphapeptdeep
-        run: python tools/test_workflow.py build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }} --apd-python ${{ matrix.apd }}
+        run: micromamba run -n fastdia python tools/test_workflow.py build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }} --apd-python ${{ matrix.apd }}
