@@ -131,14 +131,16 @@ def load_models(device, threads, nce, instrument):
     return mm, f"AlphaPeptDeep {peptdeep.__version__} pretrained, nce {nce:g}, {instrument} ({mm.instrument})"
 
 
-def predict_chunk(mm, df, top, min_rel):
+def predict_chunk(mm, df, top, min_rel, processes=1):
     """Predict one chunk; returns the output rows as a DataFrame."""
     import numpy as np
     import pandas as pd
     work = df[["sequence", "mods", "mod_sites", "charge"]].copy()
     work["row"] = np.arange(len(work))
     work["nAA"] = work["sequence"].str.len()
-    r = mm.predict_all(work, predict_items=["rt", "ms2"], frag_types=FRAG_TYPES, multiprocessing=False)
+    r = mm.predict_all(work, predict_items=["rt", "ms2"], frag_types=FRAG_TYPES, multiprocessing=processes > 1,
+                       process_num=processes, min_required_precursor_num_for_mp=1000,
+                       mp_batch_size=max(1000, len(work) // (4 * processes)))
     p = r["precursor_df"]
     if "precursor_mz" not in p.columns:
         from alphabase.peptide.precursor import update_precursor_mz
@@ -231,7 +233,7 @@ def build(a):
     with open(tmp, "w", newline="") as f:
         for s in range(0, len(df), a.chunk):
             t = time.time()
-            out = predict_chunk(mm, df.iloc[s:s + a.chunk].reset_index(drop=True), a.top, a.min_rel)
+            out = predict_chunk(mm, df.iloc[s:s + a.chunk].reset_index(drop=True), a.top, a.min_rel, a.processes)
             t_pred += time.time() - t
             cols = OUT_COLUMNS + [c for c in out.columns if c not in OUT_COLUMNS]
             out[cols].to_csv(f, sep="\t", index=False, header=(s == 0))
@@ -255,7 +257,7 @@ def self_test():
         f.write("LGEYGFQNALIVR\t2\tP02768\nAC(UniMod:4)M(UniMod:35)DEFGHIK\t2\tX1\nAC(UniMod:4)M(UniMod:35)DEFGHIK\t3\tX1\n"
                 "(UniMod:1)SEQUENCEPEPTIDEK\t2\tX2\nPEPT(UniMod:21)IDEK\t2\tX3\n")
     a = argparse.Namespace(precursors=src, out=os.path.join(d, "lib.tsv"), device="cpu", threads=1, nce=28.0,
-                           instrument="Lumos", top=12, min_rel=0.0, chunk=2)
+                           instrument="Lumos", top=12, min_rel=0.0, chunk=2, processes=1)
     build(a)
     pd = require("pandas", "the self-test")
     lib = pd.read_csv(a.out, sep="\t")
@@ -281,6 +283,8 @@ def main():
     ap.add_argument("--nce", type=float, default=30.0, help="normalised collision energy (default 30)")
     ap.add_argument("--device", default="cpu", help="cpu, gpu (CUDA) or mps (Apple silicon); default cpu")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for torch (default: torch's choice)")
+    ap.add_argument("--processes", type=int, default=1,
+                    help="worker processes (AlphaPeptDeep's multiprocessing; CPU only). Use with --threads 1")
     ap.add_argument("--top", type=int, default=12, help="fragments kept per precursor (default 12)")
     ap.add_argument("--min-rel", type=float, default=0.0, help="drop fragments below this fraction of the top one")
     ap.add_argument("--chunk", type=int, default=200_000, help="precursors predicted per batch (memory vs speed)")
