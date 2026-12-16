@@ -11,7 +11,8 @@ const char* feature_name(int f) {
       "mass_err_signed", "rt_err", "matched", "frac_lib_matched", "apex_ratio", "hyperscore",
       "ms1_log_int", "ms1_ppm_abs", "ms1_ppm_signed", "ms1_iso_dev", "ms1_corr01", "ms1_ref_corr", "ms1_shape",
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
-      "apex_surprise", "apex_surprise_w"};
+      "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
+      "x_surprise_delta", "x_rank"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -198,6 +199,30 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         feat[kMs1Shape] = static_cast<float>(std::log((m0[H] + 1.0) / (0.5 * (m0[0] + m0[W - 1]) + 1.0)));
       }
     }
+  }
+  // cross-candidate scores
+  std::vector<int64_t> order(out.n);
+  for (int64_t k = 0; k < out.n; ++k) order[k] = k;
+  std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return c.query[a] < c.query[b]; });
+  const int src[4] = {kCorrMean, kMatched, kSpectralAngle, kApexSurprise};
+  const int dst[4] = {kXCorrDelta, kXMatchedDelta, kXAngleDelta, kXSurpriseDelta};
+  for (int64_t a = 0; a < out.n;) {
+    int64_t e = a;
+    while (e < out.n && c.query[order[e]] == c.query[order[a]]) ++e;
+    for (int64_t u = a; u < e; ++u) {
+      float* fu = &out.features[order[u] * kNumFeatures];
+      int rank = 0;
+      for (int j = 0; j < 4; ++j) {
+        float best = -1e30f;
+        for (int64_t v = a; v < e; ++v)
+          if (v != u) best = std::max(best, out.features[order[v] * kNumFeatures + src[j]]);
+        fu[dst[j]] = e - a > 1 ? fu[src[j]] - best : 0.f;
+      }
+      for (int64_t v = a; v < e; ++v)
+        if (v != u && c.score[order[v]] > c.score[order[u]]) ++rank;
+      fu[kXRank] = static_cast<float>(rank);
+    }
+    a = e;
   }
   return out;
 }

@@ -46,6 +46,13 @@ enum Feature : int {
   kApexSurprise,     // sum over fragments with signal at the apex +- 1 of -log(chance of signal there), the chance
                      // estimated from flank cycles (AlphaDIA's apex-coincidence idea); suits sparse, narrow peaks
   kApexSurpriseW,    // same, weighted by library intensity
+  // --- cross-candidate (DIA-NN paper / 1.7.12 pBestCorrDelta; AlphaDIA cross-candidate block): this
+  // peak minus the best of the precursor's other candidate peaks (0 if it has none)
+  kXCorrDelta,       // corr_mean
+  kXMatchedDelta,    // matched
+  kXAngleDelta,      // spectral_angle
+  kXSurpriseDelta,   // apex_surprise
+  kXRank,            // rank by selection score among the precursor's candidates (0 = best)
   kNumFeatures
 };
 

@@ -158,6 +158,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   const Queries q = qa.view(lib);
 
   SelectionParams sp = p.selection;
+  if (const char* e = std::getenv("FASTDIA_N_CAND")) sp.n_candidates = std::atoi(e);  // developer aid
   sp.ppm = cal.ppm_tol;
   sp.ppm_offset = cal.ppm_offset;
   ScoringParams sc = p.scoring;
