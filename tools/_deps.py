@@ -16,12 +16,20 @@ HINT = ("Install the project environment:\n"
 PIP_NAME = {"sklearn": "scikit-learn", "pyarrow.parquet": "pyarrow"}
 
 
+APD_HINT = ("AlphaPeptDeep has its own environment (it needs numpy < 2 and pandas < 3):\n"
+            "  conda env create -f environment-alphapeptdeep.yml   (once, from the repository root)\n"
+            "then run this script with that environment's python, or give tools/fastdia_run.py\n"
+            "--apd-python PATH. See docs/usage.md section 4.")
+
+
 def require(module, purpose):
     """Import and return `module`, or exit with a message naming `purpose`."""
     try:
         return importlib.import_module(module)
     except ImportError as e:
         top = module.split(".")[0]
+        if top in ("peptdeep", "alphabase", "torch"):
+            sys.exit(f"error: {purpose} needs the Python library '{top}', which is not installed ({e}).\n" + APD_HINT)
         needed = {"pandas": "pandas pyarrow", "pyarrow": "pandas pyarrow"}.get(top, PIP_NAME.get(module, top))
         sys.exit(f"error: {purpose} needs the Python library '{PIP_NAME.get(module, top)}', "
                  f"which is not installed ({e}).\n" + HINT.format(pip=needed))

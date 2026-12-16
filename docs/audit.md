@@ -2,6 +2,21 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-16 (AlphaPeptDeep as a step 2 choice)
+
+Alex asked for the code and docs to run step 2 with AlphaPeptDeep from Python, as a choice next to DIA-NN.
+Result: **1 rule changed on purpose (R7), the rest hold.**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| **R7 predictor** | **Changed in this PR, by Alex's request** | R7 said "DIA-NN's pre-trained predictor". It now says a pre-trained predictor chosen by the user: DIA-NN (default) or AlphaPeptDeep's released models. Still no predictor of our own and no training. |
+| R1-R3 C++ / helpers | OK | The search stays in the binary. New C++ is only `fastdia digest` (step 1 output as a table, existing `digest()`) and `import-lib --predictor` (provenance text). AlphaPeptDeep runs in a Python helper, like the DIA-NN driver. |
+| R5 reuse / licences | OK | AlphaPeptDeep and AlphaBase are Apache-2.0 and are called as libraries, not copied. |
+| R8 library folder | OK | Same folder and "ask first" flow; the prompt offers `[a]` AlphaPeptDeep. The AlphaPeptDeep library has its own key (predictor + instrument + NCE), so existing DIA-NN keys are unchanged. |
+| R16 environment | OK, extended | AlphaPeptDeep needs numpy < 2 and pandas < 3, so it gets `environment-alphapeptdeep.yml` (python 3.11, pytorch 2.7 CPU, numpy 1.26, pandas 2.2, pyarrow 19, numba 0.61; alphabase 1.11.0 and peptdeep 1.5.1 from PyPI, as they are on neither conda-forge nor bioconda). Solves for linux-64, osx-64, osx-arm64, win-64; created on Linux and its self-test passes. `check_env.py --imports` checks the helper against that file. New CI job creates it on all three systems and runs the workflow test with `--predictor alphapeptdeep`. |
+| R13 comparison | OK | Untouched; the AlphaPeptDeep vs DIA-NN prediction benchmark is in `docs/predictor-comparison.md`. |
+| Open | PTMs | AlphaPeptDeep predicts PTMs, but fastdia's digest and import still handle only CAM C and Met-ox. |
+
 ## 2026-12-15 (C++ build requirements)
 
 Alex asked to look for any forgotten library or environment requirement for the C++ code. Result: **no missing

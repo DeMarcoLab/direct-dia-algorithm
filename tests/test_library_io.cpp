@@ -109,3 +109,30 @@ TEST(import_rejects_missing_columns) {
   CHECK(threw);
   std::remove(path.c_str());
 }
+
+// fastdia digest: the step 1 precursor table handed to an external predictor (AlphaPeptDeep).
+TEST(write_precursor_table_for_external_predictor) {
+  Library lib;
+  lib.protein_names = {"P1", "P2"};
+  auto add = [&](const std::string& seq, int z, double mz, bool decoy, std::vector<uint32_t> prots) {
+    lib.sequence.push_back(seq); lib.charge.push_back(static_cast<int8_t>(z)); lib.mz.push_back(mz);
+    lib.rt.push_back(0.f); lib.decoy.push_back(decoy ? 1 : 0); lib.pair.push_back(-1);
+    lib.prot_start.push_back(static_cast<int64_t>(lib.prot_ids.size()));
+    lib.prot_ids.insert(lib.prot_ids.end(), prots.begin(), prots.end());
+    lib.prot_stop.push_back(static_cast<int64_t>(lib.prot_ids.size()));
+    lib.frag_start.push_back(0); lib.frag_stop.push_back(0);
+  };
+  add("mCAAAK", 2, 340.0, false, {0, 1});
+  add("DDDDK", 2, 300.0, true, {0});  // decoys are not written
+  const std::string path = "fastdia_test_precursors.tsv";
+  write_precursor_table(path, lib);
+  std::ifstream f(path);
+  std::string header, row, extra;
+  std::getline(f, header);
+  std::getline(f, row);
+  CHECK(header == "Modified.Sequence\tStripped.Sequence\tPrecursor.Charge\tPrecursor.Mz\tProtein.Ids");
+  CHECK(row.rfind("M(UniMod:35)C(UniMod:4)AAAK\tMCAAAK\t2\t340\tP1;P2", 0) == 0);
+  CHECK(!std::getline(f, extra));
+  f.close();
+  std::remove(path.c_str());
+}

@@ -128,3 +128,47 @@ jobs:
         run: python tools/test_workflow.py build/fastdia
       - name: Feasibility script imports
         run: python feasibility/scout_recall.py --help
+
+  # Optional step 2 predictor (docs/usage.md section 4): AlphaPeptDeep in its own environment
+  # (environment-alphapeptdeep.yml). Runs the predictor's self-test and the library workflow with
+  # --predictor alphapeptdeep (fastdia digest -> AlphaPeptDeep -> fastdia import-lib -> search).
+  alphapeptdeep:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: bash -el {0}
+            init: bash
+            apd: $MAMBA_ROOT_PREFIX/envs/fastdia-apd/bin/python
+          - os: macos-latest
+            shell: bash -el {0}
+            init: bash
+            apd: $MAMBA_ROOT_PREFIX/envs/fastdia-apd/bin/python
+          - os: windows-latest
+            shell: cmd /C CALL {0}
+            init: cmd.exe
+            apd: '%MAMBA_ROOT_PREFIX%\envs\fastdia-apd\python.exe'
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: environment.yml
+          init-shell: ${{ matrix.init }}
+          cache-environment: true
+      - name: Create the AlphaPeptDeep environment
+        run: micromamba create -y -f environment-alphapeptdeep.yml
+      - name: Every Python import is declared (both environments)
+        run: python tools/check_env.py --imports
+      - name: Configure (Ninja, conda compiler)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: AlphaPeptDeep self-test (downloads the pretrained models, ~30 MB)
+        run: ${{ matrix.apd }} tools/alphapeptdeep_library.py --self-test
+      - name: Library workflow with --predictor alphapeptdeep
+        run: python tools/test_workflow.py build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }} --apd-python ${{ matrix.apd }}
