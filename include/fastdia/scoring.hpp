@@ -43,6 +43,9 @@ enum Feature : int {
   kFragApexLag,      // mean |apex of fragment - candidate apex| over the top-3 fragments, cycles
   kSharpness,        // -(second difference at the apex) / (2 x the largest of the 3 points), in [-1, 1]
   kFwhm,             // cycles above half the apex height, contiguous around the apex
+  kApexSurprise,     // sum over fragments with signal at the apex +- 1 of -log(chance of signal there), the chance
+                     // estimated from flank cycles (AlphaDIA's apex-coincidence idea); suits sparse, narrow peaks
+  kApexSurpriseW,    // same, weighted by library intensity
   kNumFeatures
 };
 
@@ -57,6 +60,7 @@ struct ScoringParams {
   double ms1_ppm = 10.0;
   double ms1_ppm_offset = 0.0;
   int half_width = 3;          // cycles each side of the apex
+  int flank = 15;              // cycles each side beyond the window, for the background rate
 };
 
 struct Scores {

@@ -68,6 +68,40 @@ DIA-NN is just as conservative (0.49% FDP at its 1%), and genes are already at 0
 - **More networks per fold** (4 vs 2), or a second semi-supervised round dropped: within noise, so 2 networks and 2
   rounds are the default.
 
+## Why the missing IDs are missed (2026-12-16, one-pass default)
+
+- **Abundance.** Here is fastdia's share of DIA-NN's IDs, by DIA-NN precursor-quantity fifth:
+
+  | Fifth | Lowest | 2 | 3 | 4 | Highest |
+  |---|---|---|---|---|---|
+  | fastdia finds | 3% | 11% | 30% | 59% | 89% |
+
+- **At the same abundance, MS2 is the difference, not MS1.** Comparing missed and found precursors in the
+  middle fifth:
+  - MS1 intensity, MS1 mass error and MS1-vs-fragment correlation are as good for the missed ones.
+  - Their fragments are patchier: 5 vs 8 fragments with signal at the apex, and a mean co-elution r of 0.63 vs
+    0.87. When a wrong peak wins, the right peak's r is 0.33.
+- **Not the extraction settings.** These all found fewer IDs than the default 7,700:
+  - scoring windows of ±5 and ±7 scans, as DIA-NN uses (scan window radius 5): 7,140 and 7,380
+  - minimum mass tolerances of 6 and 8 ppm (DIA-NN optimised 5 ppm): 7,740 and 6,900
+- **Not the classifier training.** A gradient-boosting model trained with DIA-NN's IDs as the true labels finds only
+  6,400 targets at 1% on fastdia's features. The information is missing from the features themselves.
+- **What the data looks like.** The plot below shows 12 precursors from the middle fifth: 4 missed with the
+  right peak, 4 where a wrong peak wins, and 4 found.
+  - Peaks are only 2-3 scans wide (1.5 s cycle; DIA-NN reports a peak width of 2.5 scans).
+  - The centroided XICs are zero almost everywhere else.
+  - The missed ones are real, small sets of fragments lighting up on the same scan, often next to a larger
+    interfering peak.
+
+  ![XICs](missed_xics.png)
+- **What did not help**: interference-robust co-elution scores, tried and dropped. These were the leave-one-out
+  fragment correlation (mean of the best 3 or 5, count above 0.7), the library cosine without fragments 3x over
+  their predicted share, and the count of such fragments. They found 7,660 IDs, at a higher FDP.
+- **What helped**: scores made for sparse data, `apex_surprise` and `apex_surprise_w`. For each fragment with
+  signal at the apex, they ask how likely that signal is by chance, from how often its m/z shows signal in 15 flank
+  cycles on each side (AlphaDIA's apex-coincidence idea). Result: **7,999 (7,935-8,062)** vs 7,702, precursor FDP
+  0.60%, gene FDP 0.85%, search 78 s.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -102,6 +136,7 @@ Every score is computed over ±3 cycles around the candidate apex.
   - M0-M1 and M0-M2 correlation
   - correlation of M0 with the fragment profile, M0 apex/edge ratio
   - apex lag between M0 and the fragment profile
+- **Sparse-data evidence**: `apex_surprise` and its library-weighted version (see above).
 - **Peak shape**:
   - mean apex lag of the top-3 fragments
   - sharpness: the second difference, normalised to [-1, 1]
@@ -146,6 +181,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_NN_SEED`, `FASTDIA_NN_ROUNDS`, `FASTDIA_NN_ENSEMBLE`, `FASTDIA_NN_LR`, `FASTDIA_NN_EPOCHS` | Override the MLP settings. |
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
+| `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
 
 ## Next
 

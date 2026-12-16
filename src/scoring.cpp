@@ -10,7 +10,8 @@ const char* feature_name(int f) {
       "selection_score", "corr_mean", "corr_count", "spectral_angle", "log_area", "mass_err_abs",
       "mass_err_signed", "rt_err", "matched", "frac_lib_matched", "apex_ratio", "hyperscore",
       "ms1_log_int", "ms1_ppm_abs", "ms1_ppm_signed", "ms1_iso_dev", "ms1_corr01", "ms1_ref_corr", "ms1_shape",
-      "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm"};
+      "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
+      "apex_surprise", "apex_surprise_w"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -49,6 +50,7 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
   {
     std::vector<float> xic, macc, total(W), m0(W), m1(W), m2(W), a0(W);
     std::vector<double> area;
+    std::vector<float> flank(W + 2 * std::max(0, p.flank));
 #pragma omp for schedule(dynamic, 256)
     for (int64_t k = 0; k < out.n; ++k) {
       const int64_t i = c.query[k];
@@ -140,6 +142,27 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         while (lo > 0 && total[lo - 1] >= half && total[H] > 0) --lo;
         while (hi < W - 1 && total[hi + 1] >= half && total[H] > 0) ++hi;
         feat[kFwhm] = static_cast<float>(hi - lo + 1);
+      }
+      if (p.flank > 0) {
+        const int E = p.flank, WF = W + 2 * E;
+        double sur = 0, surw = 0, lw = 0;
+        for (int f = 0; f < F; ++f) {
+          lw += q.frag_int[fs + f];
+          const float* x = X(f);
+          if (x[H] <= 0 && (H == 0 || (x[H - 1] <= 0 && x[H + 1] <= 0))) continue;
+          std::fill(flank.begin(), flank.end(), 0.f);
+          const double mzc = q.frag_mz[fs + f] * (1.0 + off);
+          run.xic(q.window[i], mzc * (1 - tol), mzc * (1 + tol), c0 - E, c0 - E + WF, flank.data());
+          int hits = 0;
+          for (int t = 0; t < E; ++t) hits += (flank[t] > 0) + (flank[E + W + t] > 0);
+          // chance that at least one of 3 cycles has signal, from the per-cycle background rate
+          const double rate = (hits + 0.5) / (2.0 * E + 1.0);
+          const double chance = 1.0 - std::pow(1.0 - rate, 3);
+          sur += -std::log(chance);
+          surw += -std::log(chance) * q.frag_int[fs + f];
+        }
+        feat[kApexSurprise] = static_cast<float>(sur);
+        feat[kApexSurpriseW] = static_cast<float>(lw > 0 ? surw / lw : 0.0);
       }
 
       // ---------------- MS1 (DIA-NN paper, Spectronaut, AlphaDIA all score the precursor signal)

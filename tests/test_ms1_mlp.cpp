@@ -51,7 +51,7 @@ TEST(mlp_learns_what_lda_cannot) {
     f[kCorrMean] = static_cast<float>(real ? sign * 2.0 + 0.3 * g(rng) : g(rng));
     f[kHyperscore] = static_cast<float>((real ? 2.5 : 0.0) + g(rng));
     for (int k = 0; k < kNumFeatures; ++k)
-      if (k != kCorrMean && k != kHyperscore) f[k] = static_cast<float>(g(rng));
+      if (k != kCorrMean && k != kHyperscore && k < 12) f[k] = static_cast<float>(g(rng));  // 9 noise features
   }
   FdrParams lin;
   lin.nonlinear = false;

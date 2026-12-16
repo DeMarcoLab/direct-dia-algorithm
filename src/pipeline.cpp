@@ -166,6 +166,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   sc.top_f = sp.top_f;
   sc.ms1_ppm = cal.ms1_ppm_tol;
   sc.ms1_ppm_offset = cal.ms1_ppm_offset;
+  if (const char* e = std::getenv("FASTDIA_HALF_WIDTH")) sc.half_width = std::atoi(e);  // developer aid
 
   RunResult r;
   auto t = std::chrono::steady_clock::now();
@@ -284,7 +285,8 @@ Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams&
 
 Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams& p, StepTimes* times) {
   const auto t0 = std::chrono::steady_clock::now();
-  const CalibrationParams& cp = p.calibration;
+  CalibrationParams cp = p.calibration;
+  if (const char* e = std::getenv("FASTDIA_MIN_PPM")) cp.min_ppm_tol = std::atof(e);  // developer aid
   std::vector<int64_t> targets;
   for (int64_t i = 0; i < lib.size(); ++i)
     if (!lib.decoy[i] && run.window_of(lib.mz[i]) >= 0) targets.push_back(i);
