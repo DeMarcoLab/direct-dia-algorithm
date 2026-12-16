@@ -144,3 +144,50 @@ Reading:
 
 Suggested next steps: (1) find why the real FDP is about 2x the nominal one; (2) MS1 features in C++; (3) idea 2 in
 C++ if we keep LDA; (4) idea 1 (smoothing + wider scoring window) aimed at the faint precursors.
+
+## Protein / gene-level entrapment, and idea 1 (2026-12-16)
+
+### Is DIA-NN's FDR real?
+
+Same Swiss-Prot + shuffled (1:1) search with DIA-NN 2.7, one run, combined estimator:
+
+| Level (DIA-NN) | Reported at 1 % | Entrapment only | Estimated FDP |
+|---|---:|---:|---:|
+| Precursor (`Q.Value`) | 19,882 | 49 | 0.49 % |
+| Peptide | 19,565 | 49 | 0.50 % |
+| Protein group (`PG.Q.Value` and `Q.Value`) | 3,835 | 11 | 0.57 % |
+| Gene (`GG.Q.Value` and `Q.Value`) | 3,833 | 11 | 0.57 % |
+| Gene, taken from precursors at 1 % without a protein q filter | 3,994 | 47 | 2.35 % |
+
+| Level (fastdia today, competition on) | Reported at 1 % | Entrapment only | Estimated FDP |
+|---|---:|---:|---:|
+| Precursor | 5,781 | 59 | 2.0 % |
+| Protein / gene (from precursors, fastdia has no protein FDR) | 2,064 | 59 | 5.7 % |
+
+So on this run DIA-NN holds 1 % at every level when its protein/gene q-values are used, and **the protein-level q
+filter matters**: without it DIA-NN's gene list is at 2.35 %. Wen et al. 2025 found DIA-NN's protein-level FDR
+too high on most of their datasets with older versions; this one run does not show that for 2.7, but it is one
+run and 11 entrapment proteins. fastdia needs a protein/gene-level FDR (it has none: R9-R11 only cover the scout
+gate) and a fix for its precursor-level calibration.
+
+### Idea 1: smoothed traces, wider window, sub-cycle apex
+
+7 more C++ scores: Gaussian-smoothed (σ = 1 cycle) fragment XICs over ±5 cycles (scoring uses raw ±3 today); mean
+correlation with the summed smoothed trace and the count above 0.6; the best-fragment scores of idea 2 on the smoothed
+traces; apex/edge ratio; |sub-cycle apex (parabolic) - expected RT|; peak width at half height. Cost as a separate
+pass: about 10 s more for 8.5 M candidates.
+
+| Scores (all with MS1) | Swiss-Prot, LDA | Swiss-Prot, GBM | Entrapment LDA: IDs / FDP | Entrapment GBM: IDs / FDP |
+|---|---:|---:|---:|---:|
+| baseline | 8,861 | 10,421 | 6,726 / 2.1 % | 8,004 / 1.6 % |
+| + idea 1 | 8,626 | 10,234 | 6,968 / 2.3 % | 7,726 / 2.1 % |
+| + idea 2 | 9,404 | 11,022 | 7,094 / 1.8 % | 7,938 / 2.1 % |
+| + ideas 1 + 2 | 9,409 | 11,106 | 7,311 / 1.8 % | 8,213 / 2.0 % |
+
+Idea 1 adds nothing on its own and little next to idea 2 (+1 %). With 65-85 entrapment hits per row, differences
+under ~0.3 points of FDP are noise.
+
+**Conclusion of ideas 1-3:** at most +5-7 % precursors, mostly from idea 2, and not in the faintest fifth. None of
+them is the missing piece. What the tests do show consistently: fastdia's real precursor FDR is ~2x nominal in
+every variant, and its gene list has no protein-level FDR. Those two come first; the next ID experiment worth doing
+is a per-scan spectrum match (matched filter against the predicted spectrum), see the thread discussion.
