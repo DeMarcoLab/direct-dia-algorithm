@@ -1,12 +1,16 @@
 name: build
 
-# Run once per change: on pushes to main and on pull requests (not on both for the
-# same commit), and cancel a run when a newer commit arrives. macOS runners are scarce,
-# and duplicate runs left macOS jobs waiting until GitHub gave up on them.
+# Alex (2026-12-16): don't test every push, only what goes into main. So CI runs:
+#  - on a pull request into main when it is opened, reopened or marked ready for review
+#    (not on every later push to it; before merging, start it by hand with "Run workflow"),
+#  - on pushes to main (the merge itself),
+#  - by hand (workflow_dispatch, "Run workflow" in the Actions tab, any branch).
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
