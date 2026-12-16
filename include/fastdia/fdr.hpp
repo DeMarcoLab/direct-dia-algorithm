@@ -8,6 +8,7 @@
 //     precursor's target/decoy partner) during training. Written fresh; no library.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "fastdia/scoring.hpp"
@@ -32,6 +33,10 @@ struct FdrParams {
   int nn_batch = 128;
   int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)
   uint64_t seed = 7;
+  // Absolute-intensity scores are kept out of the network (Alex, 2026-12-16): trained on confident,
+  // mostly abundant IDs, it otherwise lets a peak with 2 strong fragments beat one with 5 weak ones.
+  // HeLa entrapment: 7,999 -> 8,658 precursors at the same FDP (docs/scores.md).
+  std::vector<std::string> nn_exclude = {"selection_score", "log_area", "hyperscore", "ms1_log_int"};
 };
 
 // The features of stage 1 (all classifier features: the MS2 and MS1 scores).

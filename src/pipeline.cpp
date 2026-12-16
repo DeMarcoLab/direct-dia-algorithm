@@ -199,7 +199,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (times) times->fdr += seconds_since(t);
   if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
     std::ofstream o(dump);
-    o << "row\tprec\tdecoy\tentrap\tapex_rt\tscore\tis_best\tqvalue";
+    o << "row\tprec\tmz\tdecoy\tentrap\tapex_rt\tscore\tis_best\tqvalue";
     for (int f = 0; f < kNumFeatures; ++f) o << '\t' << feature_name(f);
     o << '\n';
     for (int64_t k = 0; k < r.scores.n; ++k) {
@@ -207,7 +207,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       bool ent = lib.prot_stop[i] > lib.prot_start[i];
       for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
         ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
-      o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t'
+      o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t'
         << f.cand_score[k] << '\t' << int(f.best[i] == k) << '\t' << f.qvalue[i];
       for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
       o << '\n';

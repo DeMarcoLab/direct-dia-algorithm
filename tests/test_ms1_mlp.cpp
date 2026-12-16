@@ -27,7 +27,7 @@ TEST(ms1_index_maps_scans_to_cycles) {
 
 TEST(mlp_learns_what_lda_cannot) {
   // Targets: half are true (feature 0 near +-2, an XOR-like ring no linear score separates),
-  // half look like decoys. Feature 1 (hyperscore) gives the first, weak ranking.
+  // half look like decoys. The spectral angle gives the first, weak ranking.
   const int n = 20000;
   Scores s;
   s.n = 2 * n;
@@ -49,9 +49,9 @@ TEST(mlp_learns_what_lda_cannot) {
     float* f = &s.features[i * kNumFeatures];
     const double sign = (rng() & 1) ? 1.0 : -1.0;
     f[kCorrMean] = static_cast<float>(real ? sign * 2.0 + 0.3 * g(rng) : g(rng));
-    f[kHyperscore] = static_cast<float>((real ? 2.5 : 0.0) + g(rng));
+    f[kSpectralAngle] = static_cast<float>((real ? 2.5 : 0.0) + g(rng));
     for (int k = 0; k < kNumFeatures; ++k)
-      if (k != kCorrMean && k != kHyperscore && k < 12) f[k] = static_cast<float>(g(rng));  // 9 noise features
+      if (k != kCorrMean && k != kSpectralAngle && k < 12) f[k] = static_cast<float>(g(rng));  // 9 noise features
   }
   FdrParams lin;
   lin.nonlinear = false;

@@ -269,9 +269,11 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   // ---- stage 2: MLP with 3-fold cross-validation
   if (!p.nonlinear) return r;
   std::vector<int> all;
-  // developer aid for ablations: FASTDIA_NN_DROP=prefix1,prefix2 leaves those features out
-  std::vector<std::string> drop;
+  // Features the network does not see (FdrParams::nn_exclude, by name). The developer aid
+  // FASTDIA_NN_DROP=prefix1,prefix2 replaces the list (names starting with a prefix).
+  std::vector<std::string> drop = p.nn_exclude;
   if (const char* e = std::getenv("FASTDIA_NN_DROP")) {
+    drop.clear();
     std::string v = e;
     for (size_t a = 0; a <= v.size();) {
       const size_t b = std::min(v.find(',', a), v.size());
@@ -281,7 +283,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   }
   for (int f = 0; f < K; ++f) {
     bool dropped = false;
-    for (const auto& d : drop) dropped = dropped || std::string(feature_name(f)).rfind(d, 0) == 0;
+    for (const auto& d : drop) dropped = dropped || (!d.empty() && std::string(feature_name(f)).rfind(d, 0) == 0);
     if (is_classifier_feature(f) && !dropped) all.push_back(f);
   }
   const int KA = static_cast<int>(all.size());

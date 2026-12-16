@@ -102,6 +102,35 @@ DIA-NN is just as conservative (0.49% FDP at its 1%), and genes are already at 0
   cycles on each side (AlphaDIA's apex-coincidence idea). Result: **7,999 (7,935-8,062)** vs 7,702, precursor FDP
   0.60%, gene FDP 0.85%, search 78 s.
 
+### Absolute intensity out of the network (Alex, 2026-12-16)
+
+Alex pointed out that "a wrong peak with 2 strong fragments beats a right one with 5 weak ones" is a weighting
+choice: several matching fragments should count for more than the intensity of a few. The network learns its
+weights from the confident IDs, which are mostly abundant peptides, so it leaned on raw intensity. The default now
+keeps four absolute-intensity scores out of the network (`FdrParams::nn_exclude`): `selection_score`, `log_area`,
+`hyperscore` and `ms1_log_int`. They still go into the linear first stage, which picks the network's first training
+positives. Relative scores (apex/edge ratios, correlations, counts, mass errors) stay in.
+
+| Network inputs | Precursors (seeds 7, 11) | Precursor FDP | Gene FDP |
+|---|---|---|---|
+| All features | 7,999 (8,062, 7,935) | 0.60% | 0.85% |
+| Without `log_area`, `hyperscore` | 7,996 (7,819, 8,173) | 0.69% | 0.99% |
+| Also without `ms1_log_int` | 8,237 (8,232, 8,242) | 0.63% | 1.04% |
+| Also without `selection_score` (**default**) | **8,658 (8,462, 8,853)** | 0.61% | 1.08% |
+
+The gene FDP is 12-13 entrapment genes out of about 2,300, so it is within the noise of 1%.
+
+Also tried in this session and dropped:
+
+| Idea | Precursors |
+|---|---|
+| Apex-scan spectrum match: library cosine on the single best scan, top-6 fragments present on it, library fraction present, share of the 2 largest fragments | 7,917 |
+| Raw XIC values as network inputs (top-6 fragments x 5 scans, plus M0) | 8,124, +12 s |
+
+On the decoy side, 9% of the decoys above the cut-off sit on a real ID's signal: same precursor m/z and charge,
+within 0.1 min. That rate is 0.2% for random decoys. Entrapment hits do the same (13%), so the FDR estimate stays
+valid. It is a small effect.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
