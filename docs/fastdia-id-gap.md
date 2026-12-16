@@ -246,3 +246,20 @@ differs (not documented in detail; not checked).
 have DIA-NN predict it in the same step as the targets (R7: DIA-NN stays the only predictor), and import it as the
 decoy set. Cost: the one-time prediction and import per FASTA roughly double. Expect fewer IDs at a real 1 % than
 today's counts, which are at a real ~2 %.
+
+## Decoys: cheaper fixes (B) vs predicted decoys (A) (2026-12-16)
+
+Same entrapment library and run, engine as shipped (LDA, competition on). Real FDR from entrapment at a reported 1 %.
+
+| Decoys | Precursors at 1 % | Entrapment hits | Precursor FDP | Gene FDP (`gg_qvalue`) |
+|---|---:|---:|---:|---:|
+| mutated (today) | 5,631 | 57 | 2.0 % | 3.2 % |
+| B: mutated, RT of another precursor | 5,755 | 70 | 2.4 % | 3.5 % |
+| B: mutated, intensities shuffled | 6,573 | 92 | 2.7 % | 3.4 % |
+| B: pseudo-reversed | 6,501 | 100 | 3.0 % | 4.1 % |
+| B: pseudo-reversed, own RT and shuffled intensities | 7,189 | 158 | 4.3 % | 6.3 % |
+| **A: shuffled FASTA predicted by DIA-NN** | **4,820** | **31** | **1.3 %** | **1.1 %** |
+
+Every cheap change made the decoys easier to reject (more IDs, higher real FDR). Decoys predicted by DIA-NN from a
+shuffled FASTA hold the 1 % within the noise of 31 entrapment hits. fastdia now uses them by default (R18,
+`--decoys predicted`, usage.md section 4).

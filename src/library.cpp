@@ -361,6 +361,46 @@ void add_decoys(Library& lib, const FragmentParams& fp) {
   }
 }
 
+int64_t add_predicted_decoys(Library& lib, const Library& dec) {
+  auto key = [](const std::string& s, int z) {
+    std::string k = s;
+    std::sort(k.begin(), k.end());
+    return k + "/" + std::to_string(z);
+  };
+  std::unordered_multimap<std::string, int64_t> free_t;
+  const int64_t nt = lib.size();
+  for (int64_t i = 0; i < nt; ++i)
+    if (!lib.decoy[i] && lib.pair[i] < 0) free_t.emplace(key(lib.sequence[i], lib.charge[i]), i);
+  int64_t paired = 0;
+  for (int64_t j = 0; j < dec.size(); ++j) {
+    if (dec.decoy[j]) continue;
+    const int64_t row = lib.size();
+    int64_t t = -1;
+    const auto it = free_t.find(key(dec.sequence[j], dec.charge[j]));
+    if (it != free_t.end()) { t = it->second; free_t.erase(it); ++paired; }
+    lib.sequence.push_back(dec.sequence[j]);
+    lib.charge.push_back(dec.charge[j]);
+    lib.mz.push_back(dec.mz[j]);
+    lib.rt.push_back(dec.rt[j]);
+    lib.decoy.push_back(1);
+    lib.pair.push_back(t);
+    if (t >= 0) lib.pair[t] = row;
+    const int64_t ps = static_cast<int64_t>(lib.prot_ids.size());
+    lib.prot_start.push_back(t >= 0 ? lib.prot_start[t] : ps);
+    lib.prot_stop.push_back(t >= 0 ? lib.prot_stop[t] : ps);
+    lib.frag_start.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+    for (int64_t f = dec.frag_start[j]; f < dec.frag_stop[j]; ++f) {
+      lib.frag_mz.push_back(dec.frag_mz[f]);
+      lib.frag_int.push_back(dec.frag_int[f]);
+      lib.frag_type.push_back(dec.frag_type[f]);
+      lib.frag_num.push_back(dec.frag_num[f]);
+      lib.frag_charge.push_back(dec.frag_charge[f]);
+    }
+    lib.frag_stop.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+  }
+  return paired;
+}
+
 // ---------------------------------------------------------------- step 4
 Library subset(const Library& lib, const std::vector<int64_t>& rows) {
   Library out;

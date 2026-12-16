@@ -43,6 +43,8 @@ library:
                         library converted to TSV, see docs/usage.md) or a fastdia .fdlib made by
                         import-lib. Without --lib, the FASTA is digested and the built-in stand-in
                         predictor is used (for testing only).
+  --decoy-lib FILE      with a --lib table (search, import-lib): decoys predicted by DIA-NN from a shuffled
+                        FASTA (tools/diann_library.py --decoys predicted) instead of mutated targets
   --fasta FILE          with --lib (search, import-lib): gene names from the FASTA's GN= fields, for the
                         gene-level FDR (a DIA-NN table's Genes column is used too, when it pairs up)
   --out-lib FILE        import-lib: where to write the .fdlib (fast to load, decoys included)
@@ -86,7 +88,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -144,7 +146,7 @@ void stamp_library(Library& lib, const Args& a, const std::string& source, const
   lib.set_info("created", now_utc());
   lib.set_info("source", source);
   lib.set_info("predictor", predictor);
-  lib.set_info("decoys", "mutation, Demichev 2020 (fastdia add_decoys v1)");
+  if (lib.info_value("decoys").empty()) lib.set_info("decoys", "mutation, Demichev 2020 (fastdia add_decoys v1)");
   lib.set_info("missed-cleavages", std::to_string(dp.missed_cleavages));
   lib.set_info("min-length", std::to_string(dp.min_length));
   lib.set_info("max-length", std::to_string(dp.max_length));
@@ -250,7 +252,16 @@ Library library_from_file(const std::string& path, const Args& a) {
   std::cerr << "library " << path << ": " << st.rows << " rows, " << st.precursors << " precursors kept, "
             << st.skipped_mods << " skipped (unsupported mods), " << st.skipped_filters << " outside charge/m/z/mod limits, "
             << st.library_decoys << " library decoy rows ignored\n  columns used: " << st.columns << "\n";
-  add_decoys(lib, ip.fragments);
+  if (a.count("decoy-lib")) {
+    ImportStats sd;
+    const Library dec = read_library_table(get(a, "decoy-lib", ""), ip, &sd);
+    const int64_t paired = add_predicted_decoys(lib, dec);
+    std::cerr << "  predicted decoys from " << get(a, "decoy-lib", "") << ": " << dec.size() << " precursors, "
+              << paired << " paired with a target of the same composition and charge\n";
+    lib.set_info("decoys", "predicted (" + get(a, "decoy-lib", "") + ")");
+  } else {
+    add_decoys(lib, ip.fragments);
+  }
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);

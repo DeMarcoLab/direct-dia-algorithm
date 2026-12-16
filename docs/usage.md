@@ -181,7 +181,23 @@ it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --d
 library without searching.
 
 Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
-`.speclib`; a `.tsv` or `.parquet` library can be imported without it.
+`.speclib`; a `.tsv` or `.parquet` library can be imported without it (but see decoys below).
+
+### Decoys: predicted by DIA-NN (default) or mutated
+
+By default (`--decoys predicted`) the wrapper also writes a shuffled copy of the FASTA (residues shuffled inside
+each tryptic segment, K/R kept at the end, accessions prefixed `DECOY_`) and has DIA-NN predict it with the same
+settings. fastdia imports that as the decoy set (`fastdia import-lib --lib targets.tsv --decoy-lib decoys.tsv`):
+each decoy is paired with a target of the same composition and charge and counts under that target's proteins.
+The result is `<fasta name>.<key>.pdecoy.fdlib`; the decoy table is kept as `<key>.decoys.tsv`.
+
+Why: fastdia's own decoys (`--decoys mutated`: two residues of each target mutated, the target's predicted
+intensities and RT kept) are easier to reject than real false peptides. In an entrapment test on a HeLa run they
+gave a real FDR of 2.0 % (precursors) and 3.2 % (genes) at a reported 1 %; DIA-NN-predicted decoys gave 1.3 % and
+1.1 %, with 14 % fewer precursors ([fastdia-id-gap.md](fastdia-id-gap.md)). Cost: DIA-NN predicts twice as many
+peptides once per FASTA + settings (about +20 min for Swiss-Prot on 4 cores), and the import takes twice as long.
+Searches are not slower. `--decoys predicted` needs `--fasta` and `--diann`; with a ready `.fdlib` the decoys inside
+it are used (`fastdia lib-info` shows which).
 
 ### Reuse a ready library: steps 1-4 skipped
 

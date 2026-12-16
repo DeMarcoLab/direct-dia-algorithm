@@ -99,3 +99,19 @@ TEST(fdlib_gene_names_roundtrip_and_v2) {
   std::remove(v3.c_str());
   std::remove(v2.c_str());
 }
+
+TEST(predicted_decoys_pair_by_composition) {
+  Library lib = toy({{{0}, 0}, {{1}, 0}}, {"A", "B"});
+  lib.sequence = {"PEPTIDEK", "AAAGGGK"};
+  Library dec = toy({{{0}, 0}, {{0}, 0}}, {"DECOY_X"});
+  dec.sequence = {"GAGAGAK", "TPEDIEPK"};  // same compositions as the two targets, other order
+  dec.rt = {0.1f, 0.9f};
+  CHECK(add_predicted_decoys(lib, dec) == 2);
+  CHECK(lib.size() == 4);
+  CHECK(lib.decoy[2] == 1 && lib.decoy[3] == 1);
+  CHECK(lib.pair[0] == 3 && lib.pair[3] == 0);  // PEPTIDEK <-> TPEDIEPK
+  CHECK(lib.pair[1] == 2 && lib.pair[2] == 1);
+  CHECK_NEAR(lib.rt[3], 0.9, 1e-6);              // decoys keep their own predicted RT
+  CHECK(lib.prot_ids[lib.prot_start[3]] == 0);   // and take their target's proteins
+  lib.check();
+}

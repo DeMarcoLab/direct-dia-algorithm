@@ -59,6 +59,10 @@ def add_library_args(ap):
     ap.add_argument("--lib-dir", help="library folder (default $FASTDIA_LIB_DIR or ~/.fastdia/libraries)")
     ap.add_argument("--generate", action="store_true", help="generate with DIA-NN without asking if none is found")
     ap.add_argument("--yes", action="store_true", help="never ask; fail if no library can be found or made")
+    ap.add_argument("--decoys", choices=["predicted", "mutated"], default="predicted",
+                    help="fastdia only. predicted (default): DIA-NN also predicts a shuffled copy of the FASTA, used as decoys; "
+                         "mutated: fastdia mutates two residues of each target (faster to build, but ~2x the real "
+                         "FDR in an entrapment test, docs/fastdia-id-gap.md)")
 
 
 def settings_of(a):
@@ -179,27 +183,89 @@ def generate_with_diann(diann, fasta, settings, d, name, threads, log):
     return spec
 
 
+DECOY_SEED = 20261216
+
+
+def decoy_fasta(fasta, out):
+    """Shuffled copy of the FASTA (residues shuffled inside each tryptic segment, K/R kept at its end), so
+    every target peptide has a decoy of the same composition and length. Accessions get a DECOY_ prefix."""
+    from entrapment import shuffle_tryptic
+    import random
+    rng = random.Random(DECOY_SEED)
+    name, seq = None, []
+
+    def flush(f):
+        if name is not None:
+            acc = name.split()[0]
+            f.write(f">DECOY_{acc}\n{shuffle_tryptic(''.join(seq), rng)}\n")
+
+    with open(fasta) as src, open(out + ".part", "w") as f:
+        for line in src:
+            line = line.rstrip("\r\n")
+            if line.startswith(">"):
+                flush(f)
+                name, seq = line[1:], []
+            elif line:
+                seq.append(line.strip())
+        flush(f)
+    os.replace(out + ".part", out)
+    return out
+
+
+def decoy_table(a, d, name, settings, log):
+    """DIA-NN-predicted decoys for a.fasta as a TSV table, made once and kept next to the library."""
+    tsv = os.path.join(d, name + ".decoys.tsv")
+    if os.path.exists(tsv):
+        return tsv
+    if not getattr(a, "diann", None):
+        sys.exit("--decoys predicted needs --diann (DIA-NN predicts the shuffled decoy FASTA once per library); "
+                 "or use --decoys mutated")
+    fa = decoy_fasta(a.fasta, os.path.join(d, name + ".decoys.fasta"))
+    print(f"predicting decoys from {fa} with DIA-NN (once per FASTA + settings)", file=sys.stderr)
+    spec = generate_with_diann(a.diann, fa, settings, d, name + ".decoys", getattr(a, "threads", 0), log)
+    pq = speclib_to_parquet(a.diann, spec, d, name + ".decoys", getattr(a, "threads", 0), log)
+    parquet_to_tsv(pq, tsv)
+    for p in (spec, pq, fa):
+        if os.path.exists(p):
+            os.remove(p)
+    return tsv
+
+
+def fdlib_name(name, a):
+    return name + (".pdecoy" if getattr(a, "decoys", "mutated") == "predicted" else "")
+
+
 def to_fdlib(fastdia, source, d, name, settings, a, log):
-    """Bring any supported library to <name>.fdlib through the chain speclib -> parquet -> tsv -> fdlib."""
+    """Bring any supported library to <name>.fdlib through the chain speclib -> parquet -> tsv -> fdlib.
+    With --decoys predicted the result is <name>.pdecoy.fdlib (the target files keep <name>)."""
     src = source
+    fdn = fdlib_name(name, a)
     if src.endswith(".fdlib"):
-        if os.path.abspath(src) != os.path.abspath(os.path.join(d, name + ".fdlib")):
-            shutil.copyfile(src, os.path.join(d, name + ".fdlib"))
-        return os.path.join(d, name + ".fdlib")
+        if os.path.abspath(src) != os.path.abspath(os.path.join(d, fdn + ".fdlib")):
+            shutil.copyfile(src, os.path.join(d, fdn + ".fdlib"))
+        return os.path.join(d, fdn + ".fdlib")
     if src.endswith(".speclib"):
         src = speclib_to_parquet(a.diann, src, d, name, getattr(a, "threads", 0), log)
     if src.endswith(".parquet"):
         tsv = os.path.join(d, name + ".tsv")
         parquet_to_tsv(src, tsv)
         src = tsv
-    fd = os.path.join(d, name + ".fdlib")
+    fd = os.path.join(d, fdn + ".fdlib")
     label = getattr(a, "label", None)
-    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings)
+    decoys = []
+    if getattr(a, "decoys", "mutated") == "predicted":
+        if getattr(a, "fasta", None):
+            decoys = ["--decoy-lib", decoy_table(a, d, name, settings, log)]
+        else:
+            sys.exit("--decoys predicted needs --fasta (the decoys are predicted from its shuffled copy); "
+                     "or use --decoys mutated")
+    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings) + decoys
         + (["--label", label] if label else [])
         + (["--fasta", a.fasta] if getattr(a, "fasta", None) else []), log)  # gene names for gene-level FDR
-    with open(os.path.join(d, name + ".json"), "w") as f:
+    with open(os.path.join(d, fdn + ".json"), "w") as f:
         json.dump(dict(source=os.path.abspath(source), fasta=os.path.abspath(a.fasta) if a.fasta else "",
-                       label=label or "", settings=settings, created=time.ctime()), f, indent=2)
+                       label=label or "", settings=settings, decoys=getattr(a, "decoys", "mutated"),
+                       created=time.ctime()), f, indent=2)
     return fd
 
 
@@ -238,9 +304,12 @@ def find_by_name(d, ref):
     return hits[0]["path"] if hits else None
 
 
-def find_existing(d, name, fasta):
+def find_existing(d, name, fasta, fdn=None):
     """Libraries already in the default folder for this key, then candidates next to the FASTA."""
-    for ext in (".fdlib", ".tsv", ".parquet", ".predicted.speclib"):
+    p = os.path.join(d, (fdn or name) + ".fdlib")
+    if os.path.exists(p):
+        return p, []
+    for ext in (".tsv", ".parquet", ".predicted.speclib"):
         p = os.path.join(d, name + ext)
         if os.path.exists(p):
             return p, []
@@ -280,7 +349,7 @@ def resolve_library(a, fastdia):
     log = os.path.join(d, name + ".log")
     if a.library:
         return to_fdlib(fastdia, a.library, d, name, settings, a, log)
-    found, cands = find_existing(d, name, a.fasta)
+    found, cands = find_existing(d, name, a.fasta, fdlib_name(name, a))
     if found:
         print(f"library: {found}", file=sys.stderr)
         return found if found.endswith(".fdlib") else to_fdlib(fastdia, found, d, name, settings, a, log)

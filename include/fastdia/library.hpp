@@ -114,6 +114,15 @@ void fragment_ions(const std::string& seq, int precursor_charge, const FragmentP
 std::string mutate_decoy(const std::string& target);
 void add_decoys(Library& lib, const FragmentParams& fp);
 
+// Alternative step 3: decoys predicted by DIA-NN from a shuffled FASTA (tools/diann_library.py
+// --decoys predicted). `decoys` holds those predictions as targets; they are appended as decoys. Each is
+// paired with a target of the same composition and charge (shuffling inside tryptic segments keeps both)
+// and takes that target's proteins, so protein/gene-level picked FDR sees a decoy for every group.
+// Decoys without a partner are kept, unpaired and without proteins. Returns the number paired.
+// Entrapment on a HeLa run: 1.3 % real precursor FDR at 1 %, against 2.0 % with add_decoys
+// (docs/fastdia-id-gap.md).
+int64_t add_predicted_decoys(Library& lib, const Library& decoys);
+
 // ---- Step 4: flatten + index ------------------------------------------------------------
 struct FlattenParams {
   int top_k = 12;

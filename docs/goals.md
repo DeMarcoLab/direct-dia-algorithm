@@ -72,6 +72,10 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
 - **R12. Entrapment checks.** No FDR-relevant mode (scout, new scores, new classifiers) is trusted until an
   entrapment experiment (foreign proteome added to the FASTA; Wen et al., Nat Methods 2025) shows the reported 1 %
   is close to the real false rate. (Proposal, 2026-12-14)
+- **R18. Decoys are predicted, not transplanted.** By default the decoys are a shuffled copy of the FASTA (inside
+  tryptic segments) predicted by DIA-NN like the targets (R7 unchanged: DIA-NN stays the only predictor). fastdia's
+  mutated decoys remain as `--decoys mutated`. (2026-12-16, Alex: "try B [cheaper decoy changes], if it does not
+  work try A [predicted decoys]"; B failed, A held ~1 % in entrapment.)
 - **R17. Protein- and gene-level FDR.** Protein-group and gene lists are reported only with their own q-value
   (picked target-decoy on the best precursor), next to the precursor q-value, never as the union of precursor IDs.
   (2026-12-16, Alex, after the entrapment test showed 5.7 % at gene level without it.)
