@@ -47,6 +47,11 @@ bool parse_modified_sequence(const std::string& in, std::string& out);
 // reads first), e.g. to test the import path or to give the stand-in library to DIA-NN.
 void write_library_table(const std::string& path, const Library& lib);
 
+// Writes the target precursors of a digested library (step 1 output, no fragments yet) as a table
+// with Modified.Sequence, Stripped.Sequence, Precursor.Charge, Precursor.Mz and Protein.Ids, so an
+// external predictor (tools/alphapeptdeep_library.py) predicts exactly fastdia's precursors.
+void write_precursor_table(const std::string& path, const Library& lib);
+
 // Binary cache (.fdlib): the whole Library after steps 1-4, loaded in seconds.
 void save_library(const std::string& path, const Library& lib);
 Library load_library(const std::string& path);

@@ -40,8 +40,13 @@ reported q-values must mean what they say, and every speed-up is validated again
 
 ### Predicted library
 
-- **R7. No predictor of our own, no training.** Spectra, RT (and IM) come from a library predicted once by DIA-NN's
-  pre-trained predictor and imported into fastdia. (2026-12-14)
+- **R7. No predictor of our own, no training.** Spectra, RT (and IM) come from a library predicted once by a
+  published **pre-trained** predictor and imported into fastdia. The user chooses it (`--predictor`): **DIA-NN's**
+  built-in predictor (default) or **AlphaPeptDeep** (MannLabs, Apache-2.0, its released models), which may suit
+  PTMs better. Only step 2 changes: steps 1, 3 and 4 run in fastdia for both (with AlphaPeptDeep, step 1 is
+  `fastdia digest`), and AlphaPeptDeep runs as a Python helper (R3) in its own pinned environment (R16).
+  (2026-12-14; AlphaPeptDeep added 2026-12-16, Alex: "provide a choice between DIA-NN and AlphaPeptDeep which may
+  be better for PTMs".)
 - **R8. One library per FASTA + settings, in a default location** (`~/.fastdia/libraries` or `$FASTDIA_LIB_DIR`).
   The workflow looks there first; if the library is missing it **asks** whether to generate it with DIA-NN or to
   import an existing one, and never silently searches without it. (2026-12-14)
@@ -77,7 +82,9 @@ reported q-values must mean what they say, and every speed-up is validated again
   misses a library stops with a message naming it and how to install it, not a traceback. CI creates the
   environment and runs everything in it on Linux, macOS and Windows. The engine itself still needs no
   third-party library (R2). (2026-12-15, Alex: "make sure a proper conda environment is created and that the
-  documentation is present".)
+  documentation is present".) AlphaPeptDeep needs numpy < 2 and pandas < 3, so it has a second pinned environment,
+  `environment-alphapeptdeep.yml` (env `fastdia-apd`), used only by `tools/alphapeptdeep_library.py`; CI creates
+  it and tests it on all three systems too. (2026-12-16)
 
 ## Open decisions
 

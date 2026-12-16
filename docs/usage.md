@@ -24,7 +24,14 @@ silicon, macOS 11 or newer) and Windows.
    python tools/check_env.py                # lists what is installed and what is missing
    ```
 
-3. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
+3. Optional, to predict libraries with AlphaPeptDeep instead of DIA-NN (section 4): a second environment,
+   because AlphaPeptDeep needs older numpy and pandas than the main one.
+
+   ```bash
+   conda env create -f environment-alphapeptdeep.yml   # env "fastdia-apd", ~1.5 GB with CPU PyTorch, once
+   ```
+
+4. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
 
    ```bash
    conda env update -n fastdia -f environment-raw.yml
@@ -150,8 +157,16 @@ A UniProt FASTA works as is. Contaminants can be appended to the same file.
 ## 4. The predicted library (once per FASTA and settings)
 
 fastdia does not predict spectra and retention times itself, and **nothing has to be trained**: it searches a
-library predicted once by DIA-NN's built-in, pre-trained deep-learning predictor. The library depends only on the
-FASTA and the digest settings, so it is made once and reused for every run and every experiment with that FASTA.
+library predicted once by a pre-trained deep-learning predictor. You choose which one with `--predictor`:
+
+| `--predictor` | What runs | Needs |
+|---|---|---|
+| `diann` (default) | DIA-NN digests the FASTA and predicts (`diann --fasta-search --predictor --gen-spec-lib`) | the DIA-NN binary (`--diann`) |
+| `alphapeptdeep` | `fastdia digest` writes fastdia's own precursors, AlphaPeptDeep's released models predict RT and b/y fragment intensities (`tools/alphapeptdeep_library.py`) | the `fastdia-apd` environment (section 1, step 3) |
+
+Both libraries go through the same import (decoys, top fragments) and the same search. The library depends only on
+the FASTA, the digest settings and the predictor, so it is made once and reused for every run and every
+experiment with that FASTA.
 
 `tools/fastdia_run.py` handles this for you:
 
@@ -173,12 +188,49 @@ python3 tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --run mzml
    decoys added, loads in seconds). The next run finds the `.fdlib` and starts searching immediately.
 4. Then it runs `fastdia search --lib <library>.fdlib ...`.
 
-Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`) or `--library FILE`, else
-it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
+Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`, or with
+`--predictor alphapeptdeep`) or `--library FILE`, else it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
 library without searching.
 
 Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
 `.speclib`; a `.tsv` or `.parquet` library can be imported without it.
+
+### Predicting with AlphaPeptDeep
+
+```bash
+conda activate fastdia
+python tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --predictor alphapeptdeep --generate \
+    --apd-python "$(conda run -n fastdia-apd python -c 'import sys; print(sys.executable)')" \
+    --apd-instrument Exploris480 --apd-nce 28 --threads 16 --label HeLa-APD --out report.tsv
+```
+
+- `--apd-python`: the python of the `fastdia-apd` environment (or set `FASTDIA_APD_PYTHON` once). Without it the
+  workflow uses `conda run -n fastdia-apd python`.
+- `--apd-instrument` and `--apd-nce`: the MS2 model is conditioned on instrument type and collision energy. Use the
+  values of your method (Thermo writes the collision energy into the mzML: `collision energy` under each
+  spectrum's precursor). Instruments AlphaPeptDeep knows: Lumos, QE, Exploris480 (= QE model), Astral, Eclipse,
+  timsTOF, SciexTOF, ThermoTOF. Defaults: Lumos, 30.
+- `--apd-device`: `cpu` (default), `gpu` (CUDA) or `mps` (Apple silicon GPU). On CPU the workflow runs
+  `--threads` worker processes (AlphaPeptDeep's multiprocessing), about 1.5x faster than one process. On CPU it is several times slower
+  than DIA-NN's predictor (see `docs/predictor-comparison.md`); this is a one-off per FASTA and settings.
+- The pretrained models (~30 MB) are downloaded once from the AlphaPeptDeep GitHub release into `~/peptdeep`.
+- The AlphaPeptDeep library is stored next to the DIA-NN one under its own key (the predictor, instrument and NCE
+  are part of the key), so both can be kept and compared; `--list` shows which predictor made each library and
+  `fastdia lib-info` stores it as `predictor=`.
+
+By hand, the three steps are:
+
+```bash
+build/fastdia digest --fasta human.fasta --out human.precursors.tsv          # step 1 (digest options as for search)
+conda run -n fastdia-apd python tools/alphapeptdeep_library.py \
+    --precursors human.precursors.tsv --out human.apd.tsv --instrument Exploris480 --nce 28   # step 2
+build/fastdia import-lib --lib human.apd.tsv --out-lib human.apd.fdlib --predictor "AlphaPeptDeep"  # steps 3-4
+```
+
+**PTMs.** AlphaPeptDeep predicts any modification it has in its UniMod table (phospho, acetyl, GlyGly, ...) and the
+predictor script accepts them in `Modified.Sequence` (`PEPT(UniMod:21)IDEK`). fastdia itself still digests and
+imports only carbamidomethyl C and oxidised M, so other PTMs need engine work (digest variants, import, decoys,
+site localisation) before they can be searched.
 
 ### Reuse a ready library: steps 1-4 skipped
 
