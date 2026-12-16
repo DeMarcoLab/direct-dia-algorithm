@@ -43,6 +43,8 @@ struct CalibrationParams {
   double min_rt_tol = 0.2;     // minutes
   double min_ppm_tol = 4.0;
   int max_knots = 20;          // RT model knots
+  double final_fraction = 0.1; // > 0: final fit on this random fraction of the library, scored like the main search
+  int final_knots = 50;
   uint64_t seed = 1;
 };
 
@@ -65,7 +67,7 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
-  bool second_pass = true;      // refit RT/mass on all first-pass IDs and search again
+  bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
 };
 

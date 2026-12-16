@@ -27,7 +27,28 @@ earlier diagnosis is in [fastdia-id-gap.md](fastdia-id-gap.md).
 | + peak-shape features | 7,854 (7,651-8,056) | 0.55% | 0.95% | 131 s |
 | + learning rate 1e-3 -> 3e-3 (now the default) | **8,250 (8,162-8,338)** | **0.64%** | **0.81%** | 131 s |
 
-That is 41% of DIA-NN's IDs on the same library, up from 24%, and the measured FDR stays under 1% at every level.
+That is 41% of DIA-NN's IDs on the same library, up from 24%. The measured FDR stays under 1% at every level.
+
+### Default: one pass with a stronger calibration (Alex's question)
+
+The second pass helps because it fits RT on ~8,000 IDs instead of a few hundred, not because it searches again. So
+the default now does one more calibration step before the single main search. It searches a random 10% of the
+library with the full classifier and fits RT (50 knots) and MS2/MS1 mass on those IDs. `--second-pass` keeps the
+two-pass search.
+
+| Mode | Precursors | Precursor FDP | Gene FDP | Search time |
+|---|---|---|---|---|
+| One pass, final fit on 10% (**default**) | 7,702 (7,700-7,704) | 0.54% | 1.03% | 75 s |
+| One pass, final fit on 25% | 7,551 | 0.57% | 0.97% | 84 s |
+| Two passes (`--second-pass`) | 8,250 | 0.64% | 0.81% | 131 s |
+
+Both modes end with an RT window of about ±1.6 min.
+
+### IDs at a real 1% FDR (Alex's question)
+
+With the two-pass search, the entrapment FDP reaches 1% at a q-value of about 0.013-0.014, which gives roughly
+8,800 precursors (+7%). At q 0.02 it is 9,400-9,600 IDs at 1.5-1.7% FDP. The cut-off stays at the nominal 1%:
+DIA-NN is just as conservative (0.49% FDP at its 1%), and genes are already at 0.8-1.0%.
 
 ### What did not help
 
@@ -40,8 +61,9 @@ That is 41% of DIA-NN's IDs on the same library, up from 24%, and the measured F
   - fragment M-1 and M+1 (DIA-NN 1.7.12, AlphaDIA)
 
   The MLP with only the 11 MS2 and 7 MS1 features found 6,957 precursors; with all of them, 6,810. Leaving out
-  any one group stayed within the seed noise. **Open**: that ablation ran while the network was undertrained (see
-  the unit test `mlp_learns_what_lda_cannot`), so they are worth one more try at the new learning rate.
+  any one group stayed within the seed noise. That ablation ran while the network was undertrained, so they were
+  retried with the final setup (learning rate 3e-3, second pass, peak-shape features): 6,888 (6,539-7,237) vs
+  8,250 without them. They stay out.
 - **Tighter second-pass RT window** (0.6x the default 1.5x of the 95% residual): 7,413 vs 7,740.
 - **More networks per fold** (4 vs 2), or a second semi-supervised round dropped: within noise, so 2 networks and 2
   rounds are the default.
@@ -105,14 +127,13 @@ Calibration fits the MS1 mass offset and tolerance too (log line "MS1 ppm offset
 Written fresh, with no library (R1, R2). Its design follows the DIA-NN paper (linear classifier, then a neural
 network ensemble) and Percolator/mokapot (cross-validation).
 
-## Second pass (`search_run` in `src/pipeline.cpp`)
+## Calibration and the optional second pass (`src/pipeline.cpp`)
 
-1. After the full search, refit the RT model (up to 50 knots) and the MS2/MS1 mass offsets and tolerances on all
-   precursors at 1%.
-2. Search again with the refitted values.
-
-The RT window shrank from ±2.9 to ±1.5 min. The second pass doubles the search time. Making it cheaper is the next
-speed item: for example, re-scoring only the candidates inside the new window instead of selecting again.
+1. **Calibration rounds**: LDA only, on growing random subsets, until the RT and mass tolerances stop shrinking.
+2. **Final fit**: search a random 10% of the library with the full classifier. Refit RT (up to 50 knots) and the
+   MS2/MS1 mass offsets and tolerances on its IDs.
+3. **Main search**: the whole library, once.
+4. **With `--second-pass`**: refit on all main-search IDs and search again.
 
 ## Developer aids
 
@@ -124,11 +145,11 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_NN_DROP=prefix,...` | Leaves features whose names start with these prefixes out of the MLP. |
 | `FASTDIA_NN_SEED`, `FASTDIA_NN_ROUNDS`, `FASTDIA_NN_ENSEMBLE`, `FASTDIA_NN_LR`, `FASTDIA_NN_EPOCHS` | Override the MLP settings. |
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
+| `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 
 ## Next
 
-1. Retry the per-fragment features (git f4faf94) with the trained-to-convergence network.
-2. Find out why the right peak scores low in the "wrong peak wins" group: compare its features with the found IDs
+1. Find out why the right peak scores low in the "wrong peak wins" group: compare its features with the found IDs
    at matched abundance.
-3. Make the second pass cheaper.
-4. Re-run the full human FASTA (Alex: later).
+2. Make the second pass cheaper, or close the 7% gap between one and two passes.
+3. Re-run the full human FASTA (Alex: later).

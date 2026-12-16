@@ -71,6 +71,9 @@ search / bench options:
   --min-mz X            (default 400)     --max-mz X                       (1200)
   --var-mods N          max oxidised Met per peptide (default 1)
   --top-fragments N     fragments per precursor (default 12)
+  --second-pass         after the search, refit RT/mass on all IDs and search again: ~7% more
+                        IDs, ~1.7x the search time (docs/scores.md). Default: one pass, with RT
+                        fitted beforehand on a random 10% of the library.
 )";
 
 double secs(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
@@ -88,7 +91,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib", "second-pass"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -126,6 +129,7 @@ SearchParams search_params(const Args& a) {
   SearchParams sp;
   sp.selection.top_f = std::stoi(get(a, "top-fragments", std::to_string(sp.selection.top_f)));
   sp.report_fdr = std::stod(get(a, "fdr", "0.01"));
+  sp.second_pass = get(a, "second-pass", "0") != "0";
   return sp;
 }
 

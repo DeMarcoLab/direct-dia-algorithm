@@ -317,6 +317,29 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
     cal.rounds = round + 1;
     if (converged) break;
   }
+  // Final calibration fit on a larger random fraction of the library, scored like the main search
+  // (MLP on, all candidates), so the RT model has many more IDs and knots before the single
+  // main pass (Alex's question, 2026-12-16: one pass with a tighter window instead of two passes).
+  double frac = cp.final_fraction;
+  if (const char* e = std::getenv("FASTDIA_CAL_FRACTION")) frac = std::atof(e);  // developer aid
+  if (frac > 0) {
+    const int64_t m = std::min<int64_t>(targets.size(), static_cast<int64_t>(frac * targets.size()));
+    std::vector<int64_t> rows(targets.begin(), targets.begin() + m);
+    for (int64_t i = 0; i < m; ++i)
+      if (lib.pair[targets[i]] >= 0) rows.push_back(lib.pair[targets[i]]);
+    std::sort(rows.begin(), rows.end());
+    const Library sub = subset(lib, rows);
+    SearchParams fp = p;
+    fp.second_pass = false;
+    const RunResult r = search(sub, run, cal, fp);
+    CalibrationParams c2 = cp;
+    c2.max_knots = cp.final_knots;
+    const Calibration next = fit(sub, r, c2, cal);
+    if (next.n_ids >= cp.min_ids) {
+      cal = next;
+      cal.rounds += 1;
+    }
+  }
   if (times) times->calibration += seconds_since(t0);
   return cal;
 }
@@ -325,7 +348,9 @@ RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& 
                      StepTimes* times) {
   Calibration cal = calibrate(lib, run, p, times);
   RunResult r = search(lib, run, cal, p, times);
-  if (p.second_pass) {
+  bool second = p.second_pass;
+  if (const char* e = std::getenv("FASTDIA_SECOND_PASS")) second = std::atoi(e) != 0;  // developer aid
+  if (second) {
     // Two-pass search (as described for DIA-NN): refit RT and mass on all first-pass IDs,
     // which are many more than the calibration subset had, then search again.
     CalibrationParams cp = p.calibration;
