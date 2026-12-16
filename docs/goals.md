@@ -60,7 +60,10 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
 - **R9. Scout-then-expand search with `--scout-top N`**, N = 2, 3, 4, 5 or any n, as described in
   [proposal-protein-guided-search.md](proposal-protein-guided-search.md). (2026-12-14)
   The DIA-NN-only version (G3) ranks peptides with the same rules, checked by a shared test list, and limits DIA-NN
-  with its own `--fasta-filter` (or a filtered predicted library), never with a FASTA of peptides. (2026-12-15)
+  with its own `--fasta-filter` (or a filtered predicted library), never with a FASTA of peptides. (2026-12-15) It ranks
+  per gene by default (per FASTA entry fails with TrEMBL), and a scout precursor must also pass the final FDR in the
+  scout search (`Scout.Q.Value`), because the expand search promoted false scout hits in an entrapment test
+  ([diann-scout-results.md](diann-scout-results.md), 2026-12-16).
 - **R10. Symmetric decoy gating in the scout.** Decoy proteins go through the same scout gate as target proteins,
   and whatever passes the gate enters the expand search with its target/decoy partners, so the decoys keep
   mirroring false targets (Jeong, Kim & Bandeira 2012). (Proposal, 2026-12-14)

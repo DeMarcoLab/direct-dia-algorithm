@@ -513,14 +513,59 @@ def write_list(path, peps):
         f.write("\n".join(peps) + ("\n" if peps else ""))
 
 
+SCOUT_Q = "Scout.Q.Value"
+
+
+def add_scout_q(rows1, rows2, scout):
+    """Scout.Q.Value: for a precursor of a scout peptide, the larger of its stage-1 and stage-2 q-values.
+
+    Stage 2 searches the scout peptides again, in a library made mostly of proteins that are present,
+    and in an entrapment test it promoted false scout hits (13 entrapment hits at 1 % in stage 1, 35 in
+    stage 2). A scout precursor must pass in stage 1 too, where its q-value was estimated in an
+    unselected search space. Other precursors keep their stage-2 Q.Value."""
+    q1 = {}
+    for r in rows1:
+        if is_decoy(r):
+            continue
+        try:
+            q = float(r.get("Q.Value"))
+        except (TypeError, ValueError):
+            continue
+        k = (os.path.basename(str(r.get("Run", ""))), str(r.get("Precursor.Id", "")))
+        q1[k] = min(q, q1.get(k, 1.0))
+    for r in rows2:
+        q = float(r.get("Q.Value", 1.0))
+        if str(r.get("Stripped.Sequence", "")).upper() in scout:
+            q = max(q, q1.get((os.path.basename(str(r.get("Run", ""))), str(r.get("Precursor.Id", ""))), 1.0))
+        r[SCOUT_Q] = q
+    return rows2
+
+
+def write_final_report(rows, src, out_dir):
+    """The stage-2 report with the Scout.Q.Value column, next to summary.md."""
+    if src.endswith(".parquet"):
+        pd = require("pandas", "writing the final report")
+        dst = os.path.join(out_dir, "report.parquet")
+        pd.DataFrame(rows).to_parquet(dst, index=False)
+    else:
+        dst = os.path.join(out_dir, "report.tsv")
+        with open(dst, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else [SCOUT_Q], delimiter="\t")
+            w.writeheader()
+            w.writerows(rows)
+    return dst
+
+
 def count_ids(rows, q=0.01):
-    """Target precursors and proteotypic genes (proteins if no Genes column) at q, over all runs."""
+    """Target precursors and proteotypic genes (proteins if no Genes column) at q, over all runs.
+
+    Uses Scout.Q.Value when the rows have it (stage 2 of the scout), else Q.Value."""
     prec, prot = set(), set()
     for r in rows:
         if is_decoy(r):
             continue
         try:
-            if float(r.get("Q.Value")) > q:
+            if float(r.get(SCOUT_Q, r.get("Q.Value"))) > q:
                 continue
         except (TypeError, ValueError):
             continue
@@ -615,7 +660,10 @@ def run(a):
     lib2, tl2 = stage_library(a, settings, s2, expand, full_lib, "expand")
     cmd2, rep2 = stage_cmd(a, s2, a.fdr, lib2, calib=calib, extra=a.expand_extra)
     t2 = run_timed(cmd2, os.path.join(s2, "diann.log"), False)
-    rows2 = read_report(report_path(rep2))
+    rep2 = report_path(rep2)
+    rows2 = add_scout_q(rows1, read_report(rep2), set(scout))
+    final = write_final_report(rows2, rep2, a.out_dir)
+    print(f"final report: {final} (filter precursors on {SCOUT_Q})", file=sys.stderr)
 
     # ---- optional full search for comparison
     t_full = rows_full = None
@@ -628,7 +676,14 @@ def run(a):
         t_full = run_timed(cmdf, os.path.join(sf, "diann.log"), False) + tlf
         rows_full = read_report(report_path(repf))
 
-    write_summary(a, dict(
+    # entrapment FASTA (tools/entrapment.py): the share of entrapment in what stage 2 searched is the
+    # r to evaluate stage 2 with, since the gate removes most entrapment proteins from the search
+    is_ent = [acc.startswith("ENTRAP_") for acc, _ in proteins]
+    r_eff = None
+    if any(is_ent):
+        n_e = sum(1 for p in expand if all(is_ent[i] for i in raw_prots[p]))
+        r_eff = n_e / max(1, len(expand) - n_e)
+    write_summary(a, dict(r_eff=r_eff, 
         proteins=len(proteins), units=len(units), peptides=len(order), scout_peptides=len(scout), seen_proteins=len(seen),
         expand_peptides=len(expand), prep_s=t_prep, lib1_s=tl1, stage1_s=t1, lib2_s=tl2, stage2_s=t2,
         full_s=t_full, full_lib_s=tlf,
@@ -660,7 +715,9 @@ def write_summary(a, s, rows2, rows_full):
         lines += [f"| full DIA-NN: library + search | {s['full_lib_s']:.1f} + {s['full_s'] - s['full_lib_s']:.1f} "
                   f"= {s['full_s']:.1f} |", "",
                   f"Speed-up vs full search: **{s['full_s'] / total:.2f}x**" if total > 0 else ""]
-    lines += ["", f"Stage 2 at q <= {a.fdr:g}: {n_prec} precursors (summed over runs), {n_prot} proteotypic proteins."]
+    lines += ["", f"Result: `{os.path.join(a.out_dir, 'report.parquet')}` (`.tsv` with DIA-NN 1.x; DIA-NN's stage-2 report plus `{SCOUT_Q}`: "
+                  "scout precursors must also pass in stage 1; filter precursors on it).",
+              "", f"Stage 2 at {SCOUT_Q} <= {a.fdr:g}: {n_prec} precursors (summed over runs), {n_prot} proteotypic proteins."]
     row = dict(scout_top=a.scout_top, scout_by=a.scout_by, via=a.via, peptides=s["peptides"], scout_peptides=s["scout_peptides"],
                expand_peptides=s["expand_peptides"], seen_proteins=s["seen_proteins"],
                seen_only_by_decoy=s["seen_only_by_decoy"], time_total_s=round(total, 1),
@@ -674,6 +731,11 @@ def write_summary(a, s, rows2, rows_full):
         c = s["calibration"]
         lines += ["", f"Stage 2 reused stage-1 calibration: --mass-acc {c['mass_acc']:g} --mass-acc-ms1 "
                       f"{c['mass_acc_ms1']:g} --window {c['window']}."]
+    if s.get("r_eff") is not None:
+        lines += ["", f"Entrapment FASTA: entrapment-only peptides are {s['r_eff']:.4f} x the others in the stage-2 "
+                      f"search, so evaluate stage 2 with `tools/entrapment.py evaluate --report "
+                      f"{os.path.join(a.out_dir, 'stage2', 'report.parquet')} --ratio {s['r_eff']:.4f}`."]
+        row.update(entrapment_ratio_stage2=round(s["r_eff"], 5))
     lines += ["", "Not yet validated: stage-2 q-values come from a search of a selected subset (proposal, FDR risks "
                   "1-4). Check with an entrapment FASTA before trusting them (docs/goals.md R12, docs/usage.md section 9).", ""]
     with open(os.path.join(a.out_dir, "summary.md"), "w") as f:
@@ -824,6 +886,8 @@ def self_test():
             assert len(rows) == 3 * len(exp) and [r["Product.Mz"] for r in rows[:3]] == ["100", "101", "102"]
         else:
             assert "--fasta-filter" in cmd2
+        fin = list(csv.DictReader(open(os.path.join(out, "report.tsv")), delimiter="\t"))
+        assert fin and all("Scout.Q.Value" in r for r in fin)
         summ = open(os.path.join(out, "summary.md")).read()
         assert "1 only by a decoy" in summ and "Speed-up" in summ, summ
     # parquet library filtering keeps the schema (only when pyarrow is installed)

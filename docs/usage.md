@@ -369,8 +369,13 @@ What it does:
 4. **Stage 2, expand**: DIA-NN predicts and searches every peptide of the seen genes (`stage2/expand_peptides.txt`) at `--fdr`
    (default 0.01). By default it reuses the MS2/MS1 mass accuracies and scan window that DIA-NN reported at the end of
    stage 1 (`--mass-acc`, `--mass-acc-ms1`, `--window`), so it skips that optimisation;
-   `--no-reuse-calibration` turns this off. **The result is `stage2/report.parquet`.**
-5. `--compare-full` also runs the normal full search with the same settings and reports time and IDs of both.
+   `--no-reuse-calibration` turns this off.
+5. **Result: `<out-dir>/report.parquet`**, DIA-NN's stage-2 report plus a `Scout.Q.Value` column: for precursors of
+   scout peptides the larger of their stage-1 and stage-2 q-values, for the others stage 2's. **Filter precursors on
+   `Scout.Q.Value`**, not `Q.Value`: stage 2 searches the scout peptides again among mostly present proteins and in
+   an entrapment test promoted false scout hits (see [diann-scout-results.md](diann-scout-results.md)).
+   `tools/entrapment.py evaluate` uses the column when it is there.
+6. `--compare-full` also runs the normal full search with the same settings and reports time and IDs of both.
 
 How DIA-NN is limited to a peptide subset (`--via`):
 
@@ -395,6 +400,10 @@ Output in `--out-dir`: `stage1/`, `stage2/` (peptide lists, filtered libraries w
 report and log), `full/` with `--compare-full`, `summary.md` and `summary.tsv` (search-space sizes, proteins seen by
 target and only by decoy, time per stage, IDs, speed-up).
 
+With an entrapment FASTA, `summary.md` gives the entrapment share of what stage 2 searched: use it as `--ratio`,
+because the gate keeps only a few entrapment proteins, so r = 1 would understate the error. (A finer split, scout
+peptides with r of the scout and new peptides with r of the rest, is in the results page.)
+
 **FDR: not trusted yet.** Stage 2 searches a subset chosen from the same data, so its q-values can be optimistic
 (proposal, risks 1 to 4: subset-search inflation, data used twice, protein-level FDR). Run the entrapment check of
 section 7 on it before using the results (goals R12):
@@ -403,7 +412,7 @@ section 7 on it before using the results (goals R12):
 python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta
 python3 tools/diann_scout.py --diann /path/to/diann --fasta human_entrap.fasta --run run1.raw --scout-top 3 \
     --out-dir entrap_scout --compare-full
-python3 tools/entrapment.py evaluate --report entrap_scout/stage2/report.parquet
+python3 tools/entrapment.py evaluate --report entrap_scout/report.parquet --ratio R   # R from summary.md
 python3 tools/entrapment.py evaluate --report entrap_scout/full/report.parquet     # the normal search, for reference
 ```
 
