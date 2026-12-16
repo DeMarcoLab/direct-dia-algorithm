@@ -195,7 +195,8 @@ def to_fdlib(fastdia, source, d, name, settings, a, log):
     fd = os.path.join(d, name + ".fdlib")
     label = getattr(a, "label", None)
     run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings)
-        + (["--label", label] if label else []), log)
+        + (["--label", label] if label else [])
+        + (["--fasta", a.fasta] if getattr(a, "fasta", None) else []), log)  # gene names for gene-level FDR
     with open(os.path.join(d, name + ".json"), "w") as f:
         json.dump(dict(source=os.path.abspath(source), fasta=os.path.abspath(a.fasta) if a.fasta else "",
                        label=label or "", settings=settings, created=time.ctime()), f, indent=2)

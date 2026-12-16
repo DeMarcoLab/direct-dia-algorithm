@@ -16,6 +16,7 @@ double residue_mass(char aa);  // returns < 0 for unknown residues
 struct Protein {
   std::string accession;
   std::string sequence;
+  std::string gene;  // GN= of a UniProt header, "" if none
 };
 
 struct Library {
@@ -30,6 +31,7 @@ struct Library {
   std::vector<int64_t> prot_stop;
   std::vector<uint32_t> prot_ids;     // index into protein_names
   std::vector<std::string> protein_names;
+  std::vector<std::string> gene_names;  // parallel to protein_names ("" = unknown), or empty
 
   // --- fragments of row i: [frag_start[i], frag_stop[i]) ---
   std::vector<int64_t> frag_start;
@@ -66,6 +68,11 @@ struct DigestParams {
 
 std::vector<Protein> read_fasta(const std::string& path);
 std::vector<Protein> parse_fasta(const std::string& text);
+// UniProt accession of a FASTA token: "sp|P12345|NAME_HUMAN" -> "P12345"; other tokens unchanged.
+std::string uniprot_accession(const std::string& token);
+// Fills lib.gene_names from the FASTA's GN= fields, matching protein names by full token or
+// UniProt accession. Returns how many library proteins got a gene name.
+int64_t annotate_genes(Library& lib, const std::vector<Protein>& proteins);
 
 // Produces target precursors only, with empty rt/fragments (filled by step 2).
 Library digest(const std::vector<Protein>& proteins, const DigestParams& p);

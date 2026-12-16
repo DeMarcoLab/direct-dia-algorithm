@@ -1,4 +1,5 @@
 #include "fastdia/pipeline.hpp"
+#include "fastdia/protein_fdr.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -307,7 +308,8 @@ void write_report(const std::string& path, const Library& lib, const DiaRun& run
   if (!o) throw std::runtime_error("cannot write " + path);
   o.precision(8);
   o << "run\tmodified_sequence\tstripped_sequence\tcharge\tprecursor_id\tmz\tdecoy\tproteins\trt_pred_norm\trt_obs"
-       "\tscore\tqvalue\tquantity\n";
+       "\tscore\tqvalue\tquantity\tprotein_group\tpg_qvalue\tgenes\tgg_qvalue\n";
+  const GroupFdr pg = group_fdr(lib, r.score, false), gg = group_fdr(lib, r.score, true);
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (r.qvalue[i] > fdr) continue;
     const std::string mod = diann_style(lib.sequence[i]);
@@ -318,7 +320,10 @@ void write_report(const std::string& path, const Library& lib, const DiaRun& run
     for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
       o << (k > lib.prot_start[i] ? ";" : "") << lib.protein_names[lib.prot_ids[k]];
     o << '\t' << lib.rt[i] << '\t' << r.rt_obs[i] << '\t' << r.score[i] << '\t' << r.qvalue[i] << '\t'
-      << r.quantity[i] << '\n';
+      << r.quantity[i];
+    const int32_t a = pg.of_row[i], b = gg.of_row[i];
+    o << '\t' << (a >= 0 ? pg.name[a] : "") << '\t' << (a >= 0 ? pg.qvalue[a] : 1.f) << '\t'
+      << (b >= 0 ? gg.name[b] : "") << '\t' << (b >= 0 ? gg.qvalue[b] : 1.f) << '\n';
   }
 }
 

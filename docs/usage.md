@@ -276,7 +276,22 @@ proteins the scout found and how big the expanded search was.
 
 `run`, `modified_sequence` (DIA-NN style, e.g. `M(UniMod:35)`), `stripped_sequence`, `charge`, `precursor_id`
 (modified sequence + charge, same as DIA-NN's `Precursor.Id`), `mz`, `decoy`, `proteins`, `rt_pred_norm`,
-`rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas).
+`rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas), `protein_group`,
+`pg_qvalue`, `genes`, `gg_qvalue`.
+
+**Protein and gene lists.** `qvalue` controls precursors only. A protein or gene list made from all precursors at
+1 % is not controlled (on the HeLa entrapment test it was at 5.7 %, see [fastdia-id-gap.md](fastdia-id-gap.md)).
+Filter on both, as with DIA-NN's `PG.Q.Value`/`GG.Q.Value`: `qvalue <= 0.01` and `pg_qvalue <= 0.01` for protein
+groups, `qvalue <= 0.01` and `gg_qvalue <= 0.01` for genes. The log prints both counts.
+
+- `protein_group`: the library proteins of the precursor, `;`-separated (like DIA-NN's `Protein.Ids`, no parsimony).
+- `genes`: their gene names. They come from the FASTA's `GN=` fields (digesting a FASTA, or `--lib ... --fasta FILE`)
+  or from a DIA-NN library's `Genes` column; a protein without a known gene counts under its accession.
+- `pg_qvalue`, `gg_qvalue`: picked target-decoy q-values (Savitski et al. 2015): each group is scored by its best
+  precursor, only the better of the group's target and decoy is kept, and q = decoys / targets above the score.
+
+Libraries saved before this (`.fdlib` version 2) still load; they have no gene names, so pass `--fasta` with `--lib`
+or re-import them to get gene groups.
 
 ## 6. Compare with DIA-NN
 

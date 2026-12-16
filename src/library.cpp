@@ -55,6 +55,8 @@ void Library::check() const {
   same(decoy.size(), "decoy"); same(pair.size(), "pair"); same(prot_start.size(), "prot_start");
   same(prot_stop.size(), "prot_stop"); same(frag_start.size(), "frag_start");
   same(frag_stop.size(), "frag_stop");
+  if (!gene_names.empty() && gene_names.size() != protein_names.size())
+    throw std::logic_error("gene_names must be empty or parallel to protein_names");
   const size_t nf = frag_mz.size();
   if (frag_int.size() != nf || frag_type.size() != nf || frag_num.size() != nf || frag_charge.size() != nf)
     throw std::logic_error("fragment column size mismatch");
@@ -77,6 +79,11 @@ std::vector<Protein> parse_fasta(const std::string& text) {
       Protein p;
       const size_t end = line.find_first_of(" \t");
       p.accession = line.substr(1, end == std::string::npos ? std::string::npos : end - 1);
+      const size_t gn = line.find(" GN=");
+      if (gn != std::string::npos) {
+        const size_t g0 = gn + 4, g1 = line.find_first_of(" \t", g0);
+        p.gene = line.substr(g0, g1 == std::string::npos ? std::string::npos : g1 - g0);
+      }
       out.push_back(std::move(p));
     } else if (!out.empty()) {
       for (char c : line)
@@ -84,6 +91,30 @@ std::vector<Protein> parse_fasta(const std::string& text) {
     }
   }
   return out;
+}
+
+std::string uniprot_accession(const std::string& token) {
+  const size_t a = token.find('|');
+  if (a == std::string::npos) return token;
+  const size_t b = token.find('|', a + 1);
+  return token.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+}
+
+int64_t annotate_genes(Library& lib, const std::vector<Protein>& proteins) {
+  std::unordered_map<std::string, std::string> gene;
+  for (const auto& p : proteins) {
+    if (p.gene.empty()) continue;
+    gene.emplace(p.accession, p.gene);
+    gene.emplace(uniprot_accession(p.accession), p.gene);
+  }
+  lib.gene_names.assign(lib.protein_names.size(), "");
+  int64_t n = 0;
+  for (size_t i = 0; i < lib.protein_names.size(); ++i) {
+    auto it = gene.find(lib.protein_names[i]);
+    if (it == gene.end()) it = gene.find(uniprot_accession(lib.protein_names[i]));
+    if (it != gene.end()) { lib.gene_names[i] = it->second; ++n; }
+  }
+  return n;
 }
 
 std::vector<Protein> read_fasta(const std::string& path) {
@@ -162,6 +193,7 @@ Library digest(const std::vector<Protein>& proteins, const DigestParams& p) {
   Library lib;
   lib.protein_names.reserve(proteins.size());
   for (const auto& pr : proteins) lib.protein_names.push_back(pr.accession);
+  for (const auto& pr : proteins) lib.gene_names.push_back(pr.gene);
   std::vector<std::string> variants;
   for (const auto& pep : order) {
     const auto& prots = peptides[pep];
@@ -333,6 +365,7 @@ void add_decoys(Library& lib, const FragmentParams& fp) {
 Library subset(const Library& lib, const std::vector<int64_t>& rows) {
   Library out;
   out.protein_names = lib.protein_names;
+  out.gene_names = lib.gene_names;
   std::vector<int64_t> new_row(lib.size(), -1);
   for (size_t k = 0; k < rows.size(); ++k) new_row[rows[k]] = static_cast<int64_t>(k);
   for (int64_t r : rows) {

@@ -12,6 +12,7 @@
 #include "fastdia/library_io.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
+#include "fastdia/protein_fdr.hpp"
 #include "fastdia/scout.hpp"
 #include "fastdia/synthetic.hpp"
 
@@ -42,6 +43,8 @@ library:
                         library converted to TSV, see docs/usage.md) or a fastdia .fdlib made by
                         import-lib. Without --lib, the FASTA is digested and the built-in stand-in
                         predictor is used (for testing only).
+  --fasta FILE          with --lib (search, import-lib): gene names from the FASTA's GN= fields, for the
+                        gene-level FDR (a DIA-NN table's Genes column is used too, when it pairs up)
   --out-lib FILE        import-lib: where to write the .fdlib (fast to load, decoys included)
   --save-lib FILE       search: also save the library built in steps 1-4 as an .fdlib, so the next
                         search with the same FASTA/library and settings starts from it (--lib FILE)
@@ -256,9 +259,18 @@ Library library_from_file(const std::string& path, const Args& a) {
   return lib;
 }
 
+// With --lib, gene names come from the library table (Genes column) or from --fasta (GN=), if given.
+void add_genes(Library& lib, const Args& a) {
+  if (!a.count("fasta")) return;
+  const int64_t n = annotate_genes(lib, read_fasta(get(a, "fasta", "")));
+  std::cerr << "  gene names from " << get(a, "fasta", "") << ": " << n << " of " << lib.protein_names.size()
+            << " proteins\n";
+}
+
 int import_cmd(const Args& a) {
   if (!a.count("lib") || !a.count("out-lib")) throw std::runtime_error("import-lib needs --lib and --out-lib");
   Library lib = library_from_file(get(a, "lib", ""), a);
+  add_genes(lib, a);
   if (a.count("label")) lib.set_info("label", get(a, "label", ""));
   save_library(get(a, "out-lib", ""), lib);
   std::cerr << "wrote " << get(a, "out-lib", "") << "\n";
@@ -281,6 +293,7 @@ int search_cmd(const Args& a) {
     throw std::runtime_error("search needs --run and either --lib or --fasta");
   const auto t_all = Clock::now();
   Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
+  if (a.count("lib")) add_genes(lib, a);
   if (a.count("save-lib")) {
     if (a.count("label")) lib.set_info("label", get(a, "label", ""));
     save_library(get(a, "save-lib", ""), lib);
@@ -305,6 +318,10 @@ int search_cmd(const Args& a) {
   auto append = [&](const Library& used, const DiaRun& run, const RunResult& r) {
     const std::string tmp = out + ".part";
     write_report(tmp, used, run, r, sp.report_fdr);
+    const GroupFdr pg = group_fdr(used, r.score, false), gg = group_fdr(used, r.score, true);
+    std::cerr << "  " << n_reported(pg, used, r.qvalue, sp.report_fdr) << " protein groups, "
+              << n_reported(gg, used, r.qvalue, sp.report_fdr) << " genes at " << 100 * sp.report_fdr
+              << "% FDR (picked protein/gene q-value and precursor q-value)\n";
     std::ifstream in(tmp);
     std::ofstream o(out, std::ios::app);
     std::string line;

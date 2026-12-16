@@ -191,3 +191,58 @@ under ~0.3 points of FDP are noise.
 them is the missing piece. What the tests do show consistently: fastdia's real precursor FDR is ~2x nominal in
 every variant, and its gene list has no protein-level FDR. Those two come first; the next ID experiment worth doing
 is a per-scan spectrum match (matched filter against the predicted spectrum), see the thread discussion.
+
+## Protein FDR added, and why the precursor FDR is ~2x (2026-12-16)
+
+### Protein/gene-level FDR (R17)
+
+fastdia now reports `protein_group`, `pg_qvalue`, `genes`, `gg_qvalue` (picked target-decoy on each group's best
+precursor, see [usage.md](usage.md#report-columns)). Same HeLa run, Swiss-Prot + shuffled entrapment:
+
+| fastdia | Reported at 1 % | Entrapment only | Estimated FDP |
+|---|---:|---:|---:|
+| precursors | 5,781 | 59 | 2.0 % |
+| protein groups, union of precursor IDs (before) | 2,064 | 59 | 5.7 % |
+| protein groups, `pg_qvalue` and `qvalue` | 1,793 | 23 | 2.6 % |
+| genes, `gg_qvalue` and `qvalue` | 1,792 | 23 | 2.6 % |
+
+Swiss-Prot only (no entrapment): 7,057 precursors, 2,007 protein groups, 2,006 genes at 1 %. The protein filter
+removes most of the inflation; what is left comes from the precursor scores (next section).
+
+### Why the precursor FDR is ~2x
+
+Shuffled (known false) precursors that pass each q cut-off, divided by what the decoys predict:
+
+| q cut-off | 0.5 % | 1 % | 2 % | 5 % | 10 % | 30 % | all |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ratio | 2.15 | 2.25 | 2.06 | 1.68 | 1.51 | 1.16 | 1.02 |
+
+The decoys model the bulk of false targets, but not the best-scoring ones. Checked and ruled out:
+
+- classifier overfitting: 3-fold cross-validated LDA and GBM give the same ~2 %;
+- the competition step (2.3 % off, 2.0 % on) and DIA window coverage (65 % of targets and decoys alike);
+- false hits borrowing fragments from co-eluting real IDs: decoy hits at 1 % have as many of their top-12 fragments
+  matching a co-eluting real ID (11 %) as entrapment hits (10 %).
+
+**Test with different decoys.** Half of the shuffled peptides (chosen by a hash of the sequence) were used as decoys
+and the other half as entrapment. Unlike fastdia's decoys, these have their own DIA-NN-predicted spectra and RT.
+The decoy count was scaled to the size of the target pool. Result (engine features only):
+
+| Decoys | Classifier | Precursors at 1 % | Estimated FDP |
+|---|---|---:|---:|
+| fastdia's (mutated target, target spectrum and RT) | LDA | 5,120 | 2.3 % |
+| shuffled peptides with their own prediction | LDA | 3,483 | 1.2 % |
+| shuffled peptides with their own prediction | GBM | 5,069 | 1.0 % |
+
+With decoys that have their own prediction, the 1 % is held. So the cause is most likely **the decoys**: fastdia
+mutates two residues and moves the target's predicted intensities and RT onto the mutated sequence
+(`src/library.cpp:277`), and at the top of the score range those decoys are easier to reject than real false
+peptides, which have spectra and RT predicted for their own sequence. Caveat: decoys and entrapment came from the
+same shuffled set here, so their agreement is partly by construction; what the test shows is that fastdia's mutated
+decoys are the odd one out. DIA-NN also uses mutated decoys and gets 0.49 %, so how it builds their spectra probably
+differs (not documented in detail; not checked).
+
+**Suggested fix:** predict the decoys too. Make a decoy FASTA (shuffled or reversed proteins, C-terminal K/R kept),
+have DIA-NN predict it in the same step as the targets (R7: DIA-NN stays the only predictor), and import it as the
+decoy set. Cost: the one-time prediction and import per FASTA roughly double. Expect fewer IDs at a real 1 % than
+today's counts, which are at a real ~2 %.
