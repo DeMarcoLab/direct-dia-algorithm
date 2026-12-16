@@ -24,6 +24,8 @@ struct Calibration {
   double rt_tol = 1e9;      // minutes; huge = search the whole gradient
   double ppm_offset = 0.0;  // observed - theoretical, MS2
   double ppm_tol = 20.0;
+  double ms1_ppm_offset = 0.0;  // observed - theoretical, MS1
+  double ms1_ppm_tol = 20.0;
   int64_t n_ids = 0;        // IDs the last fit used
   int rounds = 0;
   static Calibration initial(const DiaRun& run, double ppm);

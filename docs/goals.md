@@ -40,8 +40,12 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
   [hotspots.md](hotspots.md)) are written from scratch for speed. (2026-12-14)
 - **R5. AlphaDIA (Apache-2.0) may be reused or ported, with attribution** in `NOTICE` and in the header of every
   file that contains ported code. (2026-12-14)
-- **R6. Never copy DIA-NN code.** Its repository is "all rights reserved" and the engine is not public; only methods
-  described in its papers and documentation are reimplemented, and each is cited. (2026-12-14)
+- **R6. DIA-NN: cite every idea, copy no closed code.** DIA-NN 2.x is closed; only methods from its papers and
+  documentation are used from it. The one engine file DIA-NN ever published, `src/diann.cpp` of DIA-NN 1.7.12
+  (vdemichev/DiaNN commit cff04086, 2020, removed in f2c8a78f), was licensed CC BY 4.0: ideas from it may be
+  reimplemented, each with a comment naming the file and function, a line in NOTICE and a note in the docs that
+  says it comes from 1.7.12. (2026-12-14; relaxed 2026-12-16, Alex: "We can relax R6. as long as we describe in
+  the documentation and properly cite.")
 
 ### Predicted library
 

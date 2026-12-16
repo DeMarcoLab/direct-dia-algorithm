@@ -13,9 +13,12 @@ Third-party code included:
 
 Methods reimplemented:
 - DIA-NN (Demichev et al., Nature Methods 17, 41-44, 2020, and later DIA-NN releases).
-  DIA-NN's source is not public and its repository is "all rights reserved"; only methods
-  described in its papers and documentation are reimplemented (e.g. the decoy
-  residue-mutation scheme in src/library.cpp).
+  DIA-NN 2.x is closed; methods from its papers and documentation are reimplemented (e.g. the
+  decoy residue-mutation scheme in src/library.cpp). Some scoring ideas are reimplemented
+  (not copied) from DIA-NN 1.7.12 src/diann.cpp, Copyright Vadim Demichev, licensed under
+  the Creative Commons Attribution 4.0 International License
+  (https://creativecommons.org/licenses/by/4.0/), github.com/vdemichev/DiaNN commit cff04086.
+  Each such place names DIA-NN 1.7.12 in a comment.
 - AlphaDIA (MannLabs/alphadia) and alphadia-search-rs (MannLabs/alphadia-search-rs),
   Copyright MannLabs, Apache License 2.0. Used as a reference for the pipeline structure,
   calibration loop and peak-group selection/scoring design.

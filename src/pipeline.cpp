@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -76,6 +77,8 @@ Queries QueryArrays::view(const Library& lib) const {
   q.window = window.data(); q.c0 = c0.data(); q.c1 = c1.data(); q.rt_center = center.data();
   q.frag_start = lib.frag_start.data(); q.frag_stop = lib.frag_stop.data();
   q.frag_mz = lib.frag_mz.data(); q.frag_int = lib.frag_int.data();
+  if (lib.frag_charge.size() == lib.frag_mz.size()) q.frag_charge = lib.frag_charge.data();
+  q.prec_mz = lib.mz.data(); q.charge = lib.charge.data();
   return q;
 }
 
@@ -161,16 +164,35 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   sc.ppm = cal.ppm_tol;
   sc.ppm_offset = cal.ppm_offset;
   sc.top_f = sp.top_f;
+  sc.ms1_ppm = cal.ms1_ppm_tol;
+  sc.ms1_ppm_offset = cal.ms1_ppm_offset;
 
   RunResult r;
   auto t = std::chrono::steady_clock::now();
   r.candidates = select_candidates(run.ms2, q, sp);
   if (times) times->selection += seconds_since(t);
   t = std::chrono::steady_clock::now();
-  r.scores = score_candidates(run.ms2, q, r.candidates, sc);
+  r.scores = score_candidates(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc);
   if (times) times->scoring += seconds_since(t);
   t = std::chrono::steady_clock::now();
-  FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), p.fdr);
+  if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
+    std::ofstream o(dump);
+    o << "row\tdecoy\tentrap";
+    for (int f = 0; f < kNumFeatures; ++f) o << '\t' << feature_name(f);
+    o << '\n';
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k];
+      bool ent = lib.prot_stop[i] > lib.prot_start[i];
+      for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
+        ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
+      o << i << '\t' << int(lib.decoy[i]) << '\t' << int(ent);
+      for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
+      o << '\n';
+    }
+  }
+  FdrParams fp = p.fdr;
+  if (const char* e = std::getenv("FASTDIA_NN_SEED")) fp.seed = std::strtoull(e, nullptr, 10);  // developer aid
+  FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
   if (p.competition.enabled) {
     r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
     // q-values again over the precursors that kept a peak group
@@ -212,11 +234,12 @@ namespace {
 
 Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams& cp, const Calibration& prev) {
   std::vector<std::pair<double, double>> pts;  // (lib rt, obs rt)
-  std::vector<double> ppm;
+  std::vector<double> ppm, ppm1;
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (lib.decoy[i] || r.qvalue[i] > cp.fdr || r.best[i] < 0) continue;
     pts.emplace_back(lib.rt[i], r.rt_obs[i]);
     ppm.push_back(r.scores.at(r.best[i], kMassErrSigned));
+    if (r.scores.at(r.best[i], kMs1LogInt) > 0) ppm1.push_back(r.scores.at(r.best[i], kMs1PpmSigned));
   }
   Calibration c = prev;
   c.n_ids = static_cast<int64_t>(pts.size());
@@ -242,6 +265,12 @@ Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams&
   for (double e : ppm) dev.push_back(std::abs(e - c.ppm_offset));
   c.ppm_tol = std::max(cp.min_ppm_tol, cp.tol_factor * quantile(dev, cp.tol_quantile));
   c.ppm_tol = std::min(c.ppm_tol, prev.ppm_tol);  // never widen
+  if (ppm1.size() >= 10) {
+    c.ms1_ppm_offset = quantile(ppm1, 0.5);
+    std::vector<double> dev1;
+    for (double e : ppm1) dev1.push_back(std::abs(e - c.ms1_ppm_offset));
+    c.ms1_ppm_tol = std::min(prev.ms1_ppm_tol, std::max(cp.min_ppm_tol, cp.tol_factor * quantile(dev1, cp.tol_quantile)));
+  }
   return c;
 }
 
@@ -259,6 +288,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
 
   SearchParams sp = p;
   sp.selection.n_candidates = 1;  // as in calibration rounds of AlphaDIA
+  sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
 
   Calibration cal = Calibration::initial(run, cp.initial_ppm);
   int64_t size = std::min<int64_t>(cp.start_size, targets.size());

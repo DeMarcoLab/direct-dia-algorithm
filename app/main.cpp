@@ -219,7 +219,7 @@ void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int 
     res_out = search_run(lib, run, sp, &cal, &t);
     lib_out = lib;
     std::cerr << "  calibration " << t.calibration << " s (ppm offset " << cal.ppm_offset << ", ppm tol "
-              << cal.ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << t.selection << " s; scoring "
+              << cal.ppm_tol << ", MS1 ppm offset " << cal.ms1_ppm_offset << " tol " << cal.ms1_ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << t.selection << " s; scoring "
               << t.scoring << " s; fdr " << t.fdr << " s\n";
   }
   std::cerr << "  " << res_out.n_ids(0.01, lib_out) << " precursors at 1% FDR, search " << secs(t0) << " s\n";

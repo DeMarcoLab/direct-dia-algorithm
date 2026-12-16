@@ -87,7 +87,7 @@ RunIndex RunIndex::build(int n_windows, int n_cycles, int64_t n_spec, const int3
 
 void RunIndex::xic(int window, double mz_lo, double mz_hi, int c0, int c1, float* out,
                    float* mz_acc, double mz_ref) const {
-  if (window < 0 || window >= n_windows || c1 <= c0) return;
+  if (window < 0 || window >= n_windows || c1 <= c0 || c1 <= 0) return;  // c0 may be < 0 (run start)
   int64_t b0 = bin_of(mz_lo), b1 = bin_of(mz_hi);
   if (b1 < 0 || b0 >= n_bins) return;
   b0 = std::max<int64_t>(b0, 0);
@@ -101,7 +101,7 @@ void RunIndex::xic(int window, double mz_lo, double mz_hi, int c0, int c1, float
     const uint32_t a = st[b], e = st[b + 1];
     if (a == e) continue;
     uint32_t i = static_cast<uint32_t>(
-        std::lower_bound(cy.begin() + a, cy.begin() + e, static_cast<uint32_t>(c0)) - cy.begin());
+        std::lower_bound(cy.begin() + a, cy.begin() + e, static_cast<uint32_t>(std::max(c0, 0))) - cy.begin());
     for (; i < e && cy[i] < static_cast<uint32_t>(c1); ++i) {
       const double m = mzs[i];
       if (m < mz_lo || m > mz_hi) continue;

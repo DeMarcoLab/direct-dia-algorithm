@@ -60,7 +60,7 @@ TEST(selection_prefers_coeluting_fragments) {
   CHECK(c.rank[0] == 0);
 
   ScoringParams sc;
-  const auto s = score_candidates(run.ms2, q, c, sc);
+  const auto s = score_candidates(run.ms2, nullptr, q, c, sc);
   CHECK(s.n == static_cast<int64_t>(c.query.size()));
   CHECK(s.at(0, kMatched) == 2.f);
   CHECK(s.at(0, kCorrMean) > 0.9f);
