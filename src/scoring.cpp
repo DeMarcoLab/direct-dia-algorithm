@@ -1,7 +1,11 @@
 #include "fastdia/scoring.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
 
 namespace fastdia {
 
@@ -12,7 +16,7 @@ const char* feature_name(int f) {
       "ms1_log_int", "ms1_ppm_abs", "ms1_ppm_signed", "ms1_iso_dev", "ms1_corr01", "ms1_ref_corr", "ms1_shape",
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
-      "x_surprise_delta", "x_rank"};
+      "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -36,12 +40,211 @@ double pearson(const float* a, const float* b, int n) {
 
 }  // namespace
 
+namespace {
+
+// Non-negative least squares by cyclic coordinate descent on the normal equations (few columns).
+void nnls(const std::vector<double>& A, const std::vector<double>& y, int rows, int cols, std::vector<double>& beta) {
+  double G[8 * 8] = {}, h[8] = {};  // cols <= 8 (1 + at most 4 neighbours)
+  for (int a = 0; a < cols; ++a) {
+    for (int r = 0; r < rows; ++r) h[a] += A[r * cols + a] * y[r];
+    for (int b = 0; b <= a; ++b) {
+      double v = 0;
+      for (int r = 0; r < rows; ++r) v += A[r * cols + a] * A[r * cols + b];
+      G[a * cols + b] = G[b * cols + a] = v;
+    }
+  }
+  beta.assign(cols, 0.0);
+  double yy = 0;
+  for (int r = 0; r < rows; ++r) yy += y[r] * y[r];
+  const double stop = 1e-4 * std::sqrt(yy);  // relative: intensities span orders of magnitude
+  if (cols == 1) { if (G[0] > 0) beta[0] = std::max(0.0, h[0] / G[0]); return; }
+  for (int it = 0; it < 100; ++it) {
+    double change = 0;
+    for (int a = 0; a < cols; ++a) {
+      if (G[a * cols + a] <= 0) continue;
+      double g = h[a];
+      for (int b = 0; b < cols; ++b)
+        if (b != a) g -= G[a * cols + b] * beta[b];
+      const double nb = std::max(0.0, g / G[a * cols + a]);
+      change = std::max(change, std::abs(nb - beta[a]) * std::sqrt(G[a * cols + a]));
+      beta[a] = nb;
+    }
+    if (change <= stop) break;
+  }
+}
+
+}  // namespace
+
+// Local deconvolution of overlapping precursors. Idea from CHIMERYS (Frejno et al., Nat Methods 2025:
+// chimeric spectra as a non-negative sum of predicted spectra), applied only to each candidate and the
+// few co-eluting best candidates that share its fragments. See docs/scores.md.
+void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
+                           Scores& out) {
+  const int64_t n = out.n;
+  const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
+  const int TF = 6;  // fragments indexed per candidate
+  // Index of the best candidate of every precursor by (window, fragment bin), each list sorted by
+  // apex: CSR offsets, so a lookup is one offset read plus a short scan over nearby apexes.
+  struct Entry { int32_t apex; int32_t cand; int32_t query; };
+  const int64_t NB = run.n_bins, NW = run.n_windows;
+  auto slot = [&](int w, int64_t b) { return static_cast<size_t>(w * NB + b); };
+  const auto ti = std::chrono::steady_clock::now();
+  std::vector<uint32_t> off_idx(static_cast<size_t>(NW * NB + 1), 0);
+  auto for_each_entry = [&](auto&& fn) {
+    for (int64_t k = 0; k < n; ++k) {
+      if (c.rank[k] != 0) continue;
+      const int64_t i = c.query[k];
+      if (q.window[i] < 0) continue;
+      const int64_t fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(TF, q.frag_stop[i] - fs));
+      for (int f = 0; f < F; ++f) {
+        const int64_t bb = run.bin_of(q.frag_mz[fs + f]);
+        if (bb >= 0 && bb < NB) fn(slot(q.window[i], bb), k);
+      }
+    }
+  };
+  for_each_entry([&](size_t sl, int64_t) { ++off_idx[sl + 1]; });
+  for (size_t z = 1; z < off_idx.size(); ++z) off_idx[z] += off_idx[z - 1];
+  std::vector<Entry> idx(off_idx.back());
+  {
+    std::vector<uint32_t> fill(off_idx.begin(), off_idx.end() - 1);
+    for_each_entry([&](size_t sl, int64_t k) { idx[fill[sl]++] = Entry{c.apex[k], static_cast<int32_t>(k), static_cast<int32_t>(c.query[k])}; });
+  }
+#pragma omp parallel for schedule(dynamic, 4096)
+  for (int64_t z = 0; z < static_cast<int64_t>(off_idx.size()) - 1; ++z)
+    if (off_idx[z + 1] - off_idx[z] > 1)
+      std::sort(idx.begin() + off_idx[z], idx.begin() + off_idx[z + 1],
+                [](const Entry& x, const Entry& y) { return x.apex < y.apex || (x.apex == y.apex && x.cand < y.cand); });
+  if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  deconvolution index %.1f s, %zu entries\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - ti).count(), idx.size());
+  const int nb_frags = TF;  // neighbours enter the fit with their top fragments only (top 12: more IDs, gene FDP 1.2%)
+  long long st_hits = 0, st_neigh = 0, st_rows = 0, st_xic = 0;
+#pragma omp parallel reduction(+ : st_hits, st_neigh, st_rows, st_xic)
+  {
+    std::vector<std::pair<int32_t, int>> cnt;
+    std::vector<int32_t> hitv, tab_key, tab_cnt;
+    std::vector<std::vector<std::pair<int, double>>> cols;
+    std::vector<int64_t> neigh;
+    std::vector<double> ch_mz, y, A, beta;
+    std::vector<int> own;   // channel of each of this candidate's fragments
+    std::vector<float> buf(3);
+#pragma omp for schedule(dynamic, 256)
+    for (int64_t k = 0; k < n; ++k) {
+      const int64_t i = c.query[k];
+      float* feat = &out.features[k * kNumFeatures];
+      feat[kDecShare] = 1.f; feat[kDecCos] = 0.f; feat[kDecResid] = 1.f;
+      if (q.window[i] < 0) continue;
+      const int64_t fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(p.top_f, q.frag_stop[i] - fs));
+      if (F <= 0) continue;
+      // neighbours sharing >= 2 of our top fragments
+      cnt.clear();
+      hitv.clear();
+      for (int f = 0; f < std::min(F, TF); ++f) {
+        const int64_t b = run.bin_of(q.frag_mz[fs + f]);
+        for (int64_t d = -1; d <= 1; ++d) {
+          if (b + d < 0 || b + d >= NB) continue;
+          const size_t sl = slot(q.window[i], b + d);
+          auto lo = std::lower_bound(idx.begin() + off_idx[sl], idx.begin() + off_idx[sl + 1], c.apex[k] - 2,
+                                     [](const Entry& x, int a) { return x.apex < a; });
+          for (auto e = idx.begin() + off_idx[sl + 1]; lo != e && lo->apex <= c.apex[k] + 2; ++lo)
+            if (lo->query != i) hitv.push_back(lo->cand);
+        }
+      }
+      st_hits += static_cast<long long>(hitv.size());
+      // count hits per candidate in a small open-addressing table (sorting ~100 hits per candidate
+      // cost more than the lookups); keep those hit by >= 2 fragments
+      {
+        size_t cap = 64;
+        while (cap < 2 * hitv.size()) cap <<= 1;
+        if (tab_key.size() < cap) { tab_key.resize(cap); tab_cnt.resize(cap); }
+        std::fill(tab_key.begin(), tab_key.begin() + cap, -1);
+        for (const int32_t h : hitv) {
+          size_t z = (static_cast<uint32_t>(h) * 2654435761u) & (cap - 1);
+          while (tab_key[z] != -1 && tab_key[z] != h) z = (z + 1) & (cap - 1);
+          if (tab_key[z] == -1) { tab_key[z] = h; tab_cnt[z] = 0; }
+          if (++tab_cnt[z] == 2) cnt.push_back({h, 0});
+        }
+        for (auto& e : cnt) {
+          size_t z = (static_cast<uint32_t>(e.first) * 2654435761u) & (cap - 1);
+          while (tab_key[z] != e.first) z = (z + 1) & (cap - 1);
+          e.second = tab_cnt[z];
+        }
+      }
+      neigh.clear();
+      std::sort(cnt.begin(), cnt.end(), [](auto& a, auto& b) { return a.second > b.second || (a.second == b.second && a.first < b.first); });
+      for (auto& e : cnt) if (e.second >= 2 && neigh.size() < 4) neigh.push_back(e.first);
+      feat[kDecNeigh] = static_cast<float>(neigh.size());
+      st_neigh += static_cast<long long>(neigh.size());
+      // channels: union of fragment m/z of this candidate and the neighbours
+      ch_mz.clear();
+      auto channel = [&](double mz) {
+        for (size_t a = 0; a < ch_mz.size(); ++a)
+          if (std::abs(ch_mz[a] - mz) <= mz * tol) return static_cast<int>(a);
+        ch_mz.push_back(mz);
+        return static_cast<int>(ch_mz.size() - 1);
+      };
+      own.assign(F, 0);
+      for (int f = 0; f < F; ++f) own[f] = channel(q.frag_mz[fs + f]);
+      cols.resize(std::max(cols.size(), 1 + neigh.size()));
+      for (size_t z = 0; z <= neigh.size(); ++z) cols[z].clear();
+      for (int f = 0; f < F; ++f) cols[0].push_back({own[f], q.frag_int[fs + f]});
+      for (size_t nb = 0; nb < neigh.size(); ++nb) {
+        const int64_t j = c.query[neigh[nb]];
+        const int64_t gs = q.frag_start[j];
+        const int G = static_cast<int>(std::min<int64_t>(nb_frags, q.frag_stop[j] - gs));
+        for (int g = 0; g < G; ++g) cols[1 + nb].push_back({channel(q.frag_mz[gs + g]), q.frag_int[gs + g]});
+      }
+      const int R = static_cast<int>(ch_mz.size()), C = static_cast<int>(1 + neigh.size());
+      y.assign(R, -1.0);
+      for (int f = 0; f < F; ++f)
+        if (y[own[f]] < 0) y[own[f]] = out.apex3[k * p.top_f + f];
+      for (int r = 0; r < R; ++r) {
+        if (y[r] >= 0) continue;
+        ++st_xic;
+        std::fill(buf.begin(), buf.end(), 0.f);
+        const double mzc = ch_mz[r] * (1.0 + off);
+        run.xic(q.window[i], mzc * (1 - tol), mzc * (1 + tol), c.apex[k] - 1, c.apex[k] + 2, buf.data());
+        y[r] = buf[0] + buf[1] + buf[2];
+      }
+      st_rows += R;
+      A.assign(static_cast<size_t>(R) * C, 0.0);
+      for (int col = 0; col < C; ++col)
+        for (auto& [r, v] : cols[col]) A[r * C + col] += v;
+      nnls(A, y, R, C, beta);
+      double yy = 0, rr = 0;
+      for (int r = 0; r < R; ++r) {
+        double fit = 0;
+        for (int col = 0; col < C; ++col) fit += A[r * C + col] * beta[col];
+        yy += y[r] * y[r]; rr += (y[r] - fit) * (y[r] - fit);
+      }
+      double obs_own = 0, fit_own = 0, d = 0, l2 = 0, o2 = 0;
+      for (int f = 0; f < F; ++f) {
+        const int r = own[f];
+        double others = 0;
+        for (int col = 1; col < C; ++col) others += A[r * C + col] * beta[col];
+        const double rest = std::max(0.0, y[r] - others);
+        obs_own += y[r];
+        fit_own += A[r * C + 0] * beta[0];
+        const double li = q.frag_int[fs + f];
+        d += std::sqrt(li * rest); l2 += li; o2 += rest;
+      }
+      feat[kDecShare] = static_cast<float>(obs_own > 0 ? std::min(1.0, fit_own / obs_own) : 0.0);
+      feat[kDecCos] = static_cast<float>((l2 > 0 && o2 > 0) ? d / std::sqrt(l2 * o2) : 0.0);
+      feat[kDecResid] = static_cast<float>(yy > 0 ? std::sqrt(rr / yy) : 1.0);
+    }
+  }
+  if (std::getenv("FASTDIA_TIMING"))
+    std::fprintf(stderr, "  deconvolution: %lld cands, hits %.1f, neigh %.2f, rows %.1f, xic %.1f per cand\n", (long long)n,
+                 double(st_hits) / n, double(st_neigh) / n, double(st_rows) / n, double(st_xic) / n);
+}
+
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p) {
   Scores out;
   out.n = static_cast<int64_t>(c.query.size());
   out.features.assign(out.n * kNumFeatures, 0.f);
   out.frag_area.assign(out.n * p.top_f, 0.f);
+  out.apex3.assign(out.n * p.top_f, 0.f);
   const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
   const double tol1 = p.ms1_ppm * 1e-6, off1 = p.ms1_ppm_offset * 1e-6;
   const bool use_ms1 = ms1 && ms1->n_cycles > 0 && q.prec_mz && q.charge;
@@ -100,6 +303,7 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
           apex_int += x[H];
         }
         out.frag_area[k * p.top_f + f] = static_cast<float>(area[f]);
+        out.apex3[k * p.top_f + f] = x[H] + (H > 0 ? x[H - 1] + x[H + 1] : 0.f);
       }
       double rsum = 0;
       int rn = 0, rgood = 0;
@@ -200,6 +404,13 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
       }
     }
   }
+  // local deconvolution
+  const auto tdc = std::chrono::steady_clock::now();
+  if (p.deconvolve) deconvolve_candidates(run, q, c, p, out);
+  if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  deconvolution %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tdc).count());
+  out.apex3.clear();
+  out.apex3.shrink_to_fit();
+
   // cross-candidate scores
   std::vector<int64_t> order(out.n);
   for (int64_t k = 0; k < out.n; ++k) order[k] = k;

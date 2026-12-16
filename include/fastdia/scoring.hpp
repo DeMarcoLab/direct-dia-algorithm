@@ -53,6 +53,14 @@ enum Feature : int {
   kXAngleDelta,      // spectral_angle
   kXSurpriseDelta,   // apex_surprise
   kXRank,            // rank by selection score among the precursor's candidates (0 = best)
+  // --- local deconvolution (2026-12-16; idea from CHIMERYS, Frejno et al. 2025, done only where
+  // candidates overlap): the candidate and up to 4 neighbouring best candidates of other precursors in
+  // the same window (apex within 2 cycles, >= 2 shared fragment m/z) are fitted together to the summed
+  // signal of the apex +- 1 cycles with non-negative least squares on their library spectra.
+  kDecNeigh,         // number of neighbours in the fit
+  kDecShare,         // fitted contribution of this candidate / observed signal in its own fragment channels
+  kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
+  kDecResid,         // |residual| / |observed| over all channels of the fit
   kNumFeatures
 };
 
@@ -68,17 +76,23 @@ struct ScoringParams {
   double ms1_ppm_offset = 0.0;
   int half_width = 3;          // cycles each side of the apex
   int flank = 15;              // cycles each side beyond the window, for the background rate
+  bool deconvolve = true;      // local deconvolution scores (kDec*)
 };
 
 struct Scores {
   int64_t n = 0;
   std::vector<float> features;     // n x kNumFeatures, row-major
   std::vector<float> frag_area;    // n x top_f areas (0 for missing fragments), for step 10
+  std::vector<float> apex3;        // n x top_f signal at the apex +- 1 (scratch for the deconvolution)
   float at(int64_t i, int f) const { return features[i * kNumFeatures + f]; }
 };
 
 // ms1 may be null or empty (then the MS1 features are 0).
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p);
+
+// Fills the kDec* features of `out` (called by score_candidates when p.deconvolve).
+void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
+                           Scores& out);
 
 }  // namespace fastdia

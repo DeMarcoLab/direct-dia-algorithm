@@ -131,6 +131,32 @@ On the decoy side, 9% of the decoys above the cut-off sit on a real ID's signal:
 within 0.1 min. That rate is 0.2% for random decoys. Entrapment hits do the same (13%), so the FDR estimate stays
 valid. It is a small effect.
 
+### Peaks next to bigger interferers (Alex, 2026-12-16)
+
+Missed precursors are real: 3 to 6 predicted fragments light up on the same scan, often next to a bigger
+interfering peak. Two answers, measured with seeds 7 and 11 on the same machine:
+
+| Change (cumulative) | Precursors | Precursor FDP | Gene FDP | Search time |
+|---|---|---|---|---|
+| Cross-candidate scores (6810d71) | 9,400 (9,428, 9,369) | 0.75% | 0.66% | 90 s |
+| + local deconvolution (**default**; `--no-deconvolve` turns it off) | **10,150 (10,259, 10,037)** | 0.75% | 0.86% | 119 s |
+| Same, neighbours fitted with 12 fragments instead of 6 | 10,400 (10,469, 10,330) | 0.83% | 1.20% | 122 s |
+
+- **Cross-candidate scores** (`x_corr_delta`, `x_matched_delta`, `x_angle_delta`, `x_surprise_delta`, `x_rank`):
+  each candidate's correlation, fragment count, spectral angle and apex surprise minus the best of the same
+  precursor's other candidates, and its rank. A small peak with 5 co-eluting fragments now competes with a
+  bigger peak with 2 directly.
+- **Local deconvolution** (idea from CHIMERYS, Frejno et al., Nat Methods 2025; written fresh, no CHIMERYS code
+  exists in public). For each candidate, the best candidates of other precursors in the same window whose apex is
+  within 2 cycles and that share at least 2 of its top-6 fragments (within one 10 ppm bin) are its neighbours (at
+  most 4). The observed apex signal (sum of 3 scans) in the union of their fragment channels is fitted as a
+  non-negative sum of the library spectra (NNLS). Four scores: `dec_neigh` (neighbours), `dec_share` (fitted share
+  of the signal in the candidate's own channels), `dec_cos` (library cosine after subtracting the neighbours'
+  fit) and `dec_resid` (relative residual).
+- **Cost**: 17.7 M candidates, ~96 index hits and 2.3 neighbours each. The first version took 100 s; a
+  CSR index by (window, fragment bin) sorted by apex, a small hash table instead of sorting the hits, no
+  allocations in the loop and a relative NNLS stop brought it to ~27 s (`FASTDIA_TIMING=1` prints it).
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -166,6 +192,8 @@ Every score is computed over ±3 cycles around the candidate apex.
   - correlation of M0 with the fragment profile, M0 apex/edge ratio
   - apex lag between M0 and the fragment profile
 - **Sparse-data evidence**: `apex_surprise` and its library-weighted version (see above).
+- **Cross-candidate**: `x_*` deltas against the precursor's other candidates and the rank (see above).
+- **Local deconvolution**: `dec_neigh`, `dec_share`, `dec_cos`, `dec_resid` (see above).
 - **Peak shape**:
   - mean apex lag of the top-3 fragments
   - sharpness: the second difference, normalised to [-1, 1]
@@ -211,6 +239,8 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
+| `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
+| `FASTDIA_TIMING=1` | Prints the deconvolution index and loop times and per-candidate counts. |
 
 ## Next
 

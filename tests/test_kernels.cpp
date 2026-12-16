@@ -67,3 +67,39 @@ TEST(selection_prefers_coeluting_fragments) {
   CHECK_NEAR(s.at(0, kRtErr), 5.0, 1e-6);
   CHECK(s.at(0, kSpectralAngle) > 0.9f);
 }
+
+// Local deconvolution: a weak precursor A whose fragments 500 and 600 are shared with a strong
+// co-eluting precursor B (500, 600, 700) and whose own 800 is small. The fit should give A only a
+// small share of the signal in its channels and B nearly all of its own.
+TEST(deconvolution_separates_shared_fragments) {
+  RawRun r;
+  for (int c = 0; c < 50; ++c) {
+    const double g = std::exp(-0.5 * (c - 30) * (c - 30) / 4.0);
+    std::vector<float> mz{300.f}, in{5.f};
+    if (g > 1e-3) {
+      mz.insert(mz.end(), {500.f, 600.f, 700.f, 800.f});
+      in.insert(in.end(), {float(10000 * g + 100 * g), float(8000 * g + 80 * g), float(6000 * g), float(60 * g)});
+    }
+    r.add_spectrum(2, c * 0.02, 400, 425, mz, in);
+  }
+  const DiaRun run = index_run(r, IndexParams{});
+  std::vector<int32_t> window{0, 0}, c0{0, 0}, c1{50, 50};
+  std::vector<float> center{30.f, 30.f};
+  std::vector<int64_t> fs{0, 3}, fe{3, 6};
+  std::vector<float> fmz{500.f, 600.f, 800.f, 500.f, 600.f, 700.f}, fint{1.f, 0.8f, 0.6f, 1.f, 0.8f, 0.6f};
+  Queries q;
+  q.n = 2; q.window = window.data(); q.c0 = c0.data(); q.c1 = c1.data(); q.rt_center = center.data();
+  q.frag_start = fs.data(); q.frag_stop = fe.data(); q.frag_mz = fmz.data(); q.frag_int = fint.data();
+  Candidates c;
+  c.query = {0, 1}; c.apex = {30, 30}; c.score = {1.f, 1.f}; c.rank = {0, 0};
+  ScoringParams sc;
+  const auto s = score_candidates(run.ms2, nullptr, q, c, sc);
+  CHECK(s.at(0, kDecNeigh) == 1.f);
+  CHECK(s.at(1, kDecNeigh) == 1.f);
+  CHECK(s.at(0, kDecShare) < 0.2f);   // A explains little of what it sees
+  CHECK(s.at(1, kDecShare) > 0.95f);  // B explains its own channels
+  CHECK(s.at(0, kDecResid) < 0.1f);   // two spectra fit the four channels well
+  sc.deconvolve = false;
+  const auto s0 = score_candidates(run.ms2, nullptr, q, c, sc);
+  CHECK(s0.at(0, kDecNeigh) == 0.f);
+}

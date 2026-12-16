@@ -168,6 +168,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   sc.ms1_ppm = cal.ms1_ppm_tol;
   sc.ms1_ppm_offset = cal.ms1_ppm_offset;
   if (const char* e = std::getenv("FASTDIA_HALF_WIDTH")) sc.half_width = std::atoi(e);  // developer aid
+  if (const char* e = std::getenv("FASTDIA_DECONVOLVE")) sc.deconvolve = std::atoi(e) != 0;  // developer aid
 
   RunResult r;
   auto t = std::chrono::steady_clock::now();
