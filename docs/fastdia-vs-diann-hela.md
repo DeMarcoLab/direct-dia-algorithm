@@ -101,3 +101,5 @@ python3 tools/compare_with_diann.py --fasta human.fasta --run HeLa_250pg_01.mzML
     --library lib.predicted.speclib --diann diann-2.7.0/diann-linux --fastdia build/fastdia \
     --threads 4 --out-dir cmp --yes
 ```
+
+Why fastdia finds fewer IDs, and what to fix first: [fastdia-id-gap.md](fastdia-id-gap.md).
