@@ -26,3 +26,4 @@ dependencies:
   - pip:
       - alphabase==1.11.0
       - peptdeep==1.5.1
+      - pyteomics==4.7.5    # mzML reading in feasibility/score_predictors.py

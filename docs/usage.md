@@ -210,7 +210,8 @@ python tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --predictor
   values of your method (Thermo writes the collision energy into the mzML: `collision energy` under each
   spectrum's precursor). Instruments AlphaPeptDeep knows: Lumos, QE, Exploris480 (= QE model), Astral, Eclipse,
   timsTOF, SciexTOF, ThermoTOF. Defaults: Lumos, 30.
-- `--apd-device`: `cpu` (default), `gpu` (CUDA) or `mps` (Apple silicon GPU). On CPU it is several times slower
+- `--apd-device`: `cpu` (default), `gpu` (CUDA) or `mps` (Apple silicon GPU). On CPU the workflow runs
+  `--threads` worker processes (AlphaPeptDeep's multiprocessing), about 1.5x faster than one process. On CPU it is several times slower
   than DIA-NN's predictor (see `docs/predictor-comparison.md`); this is a one-off per FASTA and settings.
 - The pretrained models (~30 MB) are downloaded once from the AlphaPeptDeep GitHub release into `~/peptdeep`.
 - The AlphaPeptDeep library is stored next to the DIA-NN one under its own key (the predictor, instrument and NCE

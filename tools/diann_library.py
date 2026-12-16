@@ -233,8 +233,11 @@ def generate_with_alphapeptdeep(fastdia, fasta, settings, d, name, a, log):
     cmd = apd_python(a) + [os.path.join(os.path.dirname(os.path.abspath(__file__)), "alphapeptdeep_library.py"),
                            "--precursors", prec, "--out", out, "--instrument", a.apd_instrument,
                            "--nce", str(a.apd_nce), "--device", a.apd_device]
-    if getattr(a, "threads", 0):
-        cmd += ["--threads", str(a.threads)]
+    threads = getattr(a, "threads", 0) or os.cpu_count() or 1
+    if a.apd_device == "cpu" and threads > 1:
+        cmd += ["--processes", str(threads), "--threads", "1"]  # ~1.5x faster than one process with N threads
+    else:
+        cmd += ["--threads", str(threads)]
     run(cmd, log)
     os.remove(prec)
     print(f"AlphaPeptDeep library: {out} ({time.time() - t0:.0f} s)", file=sys.stderr)
