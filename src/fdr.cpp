@@ -61,7 +61,7 @@ std::vector<double> solve_spd(std::vector<double> A, std::vector<double> b, int 
 std::vector<int> linear_feature_default() {
   std::vector<int> v;
   for (int f = 0; f < kNumFeatures; ++f)
-    if (is_classifier_feature(f) && (f < kRefCorrMean || f >= kMs1LogInt)) v.push_back(f);
+    if (is_classifier_feature(f)) v.push_back(f);
   return v;
 }
 

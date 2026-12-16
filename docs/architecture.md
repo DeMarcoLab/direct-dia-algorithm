@@ -39,7 +39,7 @@ ctest --test-dir build -C Release --output-on-failure
 | 6 Calibration | `src/pipeline.cpp` `calibrate` | Random target subset (+ decoys), doubling until enough 1 % IDs; piecewise-linear RT fit; MS2 ppm offset and tolerance from residual quantiles; iterates to convergence. |
 | 7 Selection | `src/selection.cpp` | **Fresh kernel**: per precursor, fragment XICs from the index, Gaussian smoothing, log-weighted co-elution score scaled by the fraction of fragments present, top-C separated apexes. OpenMP over precursors. |
 | 8 Scoring | `src/scoring.cpp` | **Fresh kernel**: 12 features (co-elution, spectral angle, mass error, RT error, matched fraction, hyperscore, ...). |
-| 9 FDR | `src/fdr.cpp`, `compete` in `src/pipeline.cpp` | Semi-supervised iterative LDA, best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again. |
+| 9 FDR | `src/fdr.cpp`, `compete` in `src/pipeline.cpp` | Semi-supervised iterative LDA, then an MLP ensemble with 3-fold cross-validation (docs/scores.md); best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again. A second pass refits RT/mass on all first-pass IDs and searches again. |
 | 10 Quant | `src/pipeline.cpp` `search` | First version: sum of the 3 largest fragment areas. |
 | Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test); symmetric target/decoy gate at `--scout-q` 5 %; union of seen proteins over runs; then all peptides of proteins seen. |
 | 11-13 MBR, proteins, LFQ | `include/fastdia/pipeline.hpp` (interfaces described) | Planned. |
@@ -94,8 +94,9 @@ above the nominal 1 % (goals.md G2, see [audit.md](audit.md)); MS1 features are 
    small public DIA dataset and compare with DIA-NN using `tools/compare_with_diann.py`.
 2. ~~Real predicted library~~: imported from DIA-NN (Alex, 2026-12-14: generate with DIA-NN once, then import).
    Later option: AlphaPeptDeep models inside fastdia via ONNX Runtime, so DIA-NN is not needed at all.
-3. **MS1 features** (precursor XIC, isotope pattern), which also fixes most of the variant false positives.
-4. **Classifier**: parallelise, then a small MLP ensemble with cross-validation as in the DIA-NN paper.
+3. ~~MS1 features~~ (done 2026-12-16, docs/scores.md).
+4. ~~Classifier~~: MLP ensemble with cross-validation (done 2026-12-16). Still 41% of DIA-NN's IDs on HeLa; see
+   docs/scores.md for what was tried and what is next.
 5. **Peak width calibration** (smoothing sigma, competition distance in units of peak width).
 6. Quantification, MBR, protein inference + protein FDR, LFQ (steps 10-13).
 7. **Speed work** on real data: profile, then the levers in [hotspots.md](hotspots.md) and the

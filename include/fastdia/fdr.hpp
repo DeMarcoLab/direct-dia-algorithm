@@ -24,18 +24,17 @@ struct FdrParams {
   // Stage 2 (MLP).
   bool nonlinear = true;
   int nn_rounds = 2;          // semi-supervised rounds
-  int nn_ensemble = 4;        // networks per fold; their logits are averaged
+  int nn_ensemble = 2;        // networks per fold; their logits are averaged
   int nn_epochs = 12;
   int nn_hidden1 = 32, nn_hidden2 = 16;
   double nn_train_q = 0.01;   // positives for the network
-  double nn_lr = 1e-3;
+  double nn_lr = 3e-3;
   int nn_batch = 128;
   int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)
   uint64_t seed = 7;
 };
 
-// The features of stage 1: the original 11 MS2 scores and the MS1 scores. The per-fragment and
-// interference features only pay off in the nonlinear stage (docs/scores.md).
+// The features of stage 1 (all classifier features: the MS2 and MS1 scores).
 std::vector<int> linear_feature_default();
 
 struct FdrResult {

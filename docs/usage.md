@@ -461,5 +461,6 @@ are read for stage 2. Results so far: [docs/diann-scout-results.md](diann-scout-
 - Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
   testing only. The import is tested with simulated data and a fake DIA-NN (`tools/test_workflow.py`), not yet with
   a real DIA-NN binary: the first real run should check the import log (columns used, precursors skipped).
-- No MS1 scoring, no MBR, no protein inference or protein FDR, no cross-run normalisation yet.
+- No MBR and no cross-run normalisation yet. Protein inference is the simple shared-protein grouping of the picked
+  protein FDR (docs/usage.md, report columns).
 - Input: centroided mzML only (no Thermo .raw, Bruker .d, Sciex .wiff); the whole mzML is read into memory.

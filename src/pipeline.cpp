@@ -175,23 +175,13 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   r.scores = score_candidates(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc);
   if (times) times->scoring += seconds_since(t);
   t = std::chrono::steady_clock::now();
-  if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
-    std::ofstream o(dump);
-    o << "row\tdecoy\tentrap";
-    for (int f = 0; f < kNumFeatures; ++f) o << '\t' << feature_name(f);
-    o << '\n';
-    for (int64_t k = 0; k < r.scores.n; ++k) {
-      const int64_t i = r.candidates.query[k];
-      bool ent = lib.prot_stop[i] > lib.prot_start[i];
-      for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
-        ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
-      o << i << '\t' << int(lib.decoy[i]) << '\t' << int(ent);
-      for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
-      o << '\n';
-    }
-  }
   FdrParams fp = p.fdr;
-  if (const char* e = std::getenv("FASTDIA_NN_SEED")) fp.seed = std::strtoull(e, nullptr, 10);  // developer aid
+  // developer aids for experiments (docs/scores.md)
+  if (const char* e = std::getenv("FASTDIA_NN_SEED")) fp.seed = std::strtoull(e, nullptr, 10);
+  if (const char* e = std::getenv("FASTDIA_NN_ROUNDS")) fp.nn_rounds = std::atoi(e);
+  if (const char* e = std::getenv("FASTDIA_NN_ENSEMBLE")) fp.nn_ensemble = std::atoi(e);
+  if (const char* e = std::getenv("FASTDIA_NN_LR")) fp.nn_lr = std::atof(e);
+  if (const char* e = std::getenv("FASTDIA_NN_EPOCHS")) fp.nn_epochs = std::atoi(e);
   FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
   if (p.competition.enabled) {
     r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
@@ -206,6 +196,22 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     for (size_t k = 0; k < rows.size(); ++k) f.qvalue[rows[k]] = q2[k];
   }
   if (times) times->fdr += seconds_since(t);
+  if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
+    std::ofstream o(dump);
+    o << "row\tprec\tdecoy\tentrap\tapex_rt\tscore\tis_best\tqvalue";
+    for (int f = 0; f < kNumFeatures; ++f) o << '\t' << feature_name(f);
+    o << '\n';
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k];
+      bool ent = lib.prot_stop[i] > lib.prot_start[i];
+      for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
+        ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
+      o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t'
+        << f.cand_score[k] << '\t' << int(f.best[i] == k) << '\t' << f.qvalue[i];
+      for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
+      o << '\n';
+    }
+  }
 
   const int64_t n = lib.size();
   r.best = f.best;
@@ -246,7 +252,7 @@ Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams&
   if (pts.size() < 10) return c;
   std::sort(pts.begin(), pts.end());
   // Binned medians -> monotone piecewise-linear model.
-  const size_t nb = std::clamp<size_t>(pts.size() / 25, 2, 20);
+  const size_t nb = std::clamp<size_t>(pts.size() / 25, 2, static_cast<size_t>(cp.max_knots));
   c.rt.x.clear(); c.rt.y.clear();
   for (size_t b = 0; b < nb; ++b) {
     const size_t a = b * pts.size() / nb, e = (b + 1) * pts.size() / nb;
@@ -317,9 +323,23 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
 
 RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& p, Calibration* cal_out,
                      StepTimes* times) {
-  const Calibration cal = calibrate(lib, run, p, times);
+  Calibration cal = calibrate(lib, run, p, times);
+  RunResult r = search(lib, run, cal, p, times);
+  if (p.second_pass) {
+    // Two-pass search (as described for DIA-NN): refit RT and mass on all first-pass IDs,
+    // which are many more than the calibration subset had, then search again.
+    CalibrationParams cp = p.calibration;
+    cp.max_knots = p.second_pass_knots;
+    Calibration c2 = fit(lib, r, cp, cal);
+    if (c2.n_ids >= cp.min_ids) {
+      c2.rounds = cal.rounds + 1;
+      cal = c2;
+      if (const char* e = std::getenv("FASTDIA_RT_TOL_FACTOR")) cal.rt_tol *= std::atof(e);  // developer aid
+      r = search(lib, run, cal, p, times);
+    }
+  }
   if (cal_out) *cal_out = cal;
-  return search(lib, run, cal, p, times);
+  return r;
 }
 
 std::string diann_style(const std::string& seq) {

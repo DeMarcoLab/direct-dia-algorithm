@@ -42,6 +42,7 @@ struct CalibrationParams {
   double tol_factor = 1.5;
   double min_rt_tol = 0.2;     // minutes
   double min_ppm_tol = 4.0;
+  int max_knots = 20;          // RT model knots
   uint64_t seed = 1;
 };
 
@@ -64,6 +65,8 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
+  bool second_pass = true;      // refit RT/mass on all first-pass IDs and search again
+  int second_pass_knots = 50;
 };
 
 // ---- Queries for a library on a run, given a calibration ------------------------
