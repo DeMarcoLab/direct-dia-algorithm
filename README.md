@@ -1,6 +1,6 @@
 # direct-dia-algorithm
 
-Speed-up attempt to directDIA search using DIANN.
+Speed-up attempt to perform directDIA.
 
 A plain-language, step-by-step description of what a **library-free (direct-DIA, FASTA-only) search** does,
 written as a starting point for building a faster implementation.
