@@ -89,3 +89,58 @@ MS1 spectra). Closing the rest needs 3.
   quintile is already found).
 - Wrong-peak (12 %) and no-candidate (4 %) cases were not chased further: with top-3 candidates nearly all are recovered
   once scoring gets better.
+
+## Follow-up: Alex's ideas 2 and 3 (2026-12-16)
+
+Alex proposed three MS2 ideas; 2 and 3 were tried together. Both were added as extra scores in C++ (the
+experiment harness, same XIC extraction as `src/scoring.cpp`), on top of the MS1 features above:
+
+- **Idea 2, co-elution against the cleanest fragment** (5 scores): reference = the fragment with the highest summed
+  correlation with the others; mean of its top-3 correlations, library-weighted mean correlation, fragments with
+  r > 0.6 and r > 0.8 against it, library intensity of the reference.
+- **Idea 3, mass-error consistency** (4 scores), on the fragments that co-elute with the reference: pooled
+  within-fragment ppm SD across the peak, fragments whose error stays within half the tolerance in every scan,
+  mean |ppm|, ppm range over apex ± 1.
+
+Cost: 6.5 s for 8.5 M candidates on 4 threads as a separate pass (it re-extracts the XICs; inside the engine it would
+share them with scoring, so less).
+
+Swiss-Prot library, precursors at 1 % FDR (3-fold CV, competition off):
+
+| Scores | LDA | GBM |
+|---|---:|---:|
+| engine (12 MS2) | 6,312 | 7,927 |
+| engine + ideas 2 + 3 (no MS1) | 6,821 | 8,289 |
+| engine + MS1 | 8,861 | 10,421 |
+| engine + MS1 + idea 2 | 9,404 | **11,022** |
+| engine + MS1 + idea 3 | 8,897 | 10,302 |
+| engine + MS1 + ideas 2 + 3 | 9,456 | 10,985 |
+
+Share of DIA-NN's IDs found, by DIA-NN quantity fifth (lowest to highest): MS1 baseline 6 / 21 / 47 / 74 / 95 %,
+with idea 2 7 / 24 / 51 / 79 / 96 %. Idea 2 helps the middle, not the faintest fifth.
+
+**Entrapment** (Swiss-Prot + shuffled 1:1 library, same run, r = 1.05, combined estimator):
+
+| Scores | IDs at 1 % | entrapment hits | estimated FDP |
+|---|---:|---:|---:|
+| fastdia today (engine LDA, competition off) | 5,120 | 59 | 2.3 % |
+| engine + MS1, LDA | 6,726 | 72 | 2.1 % |
+| engine + MS1, GBM | 8,004 | 65 | 1.6 % |
+| engine + MS1 + idea 2, LDA | 7,094 | 66 | 1.8 % |
+| engine + MS1 + idea 2, GBM | 7,938 | 84 | 2.1 % |
+
+Reading:
+
+- **Idea 3 adds nothing** (-1 % to +1 %). The existing mean-|ppm| score already carries what it measures at this
+  tolerance (±4.7 ppm).
+- **Idea 2 is a modest gain, +5-6 %, not the big step.** With LDA it holds up under entrapment (+5 % IDs, FDP 2.1 to
+  1.8 %). With GBM it does not: on the doubled library it gives no more IDs and a higher FDP. With 60-85 entrapment
+  hits per row the FDP estimates are ±0.25 points, so the GBM difference may be noise.
+- **Every variant, including today's fastdia, is above 1 % real FDP** (1.6-2.3 %), while DIA-NN measured 0.48 % on
+  the same entrapment. This is a separate problem and comes before chasing more IDs: at an honest 1 % all counts above
+  would drop. Likely causes to check: decoys that are easier to reject than real false targets, and the target/decoy
+  competition per precursor rather than per peak group.
+- Most of the gap to DIA-NN is still in the faintest 40 % of precursors, and neither idea reaches it.
+
+Suggested next steps: (1) find why the real FDP is about 2x the nominal one; (2) MS1 features in C++; (3) idea 2 in
+C++ if we keep LDA; (4) idea 1 (smoothing + wider scoring window) aimed at the faint precursors.
