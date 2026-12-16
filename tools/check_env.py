@@ -23,7 +23,7 @@ LIBS = [("pandas", "parquet libraries and reports"), ("pyarrow", "parquet librar
 
 # import name -> conda package name in environment.yml
 CONDA_NAME = {"sklearn": "scikit-learn"}
-LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow", "diann_scout"}
+LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow", "diann_scout", "mzml_index"}
 
 
 def check_imports(root):

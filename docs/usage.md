@@ -340,8 +340,9 @@ real-world sensitivity.
 ## 9. Scout-then-expand with DIA-NN only (no fastdia)
 
 `tools/diann_scout.py` runs the same scout-then-expand idea with **DIA-NN as the search engine**: two ordinary
-DIA-NN runs, no fastdia binary. It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested so far only
-with a fake DIA-NN, see below) and, for `.parquet` reports, pandas + pyarrow from `environment.yml`.
+DIA-NN runs, no fastdia binary. It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested with
+DIA-NN 2.7.0 Academia on Linux) and, for `.parquet` reports, pandas + pyarrow from `environment.yml`. DIA-NN has
+no macOS build: on a Mac, run it on a Linux or Windows machine (or a Linux container).
 
 ```bash
 python3 tools/diann_scout.py --diann /path/to/diann --fasta human.fasta \
@@ -353,14 +354,19 @@ What it does:
 1. **Digest and rank** (Python, seconds): the FASTA is digested with the same rules as DIA-NN gets
    (`K*,R*,!*P`, settings from section 4) and every protein's proteotypic peptides are ranked with the same
    detectability rules as `fastdia --scout-top N`. A unit test in each language checks that both pick the same
-   peptides. `--scores file.tsv` (peptide, score) replaces the rules with any ranking, for example a model trained on
+   peptides. The unit is the **gene** by default (`--scout-by gene`: UniProt `GN=`, so isoforms and TrEMBL fragments
+   of one gene share their top N, which is how DIA-NN counts proteotypic peptides); `--scout-by protein` takes the top
+   N per FASTA entry, as fastdia does. With a FASTA that includes TrEMBL, per entry is a bad choice: in a test with
+   the 264k-entry human UniProtKB FASTA it put 17 % of all peptides into the scout, mostly from fragments, and
+   DIA-NN's mass-accuracy optimisation on that scout failed (1.8 ppm chosen instead of 5, 117 IDs). `--scores file.tsv` (peptide, score) replaces the rules with any ranking, for example a model trained on
    your own past runs (see the [feasibility test](../feasibility/README.md)).
-2. **Stage 1, scout**: DIA-NN searches only the top N peptides per protein (`stage1/scout_peptides.txt`), all runs
-   together, with `--qvalue` = `--scout-q` (default 0.05) and `--report-decoys`.
+2. **Stage 1, scout**: DIA-NN predicts a library for the top N peptides per gene (`stage1/scout_peptides.txt`)
+   and searches all runs with it, with `--qvalue` = `--scout-q` (default 0.05) and `--report-decoys`. Prediction and
+   search are separate DIA-NN calls, as DIA-NN 2.x requires.
 3. **Gate**: a protein is "seen" when any of its proteotypic precursors passes `--scout-q` in any run, **target or
    decoy** (goals R10, R11). The tool stops if the report has no decoys or their protein IDs do not match the FASTA,
    because then the gate would not be symmetric.
-4. **Stage 2, expand**: DIA-NN searches every peptide of the seen proteins (`stage2/expand_peptides.txt`) at `--fdr`
+4. **Stage 2, expand**: DIA-NN predicts and searches every peptide of the seen genes (`stage2/expand_peptides.txt`) at `--fdr`
    (default 0.01). By default it reuses the MS2/MS1 mass accuracies and scan window that DIA-NN reported at the end of
    stage 1 (`--mass-acc`, `--mass-acc-ms1`, `--window`), so it skips that optimisation;
    `--no-reuse-calibration` turns this off. **The result is `stage2/report.parquet`.**
@@ -376,6 +382,10 @@ How DIA-NN is limited to a peptide subset (`--via`):
 A FASTA made of the peptides themselves is deliberately not used: DIA-NN would treat every entry as a protein, which
 changes protein annotation, proteotypicity and protein-level FDR, and digesting joined peptides creates
 false junction peptides.
+
+Plain (non-indexed) mzML files are silently skipped by DIA-NN ("No index list offset found"). The tool checks every
+`.mzML` run and, if needed, writes an indexed copy to `<out-dir>/mzml_indexed/` (same file name) and searches that.
+`python3 tools/mzml_index.py plain.mzML indexed.mzML` does the same on its own, and `--check` only reports.
 
 Other options: `--expand-extra "--reanalyse"` (MBR, stage 2 and the full search only), `--diann-extra "..."` (every
 search), `--dry-run` (write the scout list and print the stage-1 command, run nothing), and the digest options of
@@ -397,11 +407,11 @@ python3 tools/entrapment.py evaluate --report entrap_scout/stage2/report.parquet
 python3 tools/entrapment.py evaluate --report entrap_scout/full/report.parquet     # the normal search, for reference
 ```
 
-Tested without DIA-NN: `python3 tools/diann_scout.py --self-test` drives a fake DIA-NN through both `--via` modes
-(symmetric gate, expand set, calibration reuse, library filtering). The DIA-NN log lines it reads the calibration
-from and the protein IDs on decoy rows have not been checked on a real DIA-NN yet: the first real run should look at
-`summary.md` (proteins seen only by a decoy should be a small non-zero number) and at the stage-2 command in the
-console.
+Tests: `python3 tools/diann_scout.py --self-test` drives a fake DIA-NN through both `--via` modes (symmetric gate,
+expand set, calibration reuse, library filtering, gene grouping) and runs in CI. Checked on a real DIA-NN 2.7.0:
+`--fasta-filter` keeps exactly the listed peptides, decoy rows carry `Protein.Ids` (so the symmetric gate works),
+and the log lines `Optimised mass accuracy`, `Recommended MS1 mass accuracy setting` and `Scan window radius set to`
+are read for stage 2. Results so far: [docs/diann-scout-results.md](diann-scout-results.md).
 
 ## Current limitations
 

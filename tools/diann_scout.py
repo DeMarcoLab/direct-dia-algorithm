@@ -4,14 +4,18 @@
 The protein-guided two-stage search of docs/proposal-protein-guided-search.md, done with
 two ordinary DIA-NN runs:
 
-  stage 1 (scout)   DIA-NN searches only the top N peptides of every protein, ranked by the
-                    same detectability heuristic as `fastdia --scout-top N`. A lenient gate
+  stage 1 (scout)   DIA-NN searches only the top N peptides of every gene (--scout-by gene,
+                    default) or FASTA entry (--scout-by protein), ranked by the same
+                    detectability heuristic as `fastdia --scout-top N`. A lenient gate
                     (precursor q <= --scout-q, default 0.05, proteotypic precursors) marks
-                    proteins as "seen". Decoy hits count exactly like target hits (R10), and
+                    genes/proteins as "seen". Decoy hits count exactly like target hits (R10), and
                     seen proteins are the union over all runs (R11).
-  stage 2 (expand)  DIA-NN searches every peptide of the seen proteins, with the final FDR
+  stage 2 (expand)  DIA-NN searches every peptide of the seen genes/proteins, with the final FDR
                     (--fdr, default 0.01) and, by default, the mass accuracies and scan window
                     that DIA-NN found in stage 1 (so it skips that optimisation).
+
+Each stage is two DIA-NN calls, predict then search, as DIA-NN 2.x requires. Plain mzML runs get an
+index first (DIA-NN skips mzML without one; see tools/mzml_index.py).
 
 How DIA-NN is restricted to a peptide subset (--via):
 
@@ -60,6 +64,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diann_library as dl  # noqa: E402
+import mzml_index  # noqa: E402
 from _deps import require  # noqa: E402
 
 # ------------------------------------------------------------------ masses, digest, ranking
@@ -157,6 +162,54 @@ def digest(proteins, s):
     return order, prots
 
 
+GN = re.compile(r"\bGN=(\S+)")
+
+
+def read_reviewed(path):
+    """True for every FASTA entry that is reviewed (UniProt '>sp|'), in file order."""
+    with open(path) as f:
+        return [line.startswith(">sp|") for line in f if line.startswith(">")]
+
+
+def read_genes(path):
+    """Gene of every FASTA entry (UniProt GN=), in file order; the accession when there is none."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            if line.startswith(">"):
+                m = GN.search(line)
+                out.append(m.group(1) if m else accession(line[1:].strip()))
+    return out
+
+
+def group_peptides(proteins, prots, by, genes=None):
+    """Map peptides to scout units: proteins (FASTA entries) or genes.
+
+    Returns (unit names, {accession: unit}, {peptide: [unit, ...]}). By gene, isoforms and TrEMBL
+    fragments of one gene form one unit, as in DIA-NN's default proteotypicity ("Genes")."""
+    if by == "protein":
+        names = [acc for acc, _ in proteins]
+        of = list(range(len(proteins)))
+    else:
+        idx, names, of = {}, [], []
+        for g in genes:
+            if g not in idx:
+                idx[g] = len(names)
+                names.append(g)
+            of.append(idx[g])
+    acc_index = {}
+    for i, (acc, _) in enumerate(proteins):
+        acc_index.setdefault(acc, of[i])
+    gp = {}
+    for pep, v in prots.items():
+        u = []
+        for i in v:
+            if of[i] not in u:
+                u.append(of[i])
+        gp[pep] = u
+    return names, acc_index, gp
+
+
 def read_scores(path):
     """Optional ranking from a file: peptide<TAB>score (higher = more likely seen), e.g. a learned model."""
     out = {}
@@ -170,16 +223,20 @@ def read_scores(path):
     return out
 
 
-def scout_peptides(order, prots, n_proteins, top_n, scores=None):
-    """Top N proteotypic peptides per protein (ties keep digest order, like std::stable_sort)."""
+def scout_peptides(order, prots, n_proteins, top_n, scores=None, preferred=None):
+    """Top N proteotypic peptides per protein (ties keep digest order, like std::stable_sort).
+
+    `preferred` (a set): peptides ranked ahead of all others of their unit, e.g. those found in the
+    reviewed (Swiss-Prot) entry of a gene, so TrEMBL-only fragments and variants fill the scout last."""
     score = lambda p: scores.get(p, -math.inf) if scores is not None else detectability(p)
+    key = score if preferred is None else (lambda p: (p in preferred, score(p)))
     per = [[] for _ in range(n_proteins)]
     for pep in order:
         if len(prots[pep]) == 1:
             per[prots[pep][0]].append(pep)
     chosen = set()
     for v in per:
-        v.sort(key=score, reverse=True)
+        v.sort(key=key, reverse=True)
         chosen.update(v[:top_n])
     return [p for p in order if p in chosen]
 
@@ -369,15 +426,58 @@ def diann_prefix(a):
     return getattr(a, "diann_cmd", None) or [a.diann or "diann"]
 
 
-def stage_cmd(a, settings, out_dir, qvalue, peptides_file=None, lib=None, calib=None, decoys=False, extra=""):
+def predict_cmd(a, settings, out_dir, peptides_file=None):
+    """DIA-NN predicts a library from the full FASTA, kept to the listed peptides by --fasta-filter.
+
+    DIA-NN 2.x wants prediction and search as separate steps ("the in silico-predicted library must
+    be generated in a separate pipeline step"), so each stage is predict, then search."""
+    cmd = diann_prefix(a) + ["--fasta", a.fasta, "--fasta-search", "--predictor", "--gen-spec-lib",
+                             "--out-lib", os.path.join(out_dir, "lib.parquet"), "--temp", out_dir,
+                             "--verbose", str(a.verbose)] + dl.diann_digest_flags(settings)
+    if peptides_file:
+        cmd += ["--fasta-filter", peptides_file]
+    if a.threads:
+        cmd += ["--threads", str(a.threads)]
+    return cmd
+
+
+def find_speclib(out_dir, since):
+    p = os.path.join(out_dir, "lib.predicted.speclib")
+    if os.path.exists(p):
+        return p
+    c = [os.path.join(out_dir, f) for f in os.listdir(out_dir)
+         if f.endswith(".speclib") and os.path.getmtime(os.path.join(out_dir, f)) >= since - 1]
+    if not c:
+        sys.exit(f"DIA-NN did not write a .predicted.speclib in {out_dir}; see predict.log there")
+    return max(c, key=os.path.getmtime)
+
+
+def stage_library(a, settings, out_dir, peptides, full_lib, name):
+    """The library one stage searches, and the seconds it took to make: a filtered copy of the full
+    library (--via library), or a DIA-NN prediction kept to `peptides` (None = everything)."""
+    t0 = time.perf_counter()
+    f = None
+    if peptides is not None:
+        f = os.path.join(out_dir, name + "_peptides.txt")
+        write_list(f, peptides)
+    if full_lib:
+        if peptides is None:
+            return full_lib, 0.0
+        lib = os.path.join(out_dir, name + (".parquet" if full_lib.endswith(".parquet") else ".tsv"))
+        n = filter_library(full_lib, lib, set(peptides))
+        print(f"{name}: {n} library rows -> {lib}", file=sys.stderr)
+        return lib, time.perf_counter() - t0
+    since = time.time()
+    run_timed(predict_cmd(a, settings, out_dir, f), os.path.join(out_dir, "predict.log"), a.dry_run)
+    if a.dry_run:
+        return os.path.join(out_dir, "lib.predicted.speclib"), 0.0
+    return find_speclib(out_dir, since), time.perf_counter() - t0
+
+
+def stage_cmd(a, out_dir, qvalue, lib, calib=None, decoys=False, extra=""):
     report = os.path.join(out_dir, "report.parquet")
-    cmd = diann_prefix(a) + ["--fasta", a.fasta]
-    if lib:
-        cmd += ["--lib", lib]  # protein annotation from the library (made from the full FASTA)
-    else:
-        cmd += ["--fasta-search", "--predictor"] + dl.diann_digest_flags(settings)
-        if peptides_file:
-            cmd += ["--fasta-filter", peptides_file]
+    # protein annotation comes from the library, which DIA-NN made from the full FASTA
+    cmd = diann_prefix(a) + ["--lib", lib, "--fasta", a.fasta]
     for r in a.run:
         cmd += ["--f", r]
     cmd += ["--out", report, "--qvalue", f"{qvalue:g}", "--temp", out_dir, "--verbose", str(a.verbose)]
@@ -401,6 +501,10 @@ def run_timed(cmd, log_path, dry):
     dt = time.perf_counter() - t0
     if p.returncode != 0:
         sys.exit(f"DIA-NN failed ({p.returncode}), see {log_path}")
+    with open(log_path, errors="replace") as f:
+        bad = [ln.strip() for ln in f if "failed to load" in ln or "Failure reading input file" in ln]
+    if bad:  # DIA-NN skips unreadable runs and still exits 0
+        sys.exit(f"DIA-NN could not read a run ({bad[0]}); see {log_path}")
     return dt
 
 
@@ -410,7 +514,7 @@ def write_list(path, peps):
 
 
 def count_ids(rows, q=0.01):
-    """Target precursors and proteotypic proteins at q (run-specific precursor Q.Value) over all runs."""
+    """Target precursors and proteotypic genes (proteins if no Genes column) at q, over all runs."""
     prec, prot = set(), set()
     for r in rows:
         if is_decoy(r):
@@ -423,41 +527,59 @@ def count_ids(rows, q=0.01):
         prec.add((os.path.basename(str(r.get("Run", ""))), str(r.get("Precursor.Id", ""))))
         pq_ = r.get("Protein.Q.Value")
         if is_proteotypic(r) and (pq_ is None or str(pq_) in ("", "nan") or float(pq_) <= q):
-            prot.add(str(r.get("Protein.Ids", "")))
+            g = str(r.get("Genes", "") or "")
+            prot.add(g if g and g != "nan" else str(r.get("Protein.Ids", "")))  # genes, as DIA-NN counts them
     return len(prec), len(prot)
 
 
 # ------------------------------------------------------------------ main workflow
+def indexed_runs(a):
+    """DIA-NN skips mzML files without an index; give it indexed copies (same file names)."""
+    out = []
+    for r in a.run:
+        if r.lower().endswith(".mzml") and os.path.isfile(r) and not mzml_index.is_indexed(r):
+            d = os.path.join(a.out_dir, "mzml_indexed")
+            os.makedirs(d, exist_ok=True)
+            dst = os.path.join(d, os.path.basename(r))
+            if not (os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(r)):
+                n, _ = mzml_index.index_mzml(r, dst)
+                print(f"{r} has no mzML index, which DIA-NN needs: indexed copy {dst} ({n} spectra)", file=sys.stderr)
+            r = dst
+        out.append(r)
+    return out
+
+
 def run(a):
     settings = dl.settings_of(a)
     os.makedirs(a.out_dir, exist_ok=True)
+    a.run = indexed_runs(a)
     s1, s2 = os.path.join(a.out_dir, "stage1"), os.path.join(a.out_dir, "stage2")
     os.makedirs(s1, exist_ok=True)
     os.makedirs(s2, exist_ok=True)
 
     t0 = time.perf_counter()
     proteins = read_fasta(a.fasta)
-    order, prots = digest(proteins, settings)
-    acc_index = {}
-    for i, (acc, _) in enumerate(proteins):
-        acc_index.setdefault(acc, i)
+    order, raw_prots = digest(proteins, settings)
+    units, acc_index, prots = group_peptides(proteins, raw_prots, a.scout_by,
+                                             read_genes(a.fasta) if a.scout_by == "gene" else None)
     scores = read_scores(a.scores) if a.scores else None
-    scout = scout_peptides(order, prots, len(proteins), a.scout_top, scores)
+    preferred = None
+    if a.prefer_reviewed:
+        rev = read_reviewed(a.fasta)
+        rev_peps = {p for p, v in raw_prots.items() if any(rev[i] for i in v)}
+        if 0 < len(rev_peps) < len(order):  # only matters when reviewed and unreviewed entries are mixed
+            preferred = rev_peps
+    scout = scout_peptides(order, prots, len(units), a.scout_top, scores, preferred)
     t_prep = time.perf_counter() - t0
-    print(f"digest: {len(proteins)} proteins, {len(order)} peptides; scout (top {a.scout_top}/protein): "
-          f"{len(scout)} peptides ({100 * len(scout) / max(1, len(order)):.1f} %)", file=sys.stderr)
+    print(f"digest: {len(proteins)} proteins ({len(units)} {a.scout_by}s), {len(order)} peptides; scout (top "
+          f"{a.scout_top}/{a.scout_by}): {len(scout)} peptides ({100 * len(scout) / max(1, len(order)):.1f} %)",
+          file=sys.stderr)
 
     full_lib = resolve_full_library(a, settings) if a.via == "library" else None
 
     # ---- stage 1: scout
-    f1 = os.path.join(s1, "scout_peptides.txt")
-    write_list(f1, scout)
-    lib1 = None
-    if full_lib:
-        lib1 = os.path.join(s1, "scout_lib" + (".parquet" if full_lib.endswith(".parquet") else ".tsv"))
-        n = filter_library(full_lib, lib1, set(scout))
-        print(f"scout library: {n} rows -> {lib1}", file=sys.stderr)
-    cmd1, rep1 = stage_cmd(a, settings, s1, a.scout_q, f1, lib1, decoys=True)
+    lib1, tl1 = stage_library(a, settings, s1, scout, full_lib, "scout")
+    cmd1, rep1 = stage_cmd(a, s1, a.scout_q, lib1, decoys=True)
     log1 = os.path.join(s1, "diann.log")
     t1 = run_timed(cmd1, log1, a.dry_run)
     if a.dry_run:
@@ -482,8 +604,6 @@ def run(a):
 
     # ---- stage 2: expand
     expand = expand_peptides(order, prots, seen)
-    f2 = os.path.join(s2, "expand_peptides.txt")
-    write_list(f2, expand)
     calib = None
     if a.reuse_calibration:
         calib = calibration_from_log(log1)
@@ -492,57 +612,62 @@ def run(a):
                   f"window {calib['window']}", file=sys.stderr)
         else:
             print("stage-1 log has no recommended mass accuracies; stage 2 optimises its own", file=sys.stderr)
-    lib2 = None
-    if full_lib:
-        lib2 = os.path.join(s2, "expand_lib" + (".parquet" if full_lib.endswith(".parquet") else ".tsv"))
-        filter_library(full_lib, lib2, set(expand))
-    cmd2, rep2 = stage_cmd(a, settings, s2, a.fdr, f2, lib2, calib=calib, extra=a.expand_extra)
+    lib2, tl2 = stage_library(a, settings, s2, expand, full_lib, "expand")
+    cmd2, rep2 = stage_cmd(a, s2, a.fdr, lib2, calib=calib, extra=a.expand_extra)
     t2 = run_timed(cmd2, os.path.join(s2, "diann.log"), False)
     rows2 = read_report(report_path(rep2))
 
     # ---- optional full search for comparison
     t_full = rows_full = None
+    tlf = 0.0
     if a.compare_full:
         sf = os.path.join(a.out_dir, "full")
         os.makedirs(sf, exist_ok=True)
-        cmdf, repf = stage_cmd(a, settings, sf, a.fdr, None, full_lib, extra=a.expand_extra)
-        t_full = run_timed(cmdf, os.path.join(sf, "diann.log"), False)
+        libf, tlf = stage_library(a, settings, sf, None, full_lib, "full")
+        cmdf, repf = stage_cmd(a, sf, a.fdr, libf, extra=a.expand_extra)
+        t_full = run_timed(cmdf, os.path.join(sf, "diann.log"), False) + tlf
         rows_full = read_report(report_path(repf))
 
     write_summary(a, dict(
-        proteins=len(proteins), peptides=len(order), scout_peptides=len(scout), seen_proteins=len(seen),
-        expand_peptides=len(expand), prep_s=t_prep, stage1_s=t1, stage2_s=t2, full_s=t_full,
+        proteins=len(proteins), units=len(units), peptides=len(order), scout_peptides=len(scout), seen_proteins=len(seen),
+        expand_peptides=len(expand), prep_s=t_prep, lib1_s=tl1, stage1_s=t1, lib2_s=tl2, stage2_s=t2,
+        full_s=t_full, full_lib_s=tlf,
         calibration=calib, **st), rows2, rows_full)
     return 0
 
 
 def write_summary(a, s, rows2, rows_full):
     n_prec, n_prot = count_ids(rows2, a.fdr)
+    lib_how = "filtered" if a.via == "library" else "predicted"
     pct = lambda x: f"{100 * x / max(1, s['peptides']):.1f} %"
-    total = s["prep_s"] + s["stage1_s"] + s["stage2_s"]
+    total = s["prep_s"] + s["lib1_s"] + s["stage1_s"] + s["lib2_s"] + s["stage2_s"]
     lines = ["# DIA-NN scout-then-expand", "",
-             f"Scout: top {a.scout_top} peptides per protein, gate precursor q <= {a.scout_q:g} (targets and decoys), "
+             f"Scout: top {a.scout_top} peptides per {a.scout_by}, gate precursor q <= {a.scout_q:g} (targets and decoys), "
              f"restricted with `--via {a.via}`.", "",
              "| | peptides | share of full digest |", "|---|---|---|",
              f"| full digest | {s['peptides']} | 100 % |",
              f"| stage 1 (scout) | {s['scout_peptides']} | {pct(s['scout_peptides'])} |",
              f"| stage 2 (expand) | {s['expand_peptides']} | {pct(s['expand_peptides'])} |", "",
-             f"Proteins in FASTA: {s['proteins']}; seen in scout: {s['seen_proteins']} "
+             f"FASTA: {s['proteins']} entries, {s['units']} {a.scout_by}s; {a.scout_by}s seen in scout: "
+             f"{s['seen_proteins']} "
              f"({s['seen_by_target']} by a target, {s['seen_only_by_decoy']} only by a decoy).", "",
              "| step | wall time (s) |", "|---|---|",
-             f"| digest + ranking | {s['prep_s']:.1f} |", f"| stage 1 | {s['stage1_s']:.1f} |",
-             f"| stage 2 | {s['stage2_s']:.1f} |", f"| total | {total:.1f} |"]
+             f"| digest + ranking | {s['prep_s']:.1f} |",
+             f"| stage 1 library ({lib_how}) | {s['lib1_s']:.1f} |", f"| stage 1 search | {s['stage1_s']:.1f} |",
+             f"| stage 2 library | {s['lib2_s']:.1f} |", f"| stage 2 search | {s['stage2_s']:.1f} |",
+             f"| **total** | {total:.1f} |"]
     if s["full_s"] is not None:
-        lines += [f"| full DIA-NN search | {s['full_s']:.1f} |", "",
+        lines += [f"| full DIA-NN: library + search | {s['full_lib_s']:.1f} + {s['full_s'] - s['full_lib_s']:.1f} "
+                  f"= {s['full_s']:.1f} |", "",
                   f"Speed-up vs full search: **{s['full_s'] / total:.2f}x**" if total > 0 else ""]
     lines += ["", f"Stage 2 at q <= {a.fdr:g}: {n_prec} precursors (summed over runs), {n_prot} proteotypic proteins."]
-    row = dict(scout_top=a.scout_top, via=a.via, peptides=s["peptides"], scout_peptides=s["scout_peptides"],
+    row = dict(scout_top=a.scout_top, scout_by=a.scout_by, via=a.via, peptides=s["peptides"], scout_peptides=s["scout_peptides"],
                expand_peptides=s["expand_peptides"], seen_proteins=s["seen_proteins"],
                seen_only_by_decoy=s["seen_only_by_decoy"], time_total_s=round(total, 1),
                precursors=n_prec, proteins=n_prot)
     if rows_full is not None:
         f_prec, f_prot = count_ids(rows_full, a.fdr)
-        lines += [f"Full search at q <= {a.fdr:g}: {f_prec} precursors, {f_prot} proteotypic proteins "
+        lines += [f"Full search at q <= {a.fdr:g}: {f_prec} precursors, {f_prot} proteotypic genes "
                   f"(scout keeps {100 * n_prec / max(1, f_prec):.1f} % / {100 * n_prot / max(1, f_prot):.1f} %)."]
         row.update(time_full_s=round(s["full_s"], 1), precursors_full=f_prec, proteins_full=f_prot)
     if s["calibration"]:
@@ -582,15 +707,21 @@ def fake_diann(argv):
             args[argv[i]] = ""
             i += 1
     fasta = read_fasta(args["--fasta"])
-    if "--lib" in args:
-        with open(args["--lib"]) as f:
-            rd = csv.DictReader(f, delimiter="\t")
-            peps = sorted({r["Stripped.Sequence"] for r in rd})
-    elif "--fasta-filter" in args:
-        with open(args["--fasta-filter"]) as f:
-            peps = [x.strip() for x in f if x.strip()]
-    else:
+    with open(os.path.join(args["--temp"], "fake.log"), "a") as f:
+        f.write(" ".join(argv) + "\n")
+    if "--fasta-search" in args:  # predict: a 'speclib' (here a table) of the kept peptides
+        assert "--gen-spec-lib" in args and "--f" not in args, "predict and search must be separate steps"
         peps = digest(fasta, dl.DEFAULTS)[0]
+        if "--fasta-filter" in args:
+            with open(args["--fasta-filter"]) as f:
+                keep = {x.strip() for x in f if x.strip()}
+            peps = [p for p in peps if p in keep]
+        with open(args["--out-lib"][: -len(".parquet")] + ".predicted.speclib", "w") as f:
+            f.write("Stripped.Sequence\n" + "".join(p + "\n" for p in peps))
+        return 0
+    assert "--lib" in args, "a search needs a library"
+    with open(args["--lib"]) as f:
+        peps = sorted({r["Stripped.Sequence"] for r in csv.DictReader(f, delimiter="\t")})
     owner = {}
     for acc, seq in fasta:
         for p in peps:
@@ -608,8 +739,6 @@ def fake_diann(argv):
                     w.writerow([run, p + "2", p, ";".join(accs), int(len(accs) == 1), 0.001, 0.001, 10, 100, 0])
                 if accs == ["D1"] and "--report-decoys" in args:
                     w.writerow([run, p[::-1] + "2", p[::-1], "D1", 1, 0.03, 0.03, 10, 100, 1])
-    with open(os.path.join(args["--temp"], "fake.log"), "w") as f:
-        f.write(" ".join(argv) + "\n")
     print(FAKE_LOG)
     return 0
 
@@ -639,6 +768,19 @@ def self_test():
     # same list as tests/test_scout.cpp (scout_rows_golden_list_shared_with_python)
     assert sorted(sc) == ["FIVGDHQPSAEK", "GGYTPLSDAVIEK", "LAPYTESGLVNASR", "LCVNSTEAPLLDGR", "SAGDLFTIHER",
                           "SPLVTAGHEDILR", "TYIPASDFGHK", "VLPEAGSFAEK"], sorted(sc)
+    # by gene: isoforms of one gene are one unit; a peptide shared only between them is proteotypic
+    gfa = os.path.join(d, "g.fasta")
+    with open(gfa, "w") as f:
+        f.write(">sp|P1|X OS=Homo sapiens GN=G1\nAAAAAAAAAAKCCCCCCCKDDDDDDDK\n>sp|P1-2|X GN=G1\nAAAAAAAAAAKCCCCCCCKEEEEEEEK\n"
+                ">tr|Q9|Y\nAAAAAAAAAAKFFFFFFFK\n")
+    gp_ = read_fasta(gfa)
+    assert read_genes(gfa) == ["G1", "G1", "Q9"]
+    go, gpr = digest(gp_, s)
+    names, ai, gg = group_peptides(gp_, gpr, "gene", read_genes(gfa))
+    assert names == ["G1", "Q9"] and ai == {"P1": 0, "P1-2": 0, "Q9": 1}
+    assert gg["CCCCCCCK"] == [0] and gg["AAAAAAAAAAK"] == [0, 1]
+    assert "CCCCCCCK" in scout_peptides(go, gg, 2, 5) and "AAAAAAAAAAK" not in scout_peptides(go, gg, 2, 5)
+    assert scout_peptides(go, gg, 2, 1, preferred={"EEEEEEEK"})[0] == "EEEEEEEK"  # reviewed peptides first
     # missed cleavage is penalised, as in src/scout.cpp
     assert detectability("LAPYTESGLVNASR") > detectability("LAPYTESGLVNASRFIVGDHQPSAEK")
     # calibration parsing
@@ -675,9 +817,10 @@ def self_test():
         cmd2 = open(os.path.join(out, "stage2", "fake.log")).read()
         assert "--mass-acc 11 --mass-acc-ms1 6 --window 7" in cmd2, cmd2
         assert "--report-decoys" in open(os.path.join(out, "stage1", "fake.log")).read()
+        assert "--fasta-search" not in cmd2.splitlines()[-1]  # the search step only searches
         if via == "library":
-            assert "--lib" in cmd2 and "--fasta-filter" not in cmd2
-            rows = list(csv.DictReader(open(os.path.join(out, "stage2", "expand_lib.tsv")), delimiter="\t"))
+            assert "--fasta-filter" not in cmd2
+            rows = list(csv.DictReader(open(os.path.join(out, "stage2", "expand.tsv")), delimiter="\t"))
             assert len(rows) == 3 * len(exp) and [r["Product.Mz"] for r in rows[:3]] == ["100", "101", "102"]
         else:
             assert "--fasta-filter" in cmd2
@@ -709,6 +852,12 @@ def parse(argv=None):
     ap.add_argument("--run", action="append", default=[], help="raw file for DIA-NN (.raw, .d, .mzML, .dia; repeat)")
     ap.add_argument("--out-dir", default="diann_scout")
     ap.add_argument("--scout-top", type=int, default=3, help="peptides per protein in the scout (default 3)")
+    ap.add_argument("--scout-by", choices=["gene", "protein"], default="gene",
+                    help="unit the top N is taken per, and that is expanded: gene (default; isoforms and fragments "
+                         "of a gene together, as DIA-NN's proteotypicity) or protein (each FASTA entry, as fastdia)")
+    ap.add_argument("--no-prefer-reviewed", dest="prefer_reviewed", action="store_false",
+                    help="do not rank peptides of reviewed (Swiss-Prot) entries first when the FASTA mixes "
+                         "reviewed and unreviewed (TrEMBL) entries")
     ap.add_argument("--scout-q", type=float, default=0.05, help="scout gate: precursor q-value (default 0.05)")
     ap.add_argument("--fdr", type=float, default=0.01, help="final precursor q-value for stage 2 (default 0.01)")
     ap.add_argument("--via", choices=["fasta-filter", "library"], default="fasta-filter",
