@@ -126,10 +126,13 @@ or `conda env update -n fastdia -f environment-raw.yml` on Linux and Intel macOS
 fastdia needs:
 
 ```bash
-ThermoRawFileParser -i=run1.raw -o=mzml/ -f=1          # one file
-ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=1       # a whole folder
+ThermoRawFileParser -i=run1.raw -o=mzml/ -f=2          # one file
+ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=2       # a whole folder
 ```
 
+Use **`-f=2` (indexed mzML)**, not `-f=1` (plain mzML): DIA-NN skips mzML without an index ("No index list offset
+found") and still finishes without an error. fastdia reads both. A plain mzML can be fixed afterwards with
+`python3 tools/mzml_index.py plain.mzML indexed.mzML`, and `tools/diann_scout.py` does that by itself.
 Don't use `-g` (gzip) or `-p` (no peak picking).
 
 **Option B: msconvert** (ProteoWizard; Windows, or its Docker image on Linux/macOS):
