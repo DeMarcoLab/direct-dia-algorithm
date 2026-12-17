@@ -295,9 +295,21 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
         std::fprintf(stderr, "  profile deconvolution: %zu peaks, %lld with neighbours, %.1f s\n", cands.size(),
                      static_cast<long long>(r.scores.n_deconvolved), seconds_since(td));
     }
-    std::vector<int64_t> rows;
-    for (int64_t i = 0; i < lib.size(); ++i)
-      if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) rows.push_back(i);
+    bool pick = p.stage2_pick_peak;
+    if (const char* e = std::getenv("FASTDIA_ST2_PEAK")) pick = std::atoi(e) != 0;  // developer aid
+    std::vector<int64_t> rows, rcand;  // precursor and candidate of each stage-2 row
+    if (pick) {
+      // every candidate of the precursors kept to st2_q; the trees train on the best peaks only and
+      // then choose each precursor's peak among its candidates (DIA-NN 1.7.12 scores all peaks and
+      // lets the classifier pick)
+      std::vector<uint8_t> keep(lib.size(), 0);
+      for (int64_t i = 0; i < lib.size(); ++i) keep[i] = f.best[i] >= 0 && f.qvalue[i] <= st2_q;
+      for (int64_t k = 0; k < r.scores.n; ++k)
+        if (keep[r.candidates.query[k]]) { rows.push_back(r.candidates.query[k]); rcand.push_back(k); }
+    } else {
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) { rows.push_back(i); rcand.push_back(f.best[i]); }
+    }
     bool ext = p.ext_features;
     if (const char* e = std::getenv("FASTDIA_EXT")) ext = std::atoi(e) != 0;  // developer aid: 1 all, 2 compact
     std::vector<float> E;
@@ -311,8 +323,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
                          nm.rfind("e_acc", 0) == 0 || nm.rfind("e_shape", 0) == 0 || nm.rfind("e_aa_", 0) == 0;
         if (mode == 1 || !vec) ecols.push_back(a);
       }
-      std::vector<int64_t> cands;
-      for (int64_t i : rows) cands.push_back(f.best[i]);
+      const std::vector<int64_t>& cands = rcand;
       std::vector<float> all;
       ext_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, lib.sequence, cands, all);
       const int NA = ext_feature_count();
@@ -326,24 +337,31 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     std::vector<uint8_t> y(rows.size());
     std::vector<int> fold(rows.size());
     int64_t npos = 0;
+    std::vector<uint8_t> train(rows.size());
     for (size_t k = 0; k < rows.size(); ++k) {
-      const int64_t i = rows[k], c = f.best[i];
+      const int64_t i = rows[k], c = rcand[k];
+      train[k] = (c == f.best[i]);
       const int NF = static_cast<int>(fs.size());
       for (int a = 0; a < NF; ++a) X[k * D + a] = r.scores.at(c, fs[a]);
       X[k * D + NF] = f.cand_score[c];
       for (int a = 0; a < NE; ++a) X[k * D + NF + 1 + a] = E[k * NE + a];
       y[k] = !lib.decoy[i];
-      npos += y[k];
+      npos += y[k] && train[k];
       const int64_t key = lib.pair[i] >= 0 ? std::min(i, lib.pair[i]) : i;
       fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 5);
     }
     if (npos >= 200 && static_cast<int64_t>(rows.size()) - npos >= 50) {
-      const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{});
+      const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{}, &train);
       float lo = std::numeric_limits<float>::infinity(), hi = -lo;
       for (size_t k = 0; k < rows.size(); ++k) { lo = std::min(lo, static_cast<float>(pred[k])); }
       for (int64_t i = 0; i < lib.size(); ++i) if (f.best[i] >= 0) hi = std::max(hi, f.cand_score[f.best[i]]);
+      if (pick) {  // each precursor's peak = its candidate with the highest stage-2 score
+        std::vector<double> bestp(lib.size(), -std::numeric_limits<double>::infinity());
+        for (size_t k = 0; k < rows.size(); ++k)
+          if (pred[k] > bestp[rows[k]]) { bestp[rows[k]] = pred[k]; f.best[rows[k]] = rcand[k]; }
+      }
       for (size_t k = 0; k < rows.size(); ++k)  // shift above every stage-1 score
-        f.cand_score[f.best[rows[k]]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
+        if (rcand[k] == f.best[rows[k]]) f.cand_score[rcand[k]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
       std::vector<float> s2;
       std::vector<uint8_t> d2;
       std::vector<int64_t> all;

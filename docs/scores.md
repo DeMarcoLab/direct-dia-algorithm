@@ -326,6 +326,36 @@ own classifier. On the hard cases (DIA-NN-only peptides on the same peak vs the 
 Most useful on the hard cases (permutation AUC drop): ms1_log_int, rt_err, corr_mean, claim_rarity,
 dec_share, log_area, ms1_ppm_abs; no single feature dominates.
 
+### DIA-NN 1.7.12 scores and the peak choice (Alex, 2026-12-17)
+
+`src/ext_features.cpp` reimplements the per-peak scores of DIA-NN 1.7.12 (`src/diann.cpp`, commit
+cff04086, CC BY 4.0; goals R6) that fastdia did not have: correlation of each fragment with the
+best fragment and with the summed profile, residual correlation, cosine and cubed cosine against the
+predicted spectrum, MS1-MS2 profile correlation, RT position in the peak, peptide length, m/z, charge
+and modification count (77 values, 5 scans each side). Stage 2 uses the scalar ones (default on,
+`--no-ext-features`); the per-fragment vectors (`FASTDIA_EXT=1`) give the same IDs, slower.
+
+In-protein entrapment, 3 runs x 2 seeds, IDs at a real 1% FDR (mean):
+
+| Variant | Precursors | Genes | Search |
+|---|---|---|---|
+| No one-scan scores | 12,227 | 3,160 | ~100 s |
+| One-scan scores (previous default) | 12,325 | 3,265 | ~108 s |
+| + extended scores, all 77 | 12,834 | 3,372 | ~138 s |
+| + extended scores, scalar only (new default) | 12,837 | 3,366 | ~116 s |
+| + stage 2 picks the peak among the 3 candidates (`FASTDIA_ST2_PEAK=1`) | 12,784 | 3,363 | ~116 s |
+| + 6 candidates per precursor (run 01 only) | 13,827 vs 13,561 | | 158 s, +3 GB |
+
+With DIA-NN's labels (diagnostic, held-out runs, decoys subsampled 1:7) the extended scores lift the
+hard-case AUC from 0.91-0.94 to 0.95-0.97 and the IDs by 6-13%; the engine keeps about 4% of that.
+
+DIA-NN 1.7.12 keeps every apex whose summed fragment correlation is within 2.0 (`--corr-diff`) of
+the best and lets the final classifier choose. Doing the same here (stage 2 picks among the 3
+candidates) gives nothing, and more candidates neither; each candidate costs ~1 GB on this run, so 12
+would not fit in 15 GB. Of DIA-NN's IDs that fastdia reports, under 0.5% sit on another peak. The
+peak choice is not the limit; the evidence for the right peak is. Synthetic test false-target fraction
+with the new default: 2.79% (limit 3%).
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -411,6 +441,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
 | `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES`, `FASTDIA_DETECTION` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks; one-scan-peak scores. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
+| `FASTDIA_EXT` (0 off, 1 all, 2 scalar), `FASTDIA_DUMP_EXT=file.tsv`, `FASTDIA_ST2_PEAK=1` | Extended scores in stage 2; dump best peaks with them; let stage 2 pick the peak. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
 

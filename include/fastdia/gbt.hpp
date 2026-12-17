@@ -36,6 +36,7 @@ class Gbt {
 // Cross-validated scores: each row is predicted by a model trained without its fold.
 // fold: per row, 0..k-1.
 std::vector<double> gbt_cross_predict(const std::vector<float>& X, const std::vector<uint8_t>& y,
-                                      const std::vector<int>& fold, int64_t n, int d, int k, const GbtParams& p);
+                                      const std::vector<int>& fold, int64_t n, int d, int k, const GbtParams& p,
+                                      const std::vector<uint8_t>* train = nullptr);  // train: rows used for fitting (null = all)
 
 }  // namespace fastdia

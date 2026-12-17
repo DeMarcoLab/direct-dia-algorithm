@@ -78,7 +78,8 @@ struct SearchParams {
   CalibrationParams calibration;
   double report_fdr = 0.01;
   double stage2_q = 0.3;         // boosted-tree rescoring of best peaks to this q (0 = off)
-  bool ext_features = false;     // DIA-NN 1.7.12-style extended features in stage 2
+  bool stage2_pick_peak = false; // stage 2 scores all candidates and picks the peak
+  bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
   bool dc_profiles = false;      // deconvolve every scan of the stage-2 peaks (dc_* scores)
   bool protein_evidence = false;  // second classification with kProtEvidence (--protein-evidence); off: with
                                  // stage 2 the real FDR runs ~1.15% at nominal 1% (docs/scores.md)

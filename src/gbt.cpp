@@ -151,14 +151,15 @@ double Gbt::predict(const float* x) const {
 }
 
 std::vector<double> gbt_cross_predict(const std::vector<float>& X, const std::vector<uint8_t>& y,
-                                      const std::vector<int>& fold, int64_t n, int d, int k, const GbtParams& p) {
+                                      const std::vector<int>& fold, int64_t n, int d, int k, const GbtParams& p,
+                                      const std::vector<uint8_t>* train) {
   std::vector<double> out(n, 0.0);
 #pragma omp parallel for schedule(dynamic, 1)
   for (int f = 0; f < k; ++f) {
     std::vector<float> Xt;
     std::vector<uint8_t> yt;
     for (int64_t i = 0; i < n; ++i)
-      if (fold[i] != f) { Xt.insert(Xt.end(), X.begin() + i * d, X.begin() + (i + 1) * d); yt.push_back(y[i]); }
+      if (fold[i] != f && (!train || (*train)[i])) { Xt.insert(Xt.end(), X.begin() + i * d, X.begin() + (i + 1) * d); yt.push_back(y[i]); }
     Gbt m;
     m.fit(Xt, yt, static_cast<int64_t>(yt.size()), d, p);
     for (int64_t i = 0; i < n; ++i)
