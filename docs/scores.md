@@ -302,6 +302,30 @@ precursors and +2.5-3.5% genes, with the spread being network-seed noise. On by 
 (`--no-detection-features`, `FASTDIA_DETECTION=0` to turn off); synthetic test 2.26% false (limit 3%). Adding the (zero) columns alone moved run 01 from 13,122 to 12,899 at real 1%:
 seed-level noise is about 3%, so compare at least 2 seeds x 3 runs.
 
+### Are the features or the classifier the limit? DIA-NN's answers as labels (Alex, 2026-12-17)
+
+DIA-NN 2.7 rerun with `--report-decoys` on the 3 HeLa 250 pg runs (Swiss-Prot + entrapment library).
+On run 01 DIA-NN reports 7,432 precursors that fastdia does not; it is confident about them (median
+PEP 0.011, 73 decoys among its 17,856 targets with PEP < 0.05), while fastdia ranks them among its
+decoys (median local FDR ~1). For a third of them fastdia's best peak is not at DIA-NN's RT.
+DIA-NN's exported report scores do not separate them from its decoys either (UMAP, after dropping
+Quantity.Quality, which DIA-NN sets to 0 for all decoys): its separation comes from internal scores.
+
+Diagnostic (not shipped, goals R7): gradient-boosted trees on fastdia's best-peak features, labels =
+DIA-NN 1% IDs on the same peak vs fastdia decoys, trained on two runs and tested on the third:
+
+| Held-out run | IDs at 1% (entrapment FDP) | fastdia's own | DIA-NN |
+|---|---|---|---|
+| 01 | 12,886 (0.76%) | 13,005 | 19,882 |
+| 02 | 11,967 (0.58%) | 12,037 | 18,394 |
+| 03 | 11,743 (0.94%) | 11,271 | 17,017 |
+
+Even knowing which peptides DIA-NN accepts, our features give the same number of IDs as fastdia's
+own classifier. On the hard cases (DIA-NN-only peptides on the same peak vs the top decoys) AUC is
+0.75-0.82. The classifier is at the ceiling of the features; the missing evidence is not in them.
+Most useful on the hard cases (permutation AUC drop): ms1_log_int, rt_err, corr_mean, claim_rarity,
+dec_share, log_area, ms1_ppm_abs; no single feature dominates.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
