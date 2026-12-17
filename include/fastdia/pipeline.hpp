@@ -81,8 +81,8 @@ struct SearchParams {
   bool stage2_pick_peak = false; // stage 2 scores all candidates and picks the peak
   bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
   bool dc_profiles = false;      // deconvolve every scan of the stage-2 peaks (dc_* scores)
-  bool protein_evidence = false;  // second classification with kProtEvidence (--protein-evidence); off: with
-                                 // stage 2 the real FDR runs ~1.15% at nominal 1% (docs/scores.md)
+  bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence);
+                                 // +6% at a real 1% FDR on in-protein entrapment (docs/scores.md)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
 };

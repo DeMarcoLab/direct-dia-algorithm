@@ -76,9 +76,9 @@ search / bench options:
                         fitted beforehand on a random 10% of the library.
   --no-deconvolve       skip the local deconvolution of overlapping precursors: ~7% fewer IDs,
                         ~25% less search time (docs/scores.md).
-  --protein-evidence    add a classification with the protein-evidence score (confident precursors
-                        of the same protein): ~8% more IDs, but the real FDR runs ~1.15% at a
-                        nominal 1% (docs/scores.md). Off by default.
+  --no-protein-evidence skip the classification with the protein-evidence score (confident
+                        precursors of the same protein, like DIA-NN's default q-value refinement):
+                        ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
   --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.3
   --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
   --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2
@@ -101,7 +101,7 @@ Args parse_args(int argc, char** argv, int from) {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib", "second-pass",
-      "no-deconvolve", "protein-evidence",
+      "no-deconvolve", "no-protein-evidence",
       "no-stage2", "no-detection-features", "no-ext-features"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
@@ -142,7 +142,7 @@ SearchParams search_params(const Args& a) {
   sp.report_fdr = std::stod(get(a, "fdr", "0.01"));
   sp.second_pass = get(a, "second-pass", "0") != "0";
   sp.scoring.deconvolve = get(a, "no-deconvolve", "0") == "0";
-  sp.protein_evidence = get(a, "protein-evidence", "0") != "0";
+  sp.protein_evidence = get(a, "no-protein-evidence", "0") == "0";
   if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
   sp.scoring.detection = get(a, "no-detection-features", "0") == "0";
   sp.ext_features = get(a, "no-ext-features", "0") == "0";

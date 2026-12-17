@@ -356,6 +356,32 @@ would not fit in 15 GB. Of DIA-NN's IDs that fastdia reports, under 0.5% sit on 
 peak choice is not the limit; the evidence for the right peak is. Synthetic test false-target fraction
 with the new default: 2.79% (limit 3%).
 
+### Protein information in precursor q-values, and DIA-NN's components (Alex, 2026-12-17)
+
+DIA-NN 2.7 on run 01 with one component off at a time (Swiss-Prot + entrapment library):
+
+| DIA-NN | Precursors at 1% | Entrapment FDP |
+|---|---|---|
+| Default | 19,882 | 0.49% |
+| `--no-ms1` | 14,214 | 0.42% |
+| `--no-refine-q` (no protein information in q-values) | 18,244 | 0.86% |
+| `--time-corr-only-force` (no ML peak choice) | 18,945 | 0.44% |
+| `--no-isotopes` | 19,078 | 0.37% |
+| `--no-fragmentation` | 19,736 | 0.45% |
+| `--int-removal 0` | 20,025 | 1.26% |
+| the four above (not MS1) together | 17,367 | 0.83% |
+| those four and `--no-ms1` | 12,265 | 0.72% |
+
+fastdia without MS1 (`FASTDIA_NO_MS1`) on the same library: 10,292. MS1 adds ~40% to both tools; the
+bare MS2 gap is ~19%. DIA-NN's `--xic` chromatograms equal fastdia's extraction point for point (same 12
+fragments, same intensities), so the gap is in how the same 12 x 11 matrix is scored. With DIA-NN's
+bare-MS2 IDs as labels (2-fold CV, run 01), trees reach 9,057 on fastdia's features and 7,423 on the raw
+matrix. Fragment M+1 isotope scores: 12,692 vs 12,837 at real 1%, dropped.
+
+The protein-evidence pass is now on by default (`--no-protein-evidence`): in-protein entrapment, 3 runs x
+2 seeds, real-1% precursors 12,837 -> 13,559 (+5.6%), genes 3,366 -> 3,455, search ~116 -> ~160 s;
+synthetic test 2.68% (limit 3%).
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
