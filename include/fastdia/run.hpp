@@ -1,6 +1,7 @@
 // Step 5: raw data. A RawRun is what a file reader produces (centroided spectra);
 // a DiaRun is the same run reorganised for fast XIC queries.
 #pragma once
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -32,7 +33,10 @@ struct DiaRun {
   std::vector<double> cycle_rt;        // RT (minutes) of each cycle
   RunIndex ms2;                        // n_windows = number of isolation windows
   RunIndex ms1;                        // one window; MS1 scan -> first cycle at or after its RT
-  bool has_ms1() const { return ms1.n_cycles > 0 && ms1.n_peaks() > 0; }
+  bool has_ms1() const {
+    static const bool off = std::getenv("FASTDIA_NO_MS1") != nullptr;  // developer aid: ablate MS1
+    return !off && ms1.n_cycles > 0 && ms1.n_peaks() > 0;
+  }
 
   int n_cycles() const { return static_cast<int>(cycle_rt.size()); }
   int n_windows() const { return static_cast<int>(win_lo.size()); }

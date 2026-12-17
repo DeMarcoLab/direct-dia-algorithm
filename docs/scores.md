@@ -441,6 +441,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
 | `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES`, `FASTDIA_DETECTION` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks; one-scan-peak scores. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
+| `FASTDIA_NO_MS1=1` | Ignore the MS1 scans (ablation). |
 | `FASTDIA_EXT` (0 off, 1 all, 2 scalar), `FASTDIA_DUMP_EXT=file.tsv`, `FASTDIA_ST2_PEAK=1` | Extended scores in stage 2; dump best peaks with them; let stage 2 pick the peak. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
