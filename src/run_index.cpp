@@ -112,6 +112,31 @@ void RunIndex::xic(int window, double mz_lo, double mz_hi, int c0, int c1, float
   }
 }
 
+int64_t RunIndex::closest_peak(int window, double mz_lo, double mz_hi, int cyc, double mz_ref) const {
+  if (window < 0 || window >= n_windows || cyc < 0 || cyc >= n_cycles) return -1;
+  int64_t b0 = bin_of(mz_lo), b1 = bin_of(mz_hi);
+  if (b1 < 0 || b0 >= n_bins) return -1;
+  b0 = std::max<int64_t>(b0, 0);
+  b1 = std::min<int64_t>(b1, n_bins - 1);
+  const auto& st = bucket_start[window];
+  const auto& cy = cycle[window];
+  const auto& mzs = mz[window];
+  int64_t best = -1;
+  double bd = 1e300;
+  for (int64_t b = b0; b <= b1; ++b) {
+    const uint32_t a = st[b], e = st[b + 1];
+    if (a == e) continue;
+    uint32_t i = static_cast<uint32_t>(
+        std::lower_bound(cy.begin() + a, cy.begin() + e, static_cast<uint32_t>(cyc)) - cy.begin());
+    for (; i < e && cy[i] == static_cast<uint32_t>(cyc); ++i) {
+      const double m = mzs[i];
+      if (m < mz_lo || m > mz_hi) continue;
+      if (std::abs(m - mz_ref) < bd) { bd = std::abs(m - mz_ref); best = i; }
+    }
+  }
+  return best;
+}
+
 int64_t RunIndex::n_peaks() const {
   int64_t n = 0;
   for (const auto& v : mz) n += static_cast<int64_t>(v.size());

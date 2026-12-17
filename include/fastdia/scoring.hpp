@@ -66,12 +66,26 @@ enum Feature : int {
   kDcCount,          //   fragments correlating > 0.6 with the cleaned profile
   kDcMatched,        //   fragments with signal left near the apex
   kDcAngle,          //   spectral angle of the cleaned fragment areas
+  // --- evidence for one-scan peaks (2026-12-17; ideas from alphadia-search-rs 51627d7, Apache-2.0:
+  // detection/faint.rs, scan_context, window_share; reimplemented, see src/detection.cpp) ---
+  kDetFaintHits,     // hit terms of the seen/missed fragment likelihood ratio at the apex scan, best abundance
+  kDetFaintMiss,     // miss terms of the same (<= 0): strong predicted fragments that are absent cost
+  kClaimRarity,      // sum over the apex peaks the fragments match of 1 / candidates matching that peak
+  kScanLogCands,     // log10 of candidates with the same window and apex cycle
+  kWinShare,         // share of the window's MS2 signal at the apex carried by the fragments
+  kWinShareRank,     // rank of that share among candidates of the window within 2 apex cycles (0.5 if alone)
+  kWinShareZ,        // leave-one-out z-score of that share among the same candidates
   kNumFeatures
 };
 
 const char* feature_name(int f);
 // False for features that only carry calibration data (signed mass errors).
 bool is_classifier_feature(int f);
+
+struct Scores;
+// Fills kDetFaint*, kClaimRarity, kScanLogCands, kWinShare* for every candidate (needs all candidates).
+void detection_features(const RunIndex& run, const Queries& q, const Candidates& c, const struct ScoringParams& p,
+                        struct Scores& out);
 
 struct ScoringParams {
   int top_f = 12;
@@ -82,6 +96,7 @@ struct ScoringParams {
   int half_width = 3;          // cycles each side of the apex
   int flank = 15;              // cycles each side beyond the window, for the background rate
   bool deconvolve = true;      // local deconvolution scores (kDec*)
+  bool detection = false;      // kDetFaint*, kClaimRarity, kScanLogCands, kWinShare* (--detection-features)
 };
 
 struct Scores {

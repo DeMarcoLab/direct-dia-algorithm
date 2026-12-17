@@ -21,7 +21,9 @@ Methods reimplemented:
   Each such place names DIA-NN 1.7.12 in a comment.
 - AlphaDIA (MannLabs/alphadia) and alphadia-search-rs (MannLabs/alphadia-search-rs),
   Copyright MannLabs, Apache License 2.0. Used as a reference for the pipeline structure,
-  calibration loop and peak-group selection/scoring design.
+  calibration loop and peak-group selection/scoring design. src/detection.cpp reimplements the
+  ideas of alphadia-search-rs commit 51627d7 (peak_group_scoring/detection/faint.rs,
+  scan_context, window_share) in fresh C++, with constants taken from there.
 - CHIMERYS (Frejno et al., Nature Methods 2025, doi 10.1038/s41592-025-02663-w). The idea of
   explaining chimeric spectra as a non-negative sum of predicted spectra is used, in a local
   form, in deconvolve_candidates (src/scoring.cpp). No CHIMERYS code is public; written fresh.

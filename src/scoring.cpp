@@ -16,7 +16,8 @@ const char* feature_name(int f) {
       "ms1_log_int", "ms1_ppm_abs", "ms1_ppm_signed", "ms1_iso_dev", "ms1_corr01", "ms1_ref_corr", "ms1_shape",
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
-      "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle"};
+      "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle",
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -566,6 +567,14 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
   if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  deconvolution %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tdc).count());
   out.apex3.clear();
   out.apex3.shrink_to_fit();
+
+  bool det = p.detection;
+  if (const char* e = std::getenv("FASTDIA_DETECTION")) det = std::atoi(e) != 0;  // developer aid
+  if (det) {
+    const auto tdt = std::chrono::steady_clock::now();
+    detection_features(run, q, c, p, out);
+    if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  detection features %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tdt).count());
+  }
 
   // cross-candidate scores
   std::vector<int64_t> order(out.n);

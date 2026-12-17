@@ -260,6 +260,40 @@ does not change how these peaks score: what holds them back is not interference 
 the library. A full CHIMERYS-style joint fit removes the same kind of interference, so it is
 unlikely to pay off either on these runs. Left off by default.
 
+### Evidence for one-scan peaks, from AlphaDIA (Alex, 2026-12-17)
+
+Alex asked what AlphaDIA does differently to accept peaks. Its classifier is ordinary (target vs
+decoy on all candidates, MLP 128-64-32); the difference is features built for peaks about one scan
+wide, where correlations fail for real faint peptides as for decoys (alphadia-search-rs 51627d7,
+Apache-2.0). Three of them are reimplemented in `src/detection.cpp` (opt-in:
+`--detection-features`, `FASTDIA_DETECTION=1`):
+
+- `det_faint_hits`, `det_faint_miss`: likelihood ratio of the fragments seen and missed at the apex
+  scan. The abundance pins how strong each fragment should be (from the library intensities), so a
+  match whose few hits sit on weak predicted fragments pays for its missing strong ones. Background:
+  each fragment channel's hit rate in flank scans 4-9 cycles from the apex, and a run-wide density
+  of background-hit intensities. The detection curve (limit, width, scatter) is fitted on the 5,000
+  candidates with the highest selection score; on HeLa 250 pg: limit 9.4, width 2.5, scatter 1.0
+  (log2).
+- `claim_rarity`, `scan_log_cands`: each fragment claims its closest raw peak at the apex scan; the
+  score sums 1 / (candidates claiming that peak).
+- `win_share`, `win_share_rank`, `win_share_z`: the fragments' share of the window's MS2 signal at
+  the apex, compared with the candidates of the same window within 2 apex cycles.
+
+Result, 3 HeLa 250 pg replicates x 2 network seeds, in-protein entrapment, IDs at a real 1% FDR:
+
+| Seed | Run | Without | With |
+|---|---|---|---|
+| 7 | 01 / 02 / 03 | 12,899 / 12,406 / 11,299 | 13,680 / 12,667 / 11,285 |
+| 11 | 01 / 02 / 03 | 13,051 / 12,245 / 11,463 | 13,745 / 12,431 / 12,001 |
+| | Mean | 12,227 | 12,635 (+3.3%) |
+
+Better in 5 of 6 pairs; genes 3,160 -> 3,272 (+3.5%); nominal-1% FDP 0.83-1.07% with vs
+0.92-1.31% without. Cost: search ~100 s -> ~135 s, nearly all in extracting 19-cycle XICs for every
+candidate. Synthetic test with the features on: false fraction 3.02% (limit 3%), so opt-in until
+that is understood. Adding the (zero) columns alone moved run 01 from 13,122 to 12,899 at real 1%:
+seed-level noise is about 3%, so compare at least 2 seeds x 3 runs.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -343,7 +377,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
-| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks. |
+| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES`, `FASTDIA_DETECTION` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks; one-scan-peak scores. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
