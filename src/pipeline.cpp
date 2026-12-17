@@ -214,18 +214,60 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (const char* e = std::getenv("FASTDIA_NN_ENSEMBLE")) fp.nn_ensemble = std::atoi(e);
   if (const char* e = std::getenv("FASTDIA_NN_LR")) fp.nn_lr = std::atof(e);
   if (const char* e = std::getenv("FASTDIA_NN_EPOCHS")) fp.nn_epochs = std::atoi(e);
-  FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
-  if (p.competition.enabled) {
-    r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
-    // q-values again over the precursors that kept a peak group
-    std::vector<float> s2;
-    std::vector<uint8_t> d2;
-    std::vector<int64_t> rows;
+  if (const char* e = std::getenv("FASTDIA_NN_TRAIN_Q")) fp.nn_train_q = std::atof(e);
+  auto classify_and_compete = [&]() {
+    FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
+    if (p.competition.enabled) {
+      r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
+      // q-values again over the precursors that kept a peak group
+      std::vector<float> s2;
+      std::vector<uint8_t> d2;
+      std::vector<int64_t> rows;
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (f.best[i] >= 0) { s2.push_back(f.cand_score[f.best[i]]); d2.push_back(lib.decoy[i]); rows.push_back(i); }
+      const auto q2 = qvalues(s2, d2);
+      std::fill(f.qvalue.begin(), f.qvalue.end(), 1.f);
+      for (size_t k = 0; k < rows.size(); ++k) f.qvalue[rows[k]] = q2[k];
+    }
+    return f;
+  };
+  FdrResult f = classify_and_compete();
+  bool prot_ev = p.protein_evidence;
+  if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;  // developer aid
+  if (prot_ev) {
+    // Protein evidence (Alex, 2026-12-17): confident target precursors per protein from the first
+    // classification. A decoy carries its target's proteins and gets the same value, so decoys keep
+    // modelling false targets inside real proteins and the FDR estimate stays valid.
+    std::vector<int32_t> cnt(lib.protein_names.size(), 0);
     for (int64_t i = 0; i < lib.size(); ++i)
-      if (f.best[i] >= 0) { s2.push_back(f.cand_score[f.best[i]]); d2.push_back(lib.decoy[i]); rows.push_back(i); }
-    const auto q2 = qvalues(s2, d2);
-    std::fill(f.qvalue.begin(), f.qvalue.end(), 1.f);
-    for (size_t k = 0; k < rows.size(); ++k) f.qvalue[rows[k]] = q2[k];
+      if (!lib.decoy[i] && f.qvalue[i] <= 0.01f)
+        for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a) ++cnt[lib.prot_ids[a]];
+    // An unpaired decoy borrows a target chosen by a hash of its row, so decoys follow the targets'
+    // distribution of this score (a decoy with its own decoy proteins would always get 0).
+    std::vector<int64_t> trows;
+    for (int64_t i = 0; i < lib.size(); ++i) if (!lib.decoy[i]) trows.push_back(i);
+    auto target_of = [&](int64_t i) -> int64_t {
+      if (!lib.decoy[i]) return i;
+      if (lib.pair[i] >= 0) return lib.pair[i];
+      if (trows.empty()) return -1;
+      const uint64_t h = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull;
+      return trows[(h >> 17) % trows.size()];
+    };
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k];
+      const int64_t t = target_of(i);  // the target whose proteins these are
+      int32_t m = 0;
+      const int64_t pr = t >= 0 ? t : i;  // predicted decoys may carry decoy protein names: use the target's
+      for (int64_t a = lib.prot_start[pr]; a < lib.prot_stop[pr]; ++a) m = std::max(m, cnt[lib.prot_ids[a]]);
+      if (t >= 0 && f.qvalue[t] <= 0.01f) m -= 1;  // leave the target itself out (for its decoy too)
+      r.scores.features[k * kNumFeatures + kProtEvidence] = std::log1p(static_cast<float>(std::max(0, m)));
+    }
+    if (std::getenv("FASTDIA_TIMING")) {
+      int64_t nd = 0, unp = 0;
+      for (int64_t i = 0; i < lib.size(); ++i) if (lib.decoy[i]) { ++nd; unp += lib.pair[i] < 0; }
+      std::fprintf(stderr, "  protein evidence: %lld of %lld decoys unpaired\n", (long long)unp, (long long)nd);
+    }
+    f = classify_and_compete();
   }
   if (times) times->fdr += seconds_since(t);
   if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
@@ -375,6 +417,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
 
   SearchParams sp = p;
   sp.selection.n_candidates = 1;  // as in calibration rounds of AlphaDIA
+  sp.protein_evidence = false;     // too few IDs per protein in the calibration subsets
   sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
 
   Calibration cal = Calibration::initial(run, cp.initial_ppm);
@@ -412,6 +455,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
     const Library sub = subset(lib, rows);
     SearchParams fp = p;
     fp.second_pass = false;
+    fp.protein_evidence = false;
     const RunResult r = search(sub, run, cal, fp);
     CalibrationParams c2 = cp;
     c2.max_knots = cp.final_knots;

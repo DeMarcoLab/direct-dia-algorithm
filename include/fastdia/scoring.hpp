@@ -61,6 +61,7 @@ enum Feature : int {
   kDecShare,         // fitted contribution of this candidate / observed signal in its own fragment channels
   kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
   kDecResid,         // |residual| / |observed| over all channels of the fit
+  kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/scores.md
   kNumFeatures
 };
 

@@ -180,6 +180,39 @@ interfering peak. Two answers, measured with seeds 7 and 11 on the same machine:
 - **The 6,340 precursors both tools report and fastdia misses**: 81% right peak is fastdia's best candidate but
   q > 1% (median q 0.10), 17% a wrong peak wins, 2% no candidate at that RT. A labelled set for tuning the scores.
 
+### Decoys, pooling and the missed-peak cluster (Alex, 2026-12-17)
+
+- **Decoys.** DIA-NN builds its decoys internally; fastdia uses DIA-NN-predicted shuffled decoys (R18). At the
+  same real 1% FDP (entrapment), mutated decoys give ~10,800 and predicted shuffled ~10,540: 2.5%, not the gap.
+- **In-protein entrapment.** Swiss-Prot entrapment proteins are separate proteins, so they cannot police a score
+  that uses protein context. `sp_inprot`: each Swiss-Prot protein gets a shuffled copy of its own tryptic
+  peptides (C-terminal K/R kept) appended, so entrapment peptides share the real proteins. 3.8 M precursors,
+  r = 0.595 (entrapment : real). Entrapment = a peptide absent from the Swiss-Prot digest.
+- **Protein evidence** (`prot_evidence`, default on, `--no-protein-evidence`): log(1 + confident target
+  precursors of the same protein, itself left out) from a first classification, then a second classification.
+  A decoy takes its target's value (an unpaired decoy that of a target picked by a hash), so decoys keep
+  modelling false targets inside real proteins. Sibling charge states were not worth a score: only 85 of the
+  6,340 agreed misses have one that fastdia finds.
+- **The missed-peak cluster.** In a UMAP of the intensity-free scores, the 6,340 precursors that DIA-NN and
+  Spectronaut agree on and fastdia misses form a cluster between the IDs and the decoys: MS1 present 97% (decoys
+  of the same score 29%), MS1 isotope fit and MS1-fragment correlation as good as the IDs, ~4 fragments.
+  The network trained only on q <= 1% targets never sees it, so its positives now come from q <= 5%.
+- **PCA regions instead of a network** (Alex's question): PCA of all 3 M targets and 3 M decoys, each cell scored
+  by its target/decoy ratio (cross-fitted halves): 2,847 (2D), 514 (3D), 929 (4D) precursors at 1%, against
+  10,044 for the network. High-variance directions are mostly decoy-to-decoy variation.
+
+In-protein entrapment, seeds 7 and 11:
+
+| Setting | IDs at real 1% FDP | Nominal 1% (real FDP) |
+|---|---|---|
+| Before | 10,355 (10,512, 10,198) | 10,300 (0.99%) |
+| Network positives at q 5% | 10,757 (10,944, 10,569) | 10,324 (0.80%) |
+| Protein evidence | 10,958 (11,005, 10,910) | 10,799 (0.88%) |
+| Both (**default**) | **11,450 (11,563, 11,338)** | 11,146 (0.86%) |
+
+On the Swiss-Prot + separate-entrapment library the protein score looked like +15%; most of that was the bias
+described above. Search time +25-50 s for the second classification.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -217,6 +250,7 @@ Every score is computed over ±3 cycles around the candidate apex.
 - **Sparse-data evidence**: `apex_surprise` and its library-weighted version (see above).
 - **Cross-candidate**: `x_*` deltas against the precursor's other candidates and the rank (see above).
 - **Local deconvolution**: `dec_neigh`, `dec_share`, `dec_cos`, `dec_resid` (see above).
+- **Protein evidence**: `prot_evidence`, filled between two classifications (see above).
 - **Peak shape**:
   - mean apex lag of the top-3 fragments
   - sharpness: the second difference, normalised to [-1, 1]
@@ -262,6 +296,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
+| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q` | Protein-evidence pass on/off; q-value of the network's positives. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |

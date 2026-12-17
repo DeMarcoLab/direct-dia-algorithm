@@ -16,7 +16,7 @@ const char* feature_name(int f) {
       "ms1_log_int", "ms1_ppm_abs", "ms1_ppm_signed", "ms1_iso_dev", "ms1_corr01", "ms1_ref_corr", "ms1_shape",
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
-      "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid"};
+      "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 

@@ -28,7 +28,7 @@ struct FdrParams {
   int nn_ensemble = 2;        // networks per fold; their logits are averaged
   int nn_epochs = 12;
   int nn_hidden1 = 32, nn_hidden2 = 16;
-  double nn_train_q = 0.01;   // positives for the network
+  double nn_train_q = 0.05;   // positives for the network (0.05 also teaches it weak IDs with clean MS1: +4%, docs/scores.md)
   double nn_lr = 3e-3;
   int nn_batch = 128;
   int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)

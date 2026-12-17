@@ -77,6 +77,7 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
+  bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
 };
