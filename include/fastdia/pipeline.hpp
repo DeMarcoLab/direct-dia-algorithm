@@ -19,8 +19,16 @@ struct RtModel {
   double predict(double lib_rt) const;
 };
 
+// Per-run RT correction from sequence composition (20 residue counts, length, Met-ox, D/E/K/R/H/P
+// near each terminus): a ridge fit of the residuals of the RT curve on the run's IDs. DIA-NN also
+// refines library RTs on each run (its report's Predicted.iRT differs from the library iRT).
+constexpr int kRtCorrFeatures = 35;
+void rt_corr_features(const std::string& seq, double* out);  // kRtCorrFeatures values, last = 1
+
 struct Calibration {
   RtModel rt;
+  std::vector<double> rt_corr;  // kRtCorrFeatures ridge weights; empty = no correction
+  double predict_rt(double lib_rt, const std::string& seq) const;
   double rt_tol = 1e9;      // minutes; huge = search the whole gradient
   double ppm_offset = 0.0;  // observed - theoretical, MS2
   double ppm_tol = 20.0;
@@ -45,6 +53,8 @@ struct CalibrationParams {
   int max_knots = 20;          // RT model knots
   double final_fraction = 0.1; // > 0: final fit on this random fraction of the library, scored like the main search
   int final_knots = 50;
+  bool rt_correction = false;  // per-run composition correction of library RTs (RT error 0.28 -> 0.22 min, no ID gain; docs/scores.md)
+  int64_t rt_corr_min_ids = 300;
   uint64_t seed = 1;
 };
 

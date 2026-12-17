@@ -157,6 +157,29 @@ interfering peak. Two answers, measured with seeds 7 and 11 on the same machine:
   CSR index by (window, fragment bin) sorted by apex, a small hash table instead of sorting the hits, no
   allocations in the loop and a relative NNLS stop brought it to ~27 s (`FASTDIA_TIMING=1` prints it).
 
+### Is the signal there? DIA-NN fragments, mass, RT and Spectronaut (Alex, 2026-12-17)
+
+- **DIA-NN sees the same sparse signal.** With `--export-quant`, DIA-NN reports per-fragment quantities and
+  scores. For DIA-NN IDs that fastdia misses, DIA-NN itself has signal in a median of 5 of 12 fragments (3 in
+  the weakest fifth), mean fragment score 0.58 (found by both: 8 of 12, 0.72). The present fragments are the
+  top predicted ones (1st/2nd/3rd present 98/87/72%). MS1 profile correlation 0.92, RT error as for found IDs.
+  So extraction is not losing signal; the gap is how the evidence is scored.
+- **Mass calibration.** On fastdia's IDs the MS2 error drifts < 0.2 ppm across precursor m/z and RT, MS1 about
+  0.6 ppm across m/z, against a 4 ppm tolerance. Not a lever.
+- **RT.** The library iRT gives at best 0.28 min median error on our IDs (any knot count). DIA-NN's report
+  `Predicted.iRT` differs from the library iRT (its `iRT` column equals the library value), so DIA-NN refines
+  RTs per run. A ridge fit of the curve's residuals on composition (20 residue counts, length, Met-ox,
+  D/E/K/R/H/P near each terminus) brings ours to 0.21-0.22 min (held out; 700 IDs suffice). Built in as
+  `CalibrationParams::rt_correction`, **off by default**: with the narrower window it gives (seeds 7, 11) 9,436 /
+  9,268, with the old window 10,115 / 9,838, against 10,259 / 10,037 without it. `FASTDIA_RT_CORR=1` turns it on,
+  `FASTDIA_RT_TOL_RAW=1` keeps the old window.
+- **Spectronaut** (Alex's report, same Swiss-Prot + entrapment FASTA, CAM only, no Met-ox): 18,247 precursors,
+  16 entrapment-only, real FDP 0.18%; 3,829 genes, gene FDP 0.78%. DIA-NN: 19,882 (0.49%), 3,833 genes.
+  Spectronaut and DIA-NN share 15,954 precursors; shared IDs agree on the apex (median 0.005 min, < 0.1% differ by
+  more than 0.2 min), and so do fastdia's. 97.9% of fastdia's IDs are reported by one of them.
+- **The 6,340 precursors both tools report and fastdia misses**: 81% right peak is fastdia's best candidate but
+  q > 1% (median q 0.10), 17% a wrong peak wins, 2% no candidate at that RT. A labelled set for tuning the scores.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -240,7 +263,8 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
-| `FASTDIA_TIMING=1` | Prints the deconvolution index and loop times and per-candidate counts. |
+| `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
+| `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
 
 ## Next
 

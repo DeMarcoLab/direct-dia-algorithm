@@ -1,3 +1,4 @@
+#include <cstring>
 #include "fastdia/pipeline.hpp"
 #include "fastdia/protein_fdr.hpp"
 
@@ -40,6 +41,34 @@ double RtModel::predict(double v) const {
   return y[i - 1] + f * (y[i] - y[i - 1]);
 }
 
+void rt_corr_features(const std::string& seq, double* v) {
+  static const char* aa = "ACDEFGHIKLMNPQRSTVWY";
+  static const char* term = "DEKRHP";
+  std::fill(v, v + kRtCorrFeatures, 0.0);
+  const int L = static_cast<int>(seq.size());
+  for (int p = 0; p < L; ++p) {
+    char c = seq[p];
+    if (c == 'm') { v[21] += 1; c = 'M'; }
+    if (const char* a = std::strchr(aa, c)) v[a - aa] += 1;
+    if (const char* t = std::strchr(term, c)) {
+      if (p < 3) v[22 + (t - term)] += 1;
+      if (p >= L - 3) v[28 + (t - term)] += 1;
+    }
+  }
+  v[20] = L;
+  v[kRtCorrFeatures - 1] = 1.0;
+}
+
+double Calibration::predict_rt(double lib_rt, const std::string& seq) const {
+  double t = rt.predict(lib_rt);
+  if (rt_corr.size() == static_cast<size_t>(kRtCorrFeatures)) {
+    double v[kRtCorrFeatures];
+    rt_corr_features(seq, v);
+    for (int a = 0; a < kRtCorrFeatures; ++a) t += rt_corr[a] * v[a];
+  }
+  return t;
+}
+
 Calibration Calibration::initial(const DiaRun& run, double ppm) {
   Calibration c;
   c.rt.x = {0.0, 1.0};
@@ -58,7 +87,7 @@ QueryArrays make_queries(const Library& lib, const DiaRun& run, const Calibratio
   const double cycle_time = nc > 1 ? (run.cycle_rt.back() - run.cycle_rt.front()) / (nc - 1) : 1.0;
   for (int64_t i = 0; i < n; ++i) {
     a.window[i] = run.window_of(lib.mz[i]);
-    const double rt = cal.rt.predict(lib.rt[i]);
+    const double rt = cal.predict_rt(lib.rt[i], lib.sequence[i]);
     if (cal.rt_tol > 1e8) {
       a.c0[i] = 0; a.c1[i] = nc;
     } else {
@@ -201,7 +230,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (times) times->fdr += seconds_since(t);
   if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
     std::ofstream o(dump);
-    o << "row\tprec\tmz\tdecoy\tentrap\tapex_rt\tscore\tis_best\tqvalue";
+    o << "row\tprec\tmz\tdecoy\tentrap\tapex_rt\tlib_rt\tpred_rt\tscore\tis_best\tqvalue";
     for (int f = 0; f < kNumFeatures; ++f) o << '\t' << feature_name(f);
     o << '\n';
     for (int64_t k = 0; k < r.scores.n; ++k) {
@@ -209,7 +238,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       bool ent = lib.prot_stop[i] > lib.prot_start[i];
       for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
         ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
-      o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t'
+      o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t' << lib.rt[i] << '\t' << cal.predict_rt(lib.rt[i], lib.sequence[i]) << '\t'
         << f.cand_score[k] << '\t' << int(f.best[i] == k) << '\t' << f.qvalue[i];
       for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
       o << '\n';
@@ -243,17 +272,27 @@ namespace {
 
 Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams& cp, const Calibration& prev) {
   std::vector<std::pair<double, double>> pts;  // (lib rt, obs rt)
+  std::vector<int64_t> pt_row;
   std::vector<double> ppm, ppm1;
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (lib.decoy[i] || r.qvalue[i] > cp.fdr || r.best[i] < 0) continue;
     pts.emplace_back(lib.rt[i], r.rt_obs[i]);
+    pt_row.push_back(i);
     ppm.push_back(r.scores.at(r.best[i], kMassErrSigned));
     if (r.scores.at(r.best[i], kMs1LogInt) > 0) ppm1.push_back(r.scores.at(r.best[i], kMs1PpmSigned));
   }
   Calibration c = prev;
   c.n_ids = static_cast<int64_t>(pts.size());
   if (pts.size() < 10) return c;
-  std::sort(pts.begin(), pts.end());
+  {
+    std::vector<size_t> o(pts.size());
+    std::iota(o.begin(), o.end(), size_t{0});
+    std::sort(o.begin(), o.end(), [&](size_t a, size_t b) { return pts[a] < pts[b]; });
+    std::vector<std::pair<double, double>> p2(pts.size());
+    std::vector<int64_t> r2(pts.size());
+    for (size_t k = 0; k < o.size(); ++k) { p2[k] = pts[o[k]]; r2[k] = pt_row[o[k]]; }
+    pts.swap(p2); pt_row.swap(r2);
+  }
   // Binned medians -> monotone piecewise-linear model.
   const size_t nb = std::clamp<size_t>(pts.size() / 25, 2, static_cast<size_t>(cp.max_knots));
   c.rt.x.clear(); c.rt.y.clear();
@@ -266,9 +305,46 @@ Calibration fit(const Library& lib, const RunResult& r, const CalibrationParams&
     c.rt.x.push_back(mx);
     c.rt.y.push_back(c.rt.y.empty() ? my : std::max(my, c.rt.y.back()));
   }
+  // Composition correction of the curve's residuals (ridge, lambda 1, residuals > 1 min left out).
+  c.rt_corr.clear();
+  if (cp.rt_correction && static_cast<int64_t>(pts.size()) >= cp.rt_corr_min_ids) {
+    constexpr int D = kRtCorrFeatures;
+    std::vector<double> AtA(D * D, 0.0), Atb(D, 0.0), v(D);
+    for (size_t k = 0; k < pts.size(); ++k) {
+      const double e = pts[k].second - c.rt.predict(pts[k].first);
+      if (std::abs(e) > 1.0) continue;
+      rt_corr_features(lib.sequence[pt_row[k]], v.data());
+      for (int a = 0; a < D; ++a) {
+        Atb[a] += v[a] * e;
+        for (int b = 0; b < D; ++b) AtA[a * D + b] += v[a] * v[b];
+      }
+    }
+    for (int a = 0; a < D; ++a) AtA[a * D + a] += 1.0;
+    // Cholesky solve (AtA is symmetric positive definite after the ridge term)
+    std::vector<double> L(D * D, 0.0);
+    bool ok = true;
+    for (int i = 0; i < D && ok; ++i)
+      for (int j = 0; j <= i; ++j) {
+        double sum = AtA[i * D + j];
+        for (int k = 0; k < j; ++k) sum -= L[i * D + k] * L[j * D + k];
+        if (i == j) { if (sum <= 0) { ok = false; break; } L[i * D + i] = std::sqrt(sum); }
+        else L[i * D + j] = sum / L[j * D + j];
+      }
+    if (ok) {
+      std::vector<double> z(D), w(D);
+      for (int i = 0; i < D; ++i) { double sum = Atb[i]; for (int k = 0; k < i; ++k) sum -= L[i * D + k] * z[k]; z[i] = sum / L[i * D + i]; }
+      for (int i = D - 1; i >= 0; --i) { double sum = z[i]; for (int k = i + 1; k < D; ++k) sum -= L[k * D + i] * w[k]; w[i] = sum / L[i * D + i]; }
+      c.rt_corr = w;
+    }
+  }
   std::vector<double> res;
-  for (const auto& pt : pts) res.push_back(std::abs(pt.second - c.rt.predict(pt.first)));
+  const bool tol_raw = std::getenv("FASTDIA_RT_TOL_RAW");  // developer aid: window from uncorrected residuals
+  for (size_t k = 0; k < pts.size(); ++k)
+    res.push_back(std::abs(pts[k].second - (tol_raw ? c.rt.predict(pts[k].first) : c.predict_rt(pts[k].first, lib.sequence[pt_row[k]]))));
   c.rt_tol = std::max(cp.min_rt_tol, cp.tol_factor * quantile(res, cp.tol_quantile));
+  if (std::getenv("FASTDIA_TIMING"))
+    std::fprintf(stderr, "  rt fit: %zu ids, %zu knots%s, residual median %.3f q90 %.3f q95 %.3f min\n", pts.size(), c.rt.x.size(), c.rt_corr.empty() ? "" : " + composition",
+                 quantile(res, 0.5), quantile(res, 0.9), quantile(res, 0.95));
   c.ppm_offset = quantile(ppm, 0.5);
   std::vector<double> dev;
   for (double e : ppm) dev.push_back(std::abs(e - c.ppm_offset));
@@ -289,6 +365,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   const auto t0 = std::chrono::steady_clock::now();
   CalibrationParams cp = p.calibration;
   if (const char* e = std::getenv("FASTDIA_MIN_PPM")) cp.min_ppm_tol = std::atof(e);  // developer aid
+  if (const char* e = std::getenv("FASTDIA_RT_CORR")) cp.rt_correction = std::atoi(e) != 0;  // developer aid
   std::vector<int64_t> targets;
   for (int64_t i = 0; i < lib.size(); ++i)
     if (!lib.decoy[i] && run.window_of(lib.mz[i]) >= 0) targets.push_back(i);
