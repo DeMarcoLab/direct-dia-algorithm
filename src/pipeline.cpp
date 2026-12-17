@@ -399,10 +399,15 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     std::vector<float> E;
     ext_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, lib.sequence, cands, E);
     const int NE = ext_feature_count();
+    std::vector<float> RM;
+    const bool rawm = std::getenv("FASTDIA_DUMP_RAW") != nullptr;
+    const int NR = rawm ? raw_matrix_width() : 0;
+    if (rawm) raw_matrix(run.ms2, q, r.candidates, sc, cands, RM);
     std::ofstream o(dump);
     o << "prec\tdecoy\tentrap\tapex_rt\tscore\tqvalue";
     for (int a = 0; a < kNumFeatures; ++a) o << '\t' << feature_name(a);
     for (int a = 0; a < NE; ++a) o << '\t' << ext_feature_name(a);
+    for (int a = 0; a < NR; ++a) o << "\traw" << a;
     o << '\n';
     o.precision(5);
     for (size_t z = 0; z < rows.size(); ++z) {
@@ -414,6 +419,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
         << run.rt_of_cycle(r.candidates.apex[k]) << '\t' << f.cand_score[k] << '\t' << f.qvalue[i];
       for (int a = 0; a < kNumFeatures; ++a) o << '\t' << r.scores.at(k, a);
       for (int a = 0; a < NE; ++a) o << '\t' << E[z * NE + a];
+      for (int a = 0; a < NR; ++a) o << '\t' << RM[z * NR + a];
       o << '\n';
     }
   }

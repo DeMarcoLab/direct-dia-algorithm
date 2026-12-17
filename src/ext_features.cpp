@@ -208,3 +208,37 @@ void ext_features(const RunIndex& ms2, const RunIndex* ms1, const Queries& q, co
 }
 
 }  // namespace fastdia
+
+namespace fastdia {
+// Developer aid (FASTDIA_DUMP_RAW): the raw 12 x 11 fragment XIC around the apex plus the 12 library
+// intensities, per candidate, so offline tests can learn from the matrix itself.
+int raw_matrix_width() { return kAux * kW + kAux; }
+void raw_matrix(const RunIndex& ms2, const Queries& q, const Candidates& c, const ScoringParams& p,
+                const std::vector<int64_t>& cands, std::vector<float>& out) {
+  const int64_t n = static_cast<int64_t>(cands.size());
+  const int W = raw_matrix_width();
+  out.assign(static_cast<size_t>(n) * W, 0.f);
+  const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
+#pragma omp parallel
+  {
+    std::vector<float> raw(kW), acc(kW);
+#pragma omp for schedule(dynamic, 512)
+    for (int64_t z = 0; z < n; ++z) {
+      const int64_t k = cands[z], i = c.query[k];
+      float* o = &out[static_cast<size_t>(z) * W];
+      const int w = q.window[i];
+      const int64_t fs = q.frag_start[i];
+      const int m = static_cast<int>(std::min<int64_t>(kAux, q.frag_stop[i] - fs));
+      if (w < 0 || m <= 0) continue;
+      const int c0 = c.apex[k] - kS;
+      for (int f = 0; f < m; ++f) {
+        const double mz = q.frag_mz[fs + f], mzc = mz * (1.0 + off);
+        std::fill(raw.begin(), raw.end(), 0.f);
+        ms2.xic(w, mzc * (1 - tol), mzc * (1 + tol), c0, c0 + kW, raw.data(), acc.data(), mz);
+        for (int t = 0; t < kW; ++t) o[f * kW + t] = raw[t];
+        o[kAux * kW + f] = static_cast<float>(q.frag_int[fs + f]);
+      }
+    }
+  }
+}
+}  // namespace fastdia
