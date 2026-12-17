@@ -277,8 +277,23 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     // and decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold
     // cross-validated by target/decoy pair, with the stage-1 score as one input. They rank above all
     // other peaks; q-values are recomputed over everything, so the FDR stays decoys / targets.
+    bool dc = p.dc_profiles;
+    if (const char* e = std::getenv("FASTDIA_DC_PROFILES")) dc = std::atoi(e) != 0;  // developer aid
     std::vector<int> fs;
     for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
+    if (dc) {
+      // In-between deconvolution (Alex, 2026-12-17): only for the peaks stage 2 rescores, fit the
+      // neighbours on every scan of the peak and recompute the main scores on the cleaned traces.
+      const auto td = std::chrono::steady_clock::now();
+      std::vector<int64_t> cands;
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) cands.push_back(f.best[i]);
+      deconvolve_profiles(run.ms2, q, r.candidates, sc, cands, r.scores);
+      for (int a : {kDcCorr, kDcCount, kDcMatched, kDcAngle}) fs.push_back(a);
+      if (std::getenv("FASTDIA_TIMING"))
+        std::fprintf(stderr, "  profile deconvolution: %zu peaks, %lld with neighbours, %.1f s\n", cands.size(),
+                     static_cast<long long>(r.scores.n_deconvolved), seconds_since(td));
+    }
     const int D = static_cast<int>(fs.size()) + 1;
     std::vector<int64_t> rows;
     for (int64_t i = 0; i < lib.size(); ++i)

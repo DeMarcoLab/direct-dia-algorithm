@@ -234,6 +234,32 @@ synthetic end-to-end test (`tests/test_pipeline.cpp`), where many false targets 
 peptides (a wrong peptide in a right protein), it pushes the false-target fraction past the test's 3% limit
 (3.06% vs 2.09% for stage 2 alone).
 
+### Whole-peak deconvolution for the borderline peaks (Alex, 2026-12-17)
+
+The in-between step to a CHIMERYS-style fit. For the best peak of every precursor that stage 2
+rescores (q <= 0.3, about 28,000 per run), `deconvolve_profiles` (src/scoring.cpp) takes up to 4
+neighbours that share at least 2 of their top-6 fragments within 2 scans of the apex, fits
+target + neighbours by NNLS on every scan of the peak (not only the apex), subtracts the neighbours'
+share from each fragment trace, and recomputes four scores on the cleaned traces: `dc_corr`
+(mean top-6 correlation), `dc_count` (fragments with r > 0.6), `dc_matched` (fragments that keep at
+least 10% of their apex signal) and `dc_angle`. Stage 2 gets them as extra inputs. Opt-in:
+`SearchParams::dc_profiles`, `FASTDIA_DC_PROFILES=1`.
+
+Result, 3 HeLa 250 pg replicates, in-protein entrapment, IDs at a real 1% FDR:
+
+| Run | Stage 2 | + whole-peak deconvolution |
+|---|---|---|
+| 01 | 13,151 | 12,873 |
+| 02 | 12,271 | 12,648 |
+| 03 | 11,428 | 11,478 |
+| Mean | 12,283 | 12,333 (+0.4%, within noise) |
+
+It is cheap (1.3-1.5 s per run) and runs on 90% of the peaks (26,562 of 29,417 on run 01 have
+neighbours), so the lack of gain is not from it being skipped. Removing other library precursors
+does not change how these peaks score: what holds them back is not interference from peptides in
+the library. A full CHIMERYS-style joint fit removes the same kind of interference, so it is
+unlikely to pay off either on these runs. Left off by default.
+
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
 | DIA-NN ID in fastdia | Precursors | Share |
@@ -317,7 +343,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
-| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off). |
+| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |

@@ -62,6 +62,10 @@ enum Feature : int {
   kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
   kDecResid,         // |residual| / |observed| over all channels of the fit
   kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/scores.md
+  kDcCorr,           // after per-scan deconvolution (stage-2 peaks only, else = raw): mean top-6 fragment correlation
+  kDcCount,          //   fragments correlating > 0.6 with the cleaned profile
+  kDcMatched,        //   fragments with signal left near the apex
+  kDcAngle,          //   spectral angle of the cleaned fragment areas
   kNumFeatures
 };
 
@@ -85,12 +89,19 @@ struct Scores {
   std::vector<float> features;     // n x kNumFeatures, row-major
   std::vector<float> frag_area;    // n x top_f areas (0 for missing fragments), for step 10
   std::vector<float> apex3;        // n x top_f signal at the apex +- 1 (scratch for the deconvolution)
+  int64_t n_deconvolved = 0;       // peaks deconvolve_profiles fitted (had neighbours)
   float at(int64_t i, int f) const { return features[i * kNumFeatures + f]; }
 };
 
 // ms1 may be null or empty (then the MS1 features are 0).
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p);
+
+// Per-scan local deconvolution of the given candidates (stage-2 peaks): each scan of the scoring window
+// is fitted as a non-negative mix of the candidate's and its neighbours' library spectra, the neighbours'
+// share is subtracted from the candidate's fragment traces, and kDc* are computed on what is left.
+void deconvolve_profiles(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
+                         const std::vector<int64_t>& cands, Scores& out);
 
 // Fills the kDec* features of `out` (called by score_candidates when p.deconvolve).
 void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
