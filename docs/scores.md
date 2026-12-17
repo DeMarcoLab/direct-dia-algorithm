@@ -188,7 +188,7 @@ interfering peak. Two answers, measured with seeds 7 and 11 on the same machine:
   that uses protein context. `sp_inprot`: each Swiss-Prot protein gets a shuffled copy of its own tryptic
   peptides (C-terminal K/R kept) appended, so entrapment peptides share the real proteins. 3.8 M precursors,
   r = 0.595 (entrapment : real). Entrapment = a peptide absent from the Swiss-Prot digest.
-- **Protein evidence** (`prot_evidence`, default on, `--no-protein-evidence`): log(1 + confident target
+- **Protein evidence** (`prot_evidence`, opt-in with `--protein-evidence` since stage 2, see below): log(1 + confident target
   precursors of the same protein, itself left out) from a first classification, then a second classification.
   A decoy takes its target's value (an unpaired decoy that of a target picked by a hash), so decoys keep
   modelling false targets inside real proteins. Sibling charge states were not worth a score: only 85 of the
@@ -208,10 +208,31 @@ In-protein entrapment, seeds 7 and 11:
 | Before | 10,355 (10,512, 10,198) | 10,300 (0.99%) |
 | Network positives at q 5% | 10,757 (10,944, 10,569) | 10,324 (0.80%) |
 | Protein evidence | 10,958 (11,005, 10,910) | 10,799 (0.88%) |
-| Both (**default**) | **11,450 (11,563, 11,338)** | 11,146 (0.86%) |
+| Both | 11,450 (11,563, 11,338) | 11,146 (0.86%) |
 
 On the Swiss-Prot + separate-entrapment library the protein score looked like +15%; most of that was the bias
 described above. Search time +25-50 s for the second classification.
+
+### Stage 2: accept low scores first, clean up later (Alex, 2026-12-17)
+
+The best peaks of targets and decoys down to q = 0.3 (after stage 1 and competition) are rescored by
+gradient-boosted trees (`src/gbt.cpp`, written fresh: histogram splits, leaf-wise growth, logistic loss,
+balanced classes, 300 trees, 31 leaves) on all classifier scores plus the stage-1 score, 5-fold cross-validated
+by target/decoy pair. They rank above every other peak and q-values are recomputed over all, so the FDR stays
+decoys / targets. Default on (`stage2_q`, `--no-stage2`). Offline (Python) on the old default: kept to q 0.05,
+0.1, 0.2, 0.3, 0.5, 1.0 gave 12,002, 11,973, 12,520, 12,592, 12,484, 12,110 (network alone 10,044).
+
+| HeLa, seeds 7 and 11 | IDs at real 1% FDP | Nominal 1% (real FDP) | Genes |
+|---|---|---|---|
+| In-protein entrapment, before stage 2 (network q 5%) | 10,757 | 10,324 (0.80%) | ~2,660 |
+| In-protein, stage 2 (**default**) | **13,115** | 13,152 (1.01%) | 3,313 |
+| In-protein, stage 2 + `--protein-evidence` | 14,116 | 14,415 (1.15%) | 3,467 |
+| Swiss-Prot + separate entrapment, stage 2 (seed 7) | 13,124 | 12,580 (0.79%) | 2,985 (gene FDP 1.2%) |
+
+Protein evidence is now opt-in: with stage 2 its real FDR runs above nominal on HeLa (1.15%), and on the
+synthetic end-to-end test (`tests/test_pipeline.cpp`), where many false targets are Met-ox variants of present
+peptides (a wrong peptide in a right protein), it pushes the false-target fraction past the test's 3% limit
+(3.06% vs 2.09% for stage 2 alone).
 
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)
 
@@ -296,7 +317,7 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
-| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q` | Protein-evidence pass on/off; q-value of the network's positives. |
+| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off). |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |

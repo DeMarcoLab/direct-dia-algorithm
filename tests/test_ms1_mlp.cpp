@@ -3,6 +3,9 @@
 #include <random>
 
 #include "check.hpp"
+#include "fastdia/gbt.hpp"
+#include <random>
+#include <cstdio>
 #include "fastdia/fdr.hpp"
 #include "fastdia/run.hpp"
 
@@ -65,4 +68,25 @@ TEST(mlp_learns_what_lda_cannot) {
   std::fprintf(stderr, "  linear %lld, mlp %lld of %lld true\n", (long long)ids(a), (long long)ids(b), (long long)n_true);
   CHECK(ids(b) > ids(a) + 1500);
   CHECK(ids(b) < n_true * 11 / 10);  // nothing beyond the true ones (+ ~1% false)
+}
+
+// Boosted trees: a checkerboard in two features (no linear signal) plus noise features.
+TEST(gbt_learns_interaction) {
+  std::mt19937_64 rng(3);
+  std::uniform_real_distribution<float> u(-1.f, 1.f);
+  const int64_t n = 4000;
+  const int d = 5;
+  std::vector<float> X(n * d);
+  std::vector<uint8_t> y(n);
+  std::vector<int> fold(n);
+  for (int64_t i = 0; i < n; ++i) {
+    for (int f = 0; f < d; ++f) X[i * d + f] = u(rng);
+    y[i] = (X[i * d] > 0) != (X[i * d + 1] > 0);
+    fold[i] = static_cast<int>(i % 5);
+  }
+  const auto p = gbt_cross_predict(X, y, fold, n, d, 5, GbtParams{});
+  int64_t ok = 0;
+  for (int64_t i = 0; i < n; ++i) ok += (p[i] > 0) == (y[i] == 1);
+  std::printf("  gbt held-out accuracy %.3f\n", double(ok) / n);
+  CHECK(ok > 0.9 * n);
 }

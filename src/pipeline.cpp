@@ -1,5 +1,6 @@
 #include <cstring>
 #include "fastdia/pipeline.hpp"
+#include "fastdia/gbt.hpp"
 #include "fastdia/protein_fdr.hpp"
 
 #include <algorithm>
@@ -268,6 +269,49 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       std::fprintf(stderr, "  protein evidence: %lld of %lld decoys unpaired\n", (long long)unp, (long long)nd);
     }
     f = classify_and_compete();
+  }
+  double st2_q = p.stage2_q;
+  if (const char* e = std::getenv("FASTDIA_STAGE2_Q")) st2_q = std::atof(e);  // developer aid; 0 = off
+  if (st2_q > 0) {
+    // Stage 2 (Alex, 2026-12-17: accept low scores first, clean up later): the best peaks of targets
+    // and decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold
+    // cross-validated by target/decoy pair, with the stage-1 score as one input. They rank above all
+    // other peaks; q-values are recomputed over everything, so the FDR stays decoys / targets.
+    std::vector<int> fs;
+    for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
+    const int D = static_cast<int>(fs.size()) + 1;
+    std::vector<int64_t> rows;
+    for (int64_t i = 0; i < lib.size(); ++i)
+      if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) rows.push_back(i);
+    std::vector<float> X(rows.size() * D);
+    std::vector<uint8_t> y(rows.size());
+    std::vector<int> fold(rows.size());
+    int64_t npos = 0;
+    for (size_t k = 0; k < rows.size(); ++k) {
+      const int64_t i = rows[k], c = f.best[i];
+      for (int a = 0; a + 1 < D; ++a) X[k * D + a] = r.scores.at(c, fs[a]);
+      X[k * D + D - 1] = f.cand_score[c];
+      y[k] = !lib.decoy[i];
+      npos += y[k];
+      const int64_t key = lib.pair[i] >= 0 ? std::min(i, lib.pair[i]) : i;
+      fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 5);
+    }
+    if (npos >= 200 && static_cast<int64_t>(rows.size()) - npos >= 50) {
+      const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{});
+      float lo = std::numeric_limits<float>::infinity(), hi = -lo;
+      for (size_t k = 0; k < rows.size(); ++k) { lo = std::min(lo, static_cast<float>(pred[k])); }
+      for (int64_t i = 0; i < lib.size(); ++i) if (f.best[i] >= 0) hi = std::max(hi, f.cand_score[f.best[i]]);
+      for (size_t k = 0; k < rows.size(); ++k)  // shift above every stage-1 score
+        f.cand_score[f.best[rows[k]]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
+      std::vector<float> s2;
+      std::vector<uint8_t> d2;
+      std::vector<int64_t> all;
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (f.best[i] >= 0) { s2.push_back(f.cand_score[f.best[i]]); d2.push_back(lib.decoy[i]); all.push_back(i); }
+      const auto q2 = qvalues(s2, d2);
+      std::fill(f.qvalue.begin(), f.qvalue.end(), 1.f);
+      for (size_t k = 0; k < all.size(); ++k) f.qvalue[all[k]] = q2[k];
+    }
   }
   if (times) times->fdr += seconds_since(t);
   if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features

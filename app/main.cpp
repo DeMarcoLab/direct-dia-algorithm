@@ -76,8 +76,11 @@ search / bench options:
                         fitted beforehand on a random 10% of the library.
   --no-deconvolve       skip the local deconvolution of overlapping precursors: ~7% fewer IDs,
                         ~25% less search time (docs/scores.md).
-  --no-protein-evidence skip the second classification with the protein-evidence score (confident
-                        precursors of the same protein): ~6% fewer IDs, ~25 s less (docs/scores.md).
+  --protein-evidence    add a classification with the protein-evidence score (confident precursors
+                        of the same protein): ~8% more IDs, but the real FDR runs ~1.15% at a
+                        nominal 1% (docs/scores.md). Off by default.
+  --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.3
+                        (~13% fewer IDs, docs/scores.md).
 )";
 
 double secs(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
@@ -96,7 +99,8 @@ Args parse_args(int argc, char** argv, int from) {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib", "second-pass",
-      "no-deconvolve", "no-protein-evidence"};
+      "no-deconvolve", "protein-evidence",
+      "no-stage2"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -136,7 +140,8 @@ SearchParams search_params(const Args& a) {
   sp.report_fdr = std::stod(get(a, "fdr", "0.01"));
   sp.second_pass = get(a, "second-pass", "0") != "0";
   sp.scoring.deconvolve = get(a, "no-deconvolve", "0") == "0";
-  sp.protein_evidence = get(a, "no-protein-evidence", "0") == "0";
+  sp.protein_evidence = get(a, "protein-evidence", "0") != "0";
+  if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
   return sp;
 }
 

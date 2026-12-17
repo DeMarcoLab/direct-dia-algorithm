@@ -77,7 +77,9 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
-  bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence)
+  double stage2_q = 0.3;         // boosted-tree rescoring of best peaks to this q (0 = off)
+  bool protein_evidence = false;  // second classification with kProtEvidence (--protein-evidence); off: with
+                                 // stage 2 the real FDR runs ~1.15% at nominal 1% (docs/scores.md)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
 };

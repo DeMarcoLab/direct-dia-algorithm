@@ -31,6 +31,7 @@ add_library(fastdia_core STATIC
   src/selection.cpp
   src/scoring.cpp
   src/fdr.cpp
+  src/gbt.cpp
   src/protein_fdr.cpp
   src/pipeline.cpp
   src/synthetic.cpp)
