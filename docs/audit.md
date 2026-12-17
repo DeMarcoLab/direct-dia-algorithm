@@ -2,6 +2,23 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-17 (PR 5 before merge: DIA-NN scout + fastdia scoring work)
+
+Result: **no open deviation; one wording to confirm (R7).**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| G1 speed | OK | HeLa 250 pg, 4 threads: fastdia ~160 s search vs DIA-NN 2.7 ~480 s ([scores.md](scores.md)). |
+| G2 / R12 FDR | OK | Every default-on scoring change was checked with in-protein entrapment (3 runs x 2 seeds): real 1% FDR holds; synthetic test 2.66% (limit 3%). Protein/gene FDR (R17) and predicted decoys (R18) in place. |
+| G3 DIA-NN scout | OK | `tools/diann_scout.py`, real DIA-NN 2.7 runs ([diann-scout-results.md](diann-scout-results.md)). |
+| R1, R2 | OK | Engine still one C++17 binary, no new dependency (boosted trees in `src/gbt.cpp`, written fresh). |
+| R5 | OK | AlphaDIA ideas (one-scan-peak scores) cited in `NOTICE`, `src/detection.cpp`, scores.md. |
+| R6 | OK | Ideas from DIA-NN 1.7.12 (CC BY 4.0, Alex relaxed R6 on 2026-12-16) cited in `NOTICE`, `src/ext_features.cpp`, scores.md; no 2.x code. |
+| **R7 no training** | **Wording to confirm** | No predictor is trained. The classifiers (LDA, MLP, boosted trees) are trained per run on that run's own targets and decoys, as since v0 and as in DIA-NN; nothing pre-trained ships. Suggest R7 says so explicitly. Offline diagnostics that used DIA-NN's IDs as labels (`tools/diagnostics/`) are not part of the engine. |
+| R13 | OK | compare_with_diann self-test passes. |
+| R15 | OK | usage.md options table now lists `--second-pass` and the `--no-...` switches; `FASTDIA_*` variables documented in scores.md as experiments only. |
+| R16 | OK | `check_env --imports` clean; torch was used only for an offline test and is not imported by any tool. |
+
 ## 2026-12-15 (C++ build requirements)
 
 Alex asked to look for any forgotten library or environment requirement for the C++ code. Result: **no missing

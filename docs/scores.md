@@ -472,9 +472,10 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
 
-## Next
+## Status and next (2026-12-17)
 
-1. Find out why the right peak scores low in the "wrong peak wins" group: compare its features with the found IDs
-   at matched abundance.
-2. Make the second pass cheaper, or close the 7% gap between one and two passes.
-3. Re-run the full human FASTA (Alex: later).
+Alex closed the ID-gap work here ("consolidate and write up"). On the HeLa 250 pg runs fastdia reaches ~13.6k
+precursors at a real 1% FDR (in-protein entrapment, 3 runs x 2 seeds), about 70-75% of DIA-NN 2.7, in ~160 s vs
+~480 s for DIA-NN (4 threads). Open leads, none tested in the engine: DIA-NN-style classifier training on all
+targets vs decoys (offline 12,913 at 1.21% FDP vs the engine's 13,431 at 1.07%), the full human FASTA, cheaper
+protein-evidence pass.

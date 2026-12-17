@@ -266,6 +266,15 @@ precursors at 1 % FDR.
 | `--min-mz X`, `--max-mz X` | 400, 1200 | precursor m/z; set to your DIA isolation range |
 | `--var-mods N` | 1 | max oxidised Met per peptide (0 = no variable mods) |
 | `--top-fragments N` | 12 | fragments per precursor |
+| `--second-pass` | off | refit RT and mass on all IDs and search again (~7% more IDs, ~1.7x the time) |
+| `--no-deconvolve` | on | local deconvolution of overlapping precursors |
+| `--no-protein-evidence` | on | second classification with evidence from other precursors of the same protein (+6% at a real 1% FDR) |
+| `--no-stage2` | on | final boosted-tree rescoring of the peaks kept to q 0.3 |
+| `--no-detection-features` | on | one-scan-peak scores (AlphaDIA ideas) |
+| `--no-ext-features` | on | DIA-NN 1.7.12-style extended scores in stage 2 |
+
+The `--no-...` options turn off parts of the scoring that are on by default; what each adds is in
+[scores.md](scores.md). Environment variables starting with `FASTDIA_` are for experiments only.
 
 Fixed modification: carbamidomethyl C. `fastdia help` prints the same list.
 

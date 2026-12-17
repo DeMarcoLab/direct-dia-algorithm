@@ -80,9 +80,9 @@ search / bench options:
                         precursors of the same protein, like DIA-NN's default q-value refinement):
                         ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
   --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.3
-  --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
-  --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2
                         (~13% fewer IDs, docs/scores.md).
+  --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
+  --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2 (~4% fewer IDs)
 )";
 
 double secs(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
