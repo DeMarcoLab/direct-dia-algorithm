@@ -96,7 +96,7 @@ struct ScoringParams {
   int half_width = 3;          // cycles each side of the apex
   int flank = 15;              // cycles each side beyond the window, for the background rate
   bool deconvolve = true;      // local deconvolution scores (kDec*)
-  bool detection = false;      // kDetFaint*, kClaimRarity, kScanLogCands, kWinShare* (--detection-features)
+  bool detection = true;       // kDetFaint*, kClaimRarity, kScanLogCands, kWinShare* (--no-detection-features)
 };
 
 struct Scores {

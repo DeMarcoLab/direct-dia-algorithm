@@ -265,8 +265,8 @@ unlikely to pay off either on these runs. Left off by default.
 Alex asked what AlphaDIA does differently to accept peaks. Its classifier is ordinary (target vs
 decoy on all candidates, MLP 128-64-32); the difference is features built for peaks about one scan
 wide, where correlations fail for real faint peptides as for decoys (alphadia-search-rs 51627d7,
-Apache-2.0). Three of them are reimplemented in `src/detection.cpp` (opt-in:
-`--detection-features`, `FASTDIA_DETECTION=1`):
+Apache-2.0). Three of them are reimplemented in `src/detection.cpp` (default on;
+`--no-detection-features` or `FASTDIA_DETECTION=0` turns them off):
 
 - `det_faint_hits`, `det_faint_miss`: likelihood ratio of the fragments seen and missed at the apex
   scan. The abundance pins how strong each fragment should be (from the library intensities), so a
@@ -289,9 +289,17 @@ Result, 3 HeLa 250 pg replicates x 2 network seeds, in-protein entrapment, IDs a
 | | Mean | 12,227 | 12,635 (+3.3%) |
 
 Better in 5 of 6 pairs; genes 3,160 -> 3,272 (+3.5%); nominal-1% FDP 0.83-1.07% with vs
-0.92-1.31% without. Cost: search ~100 s -> ~135 s, nearly all in extracting 19-cycle XICs for every
-candidate. Synthetic test with the features on: false fraction 3.02% (limit 3%), so opt-in until
-that is understood. Adding the (zero) columns alone moved run 01 from 13,122 to 12,899 at real 1%:
+0.92-1.31% without. First version cost: search ~100 s -> ~135 s.
+
+Sped up (Alex chose "speed it up, then default"): the likelihood loop (16 s of the 22 s) now uses
+lookup tables for ln Phi and softplus, peaks with no fragment at the apex take a closed form, and
+calibration skips the scores (using them there gave no IDs). Extra time now ~8 s per run
+(search ~100 -> ~108 s): 4.6 s extraction, 0.7 s curve fit, 1 s buckets, 5.6 s scoring on 4 threads.
+The tables move the scores slightly, and the network's training follows: the fast version gives
+12,325 (seeds 7/11, 3 runs) vs 12,635 for the exact one, and 12,303 with the scores also in
+calibration. All three are above the 12,227 without, so the gain is real but small: +1-3%
+precursors and +2.5-3.5% genes, with the spread being network-seed noise. On by default
+(`--no-detection-features`, `FASTDIA_DETECTION=0` to turn off); synthetic test 2.26% false (limit 3%). Adding the (zero) columns alone moved run 01 from 13,122 to 12,899 at real 1%:
 seed-level noise is about 3%, so compare at least 2 seeds x 3 runs.
 
 ## Where DIA-NN's IDs are lost (before the second pass, 7,085 IDs)

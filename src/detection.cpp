@@ -21,6 +21,7 @@
 //    window's MS2 signal at the apex, compared with the candidates of the same window within
 //    2 apex cycles.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -54,6 +55,34 @@ double ln_ndtr(double x) {  // ln Phi(x), stable for large negative x
 }
 
 struct Curve { double limit, width, scatter; };
+
+// Lookup tables for the per-candidate loop (12M candidates x ~18 abundances x 12 fragments):
+// ln Phi(x) on [-12, 12] and softplus(e) = ln(1 + exp(e)) on [-30, 30], step 1/64, linear interpolation.
+struct Tables {
+  static constexpr double kStep = 1.0 / 64, kLnLo = -12, kLnHi = 12, kSpLo = -30, kSpHi = 30;
+  std::vector<double> lnphi, sp;
+  Tables() {
+    for (double x = kLnLo; x <= kLnHi + kStep; x += kStep) lnphi.push_back(ln_ndtr(x));
+    for (double x = kSpLo; x <= kSpHi + kStep; x += kStep) sp.push_back(std::log1p(std::exp(x)));
+  }
+  static double interp(const std::vector<double>& t, double lo, double x) {
+    const double u = (x - lo) / kStep;
+    const int i = static_cast<int>(u);
+    const double f = u - i;
+    return t[i] + f * (t[i + 1] - t[i]);
+  }
+  double ln_phi(double x) const {
+    if (x <= kLnLo) return ln_ndtr(x);
+    if (x >= kLnHi) return 0.0;
+    return interp(lnphi, kLnLo, x);
+  }
+  double softplus(double e) const {
+    if (e <= kSpLo) return std::exp(e);
+    if (e >= kSpHi) return e;
+    return interp(sp, kSpLo, e);
+  }
+};
+const Tables& tables() { static const Tables t; return t; }
 
 struct Frag { double rel; double y; bool seen; double b; };  // log2(lib/top), log2 apex int, hit, bg rate
 
@@ -160,6 +189,7 @@ Curve fit_curve(const std::vector<std::vector<Frag>>& set, const Background& bg)
 
 void detection_features(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
                         Scores& out) {
+  auto T0 = std::chrono::steady_clock::now();
   const int64_t n = out.n;
   const int TF = p.top_f;
   const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
@@ -239,6 +269,14 @@ void detection_features(const RunIndex& run, const Queries& q, const Candidates&
     peaks.resize(peak_off[n]);
     for (int64_t k = 0; k < n; ++k) std::copy(pk_local[k].begin(), pk_local[k].end(), peaks.begin() + peak_off[k]);
   }
+  const bool tim = std::getenv("FASTDIA_TIMING") != nullptr;
+  auto lap = [&](const char* what) {
+    if (!tim) return;
+    const auto t = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "    det %s %.1f s\n", what, std::chrono::duration<double>(t - T0).count());
+    T0 = t;
+  };
+  lap("extract");
   const double b0 = b_scans > 0 ? b_hits / b_scans : 0.05;
   const Background bg = make_background(bg_log2);
 
@@ -266,6 +304,7 @@ void detection_features(const RunIndex& run, const Queries& q, const Candidates&
   std::vector<std::vector<Frag>> fitset(nfit);
   for (int64_t j = 0; j < nfit; ++j) frags_of(ord[j], fitset[j]);
   const Curve cv = fit_curve(fitset, bg);
+  lap("fit");
   if (std::getenv("FASTDIA_TIMING"))
     std::fprintf(stderr, "  detection curve: limit %.2f width %.2f scatter %.2f (bg median %.2f, b0 %.3f)\n", cv.limit,
                  cv.width, cv.scatter, bg.median, b0);
@@ -302,9 +341,13 @@ void detection_features(const RunIndex& run, const Queries& q, const Candidates&
     for (int64_t j = boff[b]; j < boff[b + 1]; ++j) { bsum[b] += bshare[j]; bsq[b] += static_cast<double>(bshare[j]) * bshare[j]; }
   }
 
+  lap("buckets");
+  const Tables& tb = tables();
+  const double inv_sc = 1.0 / cv.scatter, inv_tot = 1.0 / std::hypot(cv.scatter, cv.width), ln_min_p = std::log(kMinP);
 #pragma omp parallel
   {
     std::vector<Frag> fr;
+    std::vector<double> hoff;
 #pragma omp for schedule(dynamic, 256)
     for (int64_t k = 0; k < n; ++k) {
       float* feat = &out.features[k * kNumFeatures];
@@ -313,23 +356,28 @@ void detection_features(const RunIndex& run, const Queries& q, const Candidates&
       if (w < 0 || ac < 0 || ac >= NC) continue;
       // 1. seen/missed likelihood
       frags_of(k, fr);
-      if (!fr.empty()) {
-        const double tot = std::hypot(cv.scatter, cv.width);
-        std::vector<double> hoff(fr.size(), 0.0);
+      bool any_seen = false;
+      for (const auto& f : fr) any_seen |= f.seen;
+      if (!fr.empty() && !any_seen) {
+        // no fragment at the apex: hits = 0, and the misses are cheapest at the lowest abundance
+        double m = 0;
+        for (const auto& f : fr) m += std::max(tb.ln_phi(-(cv.limit - kAbBelow + f.rel - cv.limit) * inv_tot), ln_min_p);
+        feat[kDetFaintMiss] = static_cast<float>(m);
+      } else if (!fr.empty()) {
+        hoff.assign(fr.size(), 0.0);
         for (size_t a = 0; a < fr.size(); ++a)
           if (fr[a].seen)
-            hoff[a] = std::log((1 - fr[a].b) / (fr[a].b * bg.at(fr[a].y))) + ln_ndtr((fr[a].y - cv.limit) / cv.width) -
+            hoff[a] = std::log((1 - fr[a].b) / (fr[a].b * bg.at(fr[a].y))) + tb.ln_phi((fr[a].y - cv.limit) / cv.width) -
                       std::log(cv.scatter) - kLnSqrt2Pi;
         auto terms = [&](double ab, double& h, double& m) {
           h = 0; m = 0;
           for (size_t a = 0; a < fr.size(); ++a) {
             const double mu = ab + fr[a].rel;
             if (fr[a].seen) {
-              const double z = (fr[a].y - mu) / cv.scatter;
-              const double e = hoff[a] - 0.5 * z * z;
-              h += e > 30 ? e : std::log1p(std::exp(e));
+              const double z = (fr[a].y - mu) * inv_sc;
+              h += tb.softplus(hoff[a] - 0.5 * z * z);
             } else {
-              m += std::max(ln_ndtr(-(mu - cv.limit) / tot), std::log(kMinP));
+              m += std::max(tb.ln_phi(-(mu - cv.limit) * inv_tot), ln_min_p);
             }
           }
           return h + m;
@@ -367,6 +415,7 @@ void detection_features(const RunIndex& run, const Queries& q, const Candidates&
       }
     }
   }
+  lap("score");
 }
 
 }  // namespace fastdia

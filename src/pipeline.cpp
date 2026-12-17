@@ -478,6 +478,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   sp.selection.n_candidates = 1;  // as in calibration rounds of AlphaDIA
   sp.protein_evidence = false;     // too few IDs per protein in the calibration subsets
   sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
+  sp.scoring.detection = false;   // costs time; using it in calibration gave no IDs (2026-12-17)
 
   Calibration cal = Calibration::initial(run, cp.initial_ppm);
   int64_t size = std::min<int64_t>(cp.start_size, targets.size());
@@ -515,6 +516,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
     SearchParams fp = p;
     fp.second_pass = false;
     fp.protein_evidence = false;
+    fp.scoring.detection = false;
     const RunResult r = search(sub, run, cal, fp);
     CalibrationParams c2 = cp;
     c2.max_knots = cp.final_knots;

@@ -80,7 +80,7 @@ search / bench options:
                         of the same protein): ~8% more IDs, but the real FDR runs ~1.15% at a
                         nominal 1% (docs/scores.md). Off by default.
   --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.3
-  --detection-features  add the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
+  --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
                         (~13% fewer IDs, docs/scores.md).
 )";
 
@@ -101,7 +101,7 @@ Args parse_args(int argc, char** argv, int from) {
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib", "second-pass",
       "no-deconvolve", "protein-evidence",
-      "no-stage2", "detection-features"};
+      "no-stage2", "no-detection-features"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -143,7 +143,7 @@ SearchParams search_params(const Args& a) {
   sp.scoring.deconvolve = get(a, "no-deconvolve", "0") == "0";
   sp.protein_evidence = get(a, "protein-evidence", "0") != "0";
   if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
-  sp.scoring.detection = get(a, "detection-features", "0") != "0";
+  sp.scoring.detection = get(a, "no-detection-features", "0") == "0";
   return sp;
 }
 

@@ -569,7 +569,7 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
   out.apex3.shrink_to_fit();
 
   bool det = p.detection;
-  if (const char* e = std::getenv("FASTDIA_DETECTION")) det = std::atoi(e) != 0;  // developer aid
+  if (const char* e = std::getenv("FASTDIA_DETECTION")) det = det && std::atoi(e) != 0;  // developer aid: 0 = off
   if (det) {
     const auto tdt = std::chrono::steady_clock::now();
     detection_features(run, q, c, p, out);
