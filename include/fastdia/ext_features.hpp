@@ -1,0 +1,21 @@
+// Extended per-peak features after DIA-NN 1.7.12's score set (see src/ext_features.cpp).
+#pragma once
+#include <string>
+#include <vector>
+
+#include "fastdia/queries.hpp"
+#include "fastdia/run_index.hpp"
+#include "fastdia/scoring.hpp"
+#include "fastdia/selection.hpp"
+
+namespace fastdia {
+
+int ext_feature_count();
+std::string ext_feature_name(int f);
+// Fills out (cands.size() x ext_feature_count(), row-major) for the candidates `cands`.
+// `sequence` is the library's modified sequence per query row.
+void ext_features(const RunIndex& ms2, const RunIndex* ms1, const Queries& q, const Candidates& c,
+                  const ScoringParams& p, const std::vector<std::string>& sequence,
+                  const std::vector<int64_t>& cands, std::vector<float>& out);
+
+}  // namespace fastdia

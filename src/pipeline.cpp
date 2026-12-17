@@ -1,6 +1,7 @@
 #include <cstring>
 #include "fastdia/pipeline.hpp"
 #include "fastdia/gbt.hpp"
+#include "fastdia/ext_features.hpp"
 #include "fastdia/protein_fdr.hpp"
 
 #include <algorithm>
@@ -294,18 +295,43 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
         std::fprintf(stderr, "  profile deconvolution: %zu peaks, %lld with neighbours, %.1f s\n", cands.size(),
                      static_cast<long long>(r.scores.n_deconvolved), seconds_since(td));
     }
-    const int D = static_cast<int>(fs.size()) + 1;
     std::vector<int64_t> rows;
     for (int64_t i = 0; i < lib.size(); ++i)
       if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) rows.push_back(i);
+    bool ext = p.ext_features;
+    if (const char* e = std::getenv("FASTDIA_EXT")) ext = std::atoi(e) != 0;  // developer aid: 1 all, 2 compact
+    std::vector<float> E;
+    std::vector<int> ecols;  // which extended features stage 2 uses
+    if (ext) {
+      int mode = 2;
+      if (const char* e = std::getenv("FASTDIA_EXT")) mode = std::atoi(e);
+      for (int a = 0; a < ext_feature_count(); ++a) {
+        const std::string nm = ext_feature_name(a);
+        const bool vec = nm.rfind("e_corr", 0) == 0 || nm.rfind("e_sig", 0) == 0 || nm.rfind("e_ref", 0) == 0 ||
+                         nm.rfind("e_acc", 0) == 0 || nm.rfind("e_shape", 0) == 0 || nm.rfind("e_aa_", 0) == 0;
+        if (mode == 1 || !vec) ecols.push_back(a);
+      }
+      std::vector<int64_t> cands;
+      for (int64_t i : rows) cands.push_back(f.best[i]);
+      std::vector<float> all;
+      ext_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, lib.sequence, cands, all);
+      const int NA = ext_feature_count();
+      E.resize(cands.size() * ecols.size());
+      for (size_t z = 0; z < cands.size(); ++z)
+        for (size_t a = 0; a < ecols.size(); ++a) E[z * ecols.size() + a] = all[z * NA + ecols[a]];
+    }
+    const int NE = static_cast<int>(ecols.size());
+    const int D = static_cast<int>(fs.size()) + 1 + NE;
     std::vector<float> X(rows.size() * D);
     std::vector<uint8_t> y(rows.size());
     std::vector<int> fold(rows.size());
     int64_t npos = 0;
     for (size_t k = 0; k < rows.size(); ++k) {
       const int64_t i = rows[k], c = f.best[i];
-      for (int a = 0; a + 1 < D; ++a) X[k * D + a] = r.scores.at(c, fs[a]);
-      X[k * D + D - 1] = f.cand_score[c];
+      const int NF = static_cast<int>(fs.size());
+      for (int a = 0; a < NF; ++a) X[k * D + a] = r.scores.at(c, fs[a]);
+      X[k * D + NF] = f.cand_score[c];
+      for (int a = 0; a < NE; ++a) X[k * D + NF + 1 + a] = E[k * NE + a];
       y[k] = !lib.decoy[i];
       npos += y[k];
       const int64_t key = lib.pair[i] >= 0 ? std::min(i, lib.pair[i]) : i;
@@ -342,6 +368,34 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       o << i << '\t' << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t' << run.rt_of_cycle(r.candidates.apex[k]) << '\t' << lib.rt[i] << '\t' << cal.predict_rt(lib.rt[i], lib.sequence[i]) << '\t'
         << f.cand_score[k] << '\t' << int(f.best[i] == k) << '\t' << f.qvalue[i];
       for (int f = 0; f < kNumFeatures; ++f) o << '\t' << r.scores.at(k, f);
+      o << '\n';
+    }
+  }
+
+  if (const char* dump = std::getenv("FASTDIA_DUMP_EXT")) {  // developer aid: best peaks, base + extended features
+    std::vector<int64_t> rows, cands;
+    for (int64_t i = 0; i < lib.size(); ++i)
+      if (f.best[i] >= 0 && (!lib.decoy[i] || (static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull >> 40) % 7 == 0)) {
+        rows.push_back(i); cands.push_back(f.best[i]);
+      }
+    std::vector<float> E;
+    ext_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, lib.sequence, cands, E);
+    const int NE = ext_feature_count();
+    std::ofstream o(dump);
+    o << "prec\tdecoy\tentrap\tapex_rt\tscore\tqvalue";
+    for (int a = 0; a < kNumFeatures; ++a) o << '\t' << feature_name(a);
+    for (int a = 0; a < NE; ++a) o << '\t' << ext_feature_name(a);
+    o << '\n';
+    o.precision(5);
+    for (size_t z = 0; z < rows.size(); ++z) {
+      const int64_t i = rows[z], k = cands[z];
+      bool ent = lib.prot_stop[i] > lib.prot_start[i];
+      for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a)
+        ent = ent && lib.protein_names[lib.prot_ids[a]].find("ENTRAP") != std::string::npos;
+      o << diann_style(lib.sequence[i]) << int(lib.charge[i]) << '\t' << int(lib.decoy[i]) << '\t' << int(ent) << '\t'
+        << run.rt_of_cycle(r.candidates.apex[k]) << '\t' << f.cand_score[k] << '\t' << f.qvalue[i];
+      for (int a = 0; a < kNumFeatures; ++a) o << '\t' << r.scores.at(k, a);
+      for (int a = 0; a < NE; ++a) o << '\t' << E[z * NE + a];
       o << '\n';
     }
   }
