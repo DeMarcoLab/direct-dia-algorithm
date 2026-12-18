@@ -486,6 +486,45 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     }
   }
   if (times) times->fdr += seconds_since(t);
+  if (const char* dump = std::getenv("FASTDIA_DUMP_CLAIMED")) {  // developer aid (2026-12-18): signal claimed by IDs
+    // For each precursor's best peak: share of its top fragments with signal whose m/z (+-ppm) is also a
+    // top fragment of a confident target (q <= 1%, another precursor) in the same window with apex
+    // within 2 cycles; weighted by library intensity.
+    const int tf = sc.top_f;
+    struct Hit { float mz; int32_t apex; int64_t prec; };
+    std::vector<std::vector<Hit>> byw;
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (lib.decoy[i] || f.best[i] < 0 || f.qvalue[i] > 0.01f || q.window[i] < 0) continue;
+      if (static_cast<size_t>(q.window[i]) >= byw.size()) byw.resize(q.window[i] + 1);
+      const int64_t k = f.best[i];
+      for (int64_t a = q.frag_start[i], j = 0; a < q.frag_stop[i] && j < tf; ++a, ++j)
+        byw[q.window[i]].push_back({q.frag_mz[a], r.candidates.apex[k], i});
+    }
+    for (auto& v : byw) std::sort(v.begin(), v.end(), [](const Hit& x, const Hit& y) { return x.mz < y.mz; });
+    std::FILE* o = std::fopen(dump, "w");
+    std::fprintf(o, "prec\tdecoy\tqvalue\tscore\tn_sig\tclaimed_n\tclaimed_w\tclaimed_sig_w\n");
+    const double tol = sc.ppm * 1e-6;
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (f.best[i] < 0 || q.window[i] < 0) continue;
+      const int64_t k = f.best[i];
+      const auto& v = static_cast<size_t>(q.window[i]) < byw.size() ? byw[q.window[i]] : std::vector<Hit>();
+      double wall = 0, wcl = 0, wsig = 0, wsigcl = 0; int nsig = 0, ncl = 0;
+      for (int64_t a = q.frag_start[i], j = 0; a < q.frag_stop[i] && j < tf; ++a, ++j) {
+        const float mz = q.frag_mz[a], w = q.frag_int[a];
+        const bool sig = r.scores.frag_area[k * tf + j] > 0;
+        bool cl = false;
+        auto it = std::lower_bound(v.begin(), v.end(), mz * (1 - tol), [](const Hit& h, double x) { return h.mz < x; });
+        for (; it != v.end() && it->mz <= mz * (1 + tol); ++it)
+          if (it->prec != i && it->prec != lib.pair[i] && std::abs(it->apex - r.candidates.apex[k]) <= 2) { cl = true; break; }
+        wall += w; wcl += cl ? w : 0;
+        if (sig) { ++nsig; wsig += w; if (cl) { wsigcl += w; ++ncl; } }
+      }
+      std::fprintf(o, "%lld\t%d\t%.5g\t%.5g\t%d\t%d\t%.4f\t%.4f\n", (long long)i, int(lib.decoy[i]), f.qvalue[i],
+                   r.candidates.score.empty() ? 0.f : f.cand_score[k], nsig, ncl, wall > 0 ? wcl / wall : 0.,
+                   wsig > 0 ? wsigcl / wsig : 0.);
+    }
+    std::fclose(o);
+  }
   if (const char* dump = std::getenv("FASTDIA_DUMP_FEATURES")) {  // developer aid: candidate features
     std::ofstream o(dump);
     o << "row\tprec\tmz\tdecoy\tentrap\tapex_rt\tlib_rt\tpred_rt\tscore\tis_best\tqvalue";
