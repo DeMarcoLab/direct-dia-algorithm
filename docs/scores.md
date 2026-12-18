@@ -511,3 +511,17 @@ Mutated decoys: FASTA from `tools/diagnostics/mutate_fasta.py`, predicted by DIA
 `FASTDIA_MUTATED_DECOYS=1 fastdia import-lib ... --decoy-lib` (1.63M of 3.62M decoys pair with their target;
 peptides spanning a missed cleavage are mutated at other positions). They are easier than shuffled decoys:
 the nominal 1% runs at ~1.8% real FDR, and at a real 1% they give fewer IDs.
+
+## Foreign-proteome entrapment (2026-12-18, run 01)
+
+Library: 20,414 human Swiss-Prot + 16,217 *Arabidopsis thaliana* reviewed (UP000006548), DIA-NN-predicted
+targets and, for fastdia, DIA-NN-predicted shuffled decoys. Arabidopsis-only peptides that are not in the
+human digest count as false (r = 0.70, combined estimator; `tools/diagnostics/foreign_entrapment_fdp.py`).
+
+| | Nominal 1% | Real FDR there | At a real 1% |
+|---|---|---|---|
+| DIA-NN 2.7 | 19,905 | 0.52% | 21,853 |
+| fastdia, seed 7 / 11 | 15,746 / 15,631 | 0.66% / 0.57% | 16,370 / 16,291 |
+
+Against realistic wrong peptides our shuffled decoys are somewhat strict (0.6% real at nominal 1%, vs ~1.0%
+on the shuffled in-protein entrapment), as are DIA-NN's. At a real 1% on both sides the ratio stays ~75%.
