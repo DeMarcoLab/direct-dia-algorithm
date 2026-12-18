@@ -600,6 +600,52 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     }
   }
   if (times) times->fdr += seconds_since(t);
+  if (const char* dump = std::getenv("FASTDIA_DUMP_RICH")) {  // developer aid (2026-12-18): network study
+    // Per precursor (best peak), rows with q <= 0.5 plus a 10% hash sample of the rest: float32 matrix
+    // <dump>.bin (rows x D) and <dump>.tsv (row metadata). D = 12x15 fragment XICs (apex +-7 cycles) +
+    // 3x15 MS1 isotope XICs + 12 library intensities + kNumFeatures scores.
+    const int TF = 12, HW = 7, WW = 2 * HW + 1, D = TF * WW + 3 * WW + TF + kNumFeatures;
+    const double tol = sc.ppm * 1e-6, off = sc.ppm_offset * 1e-6, tol1 = sc.ms1_ppm * 1e-6, off1 = sc.ms1_ppm_offset * 1e-6;
+    const bool m1 = run.has_ms1() && q.prec_mz && q.charge;
+    std::vector<int64_t> sel;
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (f.best[i] < 0 || q.window[i] < 0) continue;
+      const uint64_t h = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull;
+      if (f.qvalue[i] <= 0.5f || (h >> 40) % 10 == 0) sel.push_back(i);
+    }
+    std::vector<float> X(sel.size() * static_cast<size_t>(D), 0.f);
+#pragma omp parallel for schedule(dynamic, 256)
+    for (int64_t u = 0; u < static_cast<int64_t>(sel.size()); ++u) {
+      const int64_t i = sel[u], k = f.best[i], fs = q.frag_start[i];
+      float* x = &X[u * static_cast<size_t>(D)];
+      const int F = static_cast<int>(std::min<int64_t>(TF, q.frag_stop[i] - fs));
+      const int c0 = r.candidates.apex[k] - HW;
+      for (int j = 0; j < F; ++j) {
+        const double mzc = q.frag_mz[fs + j] * (1.0 + off);
+        run.ms2.xic(q.window[i], mzc * (1 - tol), mzc * (1 + tol), c0, c0 + WW, x + j * WW);
+        x[TF * WW + 3 * WW + j] = q.frag_int[fs + j];
+      }
+      if (m1) {
+        const int z = std::max<int>(1, q.charge[i]);
+        for (int j = 0; j < 3; ++j) {
+          const double mz = q.prec_mz[i] * (1.0 + off1) + j * 1.0033548 / z;
+          run.ms1.xic(0, mz * (1 - tol1), mz * (1 + tol1), c0, c0 + WW, x + TF * WW + j * WW);
+        }
+      }
+      for (int a = 0; a < kNumFeatures; ++a) x[TF * WW + 3 * WW + TF + a] = r.scores.at(k, a);
+    }
+    std::FILE* b = std::fopen((std::string(dump) + ".bin").c_str(), "wb");
+    std::fwrite(X.data(), sizeof(float), X.size(), b); std::fclose(b);
+    std::FILE* o = std::fopen((std::string(dump) + ".tsv").c_str(), "w");
+    std::fprintf(o, "row\tprec\tsequence\tcharge\tdecoy\tqvalue\tscore\tapex_rt\tD=%d\n", D);
+    for (size_t u = 0; u < sel.size(); ++u) {
+      const int64_t i = sel[u], k = f.best[i];
+      std::fprintf(o, "%zu\t%lld\t%s\t%d\t%d\t%.5g\t%.5g\t%.4f\n", u, (long long)i, lib.sequence[i].c_str(), int(lib.charge[i]),
+                   int(lib.decoy[i]), f.qvalue[i], f.cand_score[k], run.rt_of_cycle(r.candidates.apex[k]));
+    }
+    std::fclose(o);
+    std::fprintf(stderr, "  rich dump: %zu rows x %d\n", sel.size(), D);
+  }
   if (const char* dump = std::getenv("FASTDIA_DUMP_CLAIMED")) {  // developer aid (2026-12-18): signal claimed by IDs
     // For each precursor's best peak: share of its top fragments with signal whose m/z (+-ppm) is also a
     // top fragment of a confident target (q <= 1%, another precursor) in the same window with apex

@@ -525,3 +525,21 @@ human digest count as false (r = 0.70, combined estimator; `tools/diagnostics/fo
 
 Against realistic wrong peptides our shuffled decoys are somewhat strict (0.6% real at nominal 1%, vs ~1.0%
 on the shuffled in-protein entrapment), as are DIA-NN's. At a real 1% on both sides the ratio stays ~75%.
+
+## Network on rich inputs with DIA-NN ∩ Spectronaut as truth (2026-12-18)
+
+`FASTDIA_DUMP_RICH=<prefix>` writes, per precursor's best peak (q <= 0.5 plus a 10% sample), 12 fragment XICs
+x 15 scans, 3 MS1 isotope XICs x 15 scans, library intensities and all scores. `tools/diagnostics/rich_net.py`
+trains an MLP on runs 02 + 03 (positives: precursors both DIA-NN and Spectronaut report at 1%, entrapment
+excluded; negatives: decoys) and tests on run 01. Run 01: DIA-NN 18,520, Spectronaut 18,245, both 15,385;
+fastdia 14,612, of which 12,752 are in the consensus.
+
+| Run 01 (in-protein library) | Targets at 1% | Entrapment FDP | Consensus found |
+|---|---|---|---|
+| fastdia's own classifier | 14,808 | 0.94% | 12,944 of 14,446 in the dump |
+| Network, rich inputs | 14,365 | 0.71% | 12,704 |
+| Network, scores only | 14,054 | 0.69% | 12,535 |
+
+The raw traces add a little over the scores alone, but even trained on two other tools' answers the
+network does not beat fastdia's classifier: the consensus peaks fastdia misses are not separable from
+decoys with the information in a +-7 scan window of the top 12 fragments and the MS1 isotopes.
