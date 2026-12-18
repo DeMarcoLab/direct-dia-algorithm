@@ -255,6 +255,11 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       }
     }
   } else if (times) times->scoring += seconds_since(t);
+  if (const char* e = std::getenv("FASTDIA_MATCHED"); e && std::atoi(e) != 0) {  // experiment (Alex, 2026-12-18)
+    const auto tm = std::chrono::steady_clock::now();
+    matched_filter_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, r.scores);
+    if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  matched filter %.1f s\n", seconds_since(tm));
+  }
   t = std::chrono::steady_clock::now();
   FdrParams fp = p.fdr;
   // developer aids for experiments (docs/scores.md)
@@ -383,6 +388,115 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       std::fprintf(stderr, "  protein evidence: %lld of %lld decoys unpaired\n", (long long)unp, (long long)nd);
     }
     f = classify_and_compete();
+  }
+  if (const char* e = std::getenv("FASTDIA_SUBTRACT"); e && std::atoi(e) != 0) {
+    // Peak subtraction (Alex, 2026-12-18): remove the fitted fragment signal of every confident target
+    // (q <= 1%) from a copy of the run, then rescore all other precursors on the cleaned copy and classify
+    // again. A confident target and its decoy keep their scores, so every rescored decoy, like every
+    // rescored target, loses only signal explained by other precursors.
+    const auto ts = std::chrono::steady_clock::now();
+    RunIndex clean = run.ms2;
+    const int tf = sc.top_f, H = sc.half_width;
+    const double tol = sc.ppm * 1e-6, off = sc.ppm_offset * 1e-6;
+    std::vector<uint8_t> keep(lib.size(), 0);
+    int64_t n_sub = 0;
+    double removed = 0;
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (lib.decoy[i] || f.best[i] < 0 || f.qvalue[i] > 0.01f || q.window[i] < 0) continue;
+      keep[i] = 1; if (lib.pair[i] >= 0) keep[lib.pair[i]] = 1;
+      const int64_t k = f.best[i], fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(tf, q.frag_stop[i] - fs));
+      // amplitude: median of area / library intensity over the 3 strongest fragments with signal
+      std::vector<double> ratio;
+      for (int j = 0; j < F && ratio.size() < 3; ++j)
+        if (r.scores.frag_area[k * tf + j] > 0 && q.frag_int[fs + j] > 0) ratio.push_back(r.scores.frag_area[k * tf + j] / q.frag_int[fs + j]);
+      if (ratio.empty()) continue;
+      std::sort(ratio.begin(), ratio.end());
+      const double A = ratio[ratio.size() / 2];
+      double prof[64], ps = 0;
+      for (int t = -H; t <= H; ++t) { prof[t + H] = std::exp(-0.5 * t * t); ps += prof[t + H]; }
+      const int w = q.window[i];
+      const auto& st = clean.bucket_start[w];
+      auto& cy = clean.cycle[w];
+      auto& mzs = clean.mz[w];
+      auto& its = clean.intensity[w];
+      for (int j = 0; j < F; ++j) {
+        const double mzc = q.frag_mz[fs + j] * (1.0 + off), lo = mzc * (1 - tol), hi = mzc * (1 + tol);
+        int64_t b0 = clean.bin_of(lo), b1 = clean.bin_of(hi);
+        if (b1 < 0 || b0 >= clean.n_bins) continue;
+        b0 = std::max<int64_t>(b0, 0); b1 = std::min<int64_t>(b1, clean.n_bins - 1);
+        for (int t = -H; t <= H; ++t) {
+          const int cyc = r.candidates.apex[k] + t;
+          if (cyc < 0 || cyc >= clean.n_cycles) continue;
+          double want = A * q.frag_int[fs + j] * prof[t + H] / ps;
+          for (int64_t b = b0; b <= b1 && want > 0; ++b) {
+            uint32_t a = std::lower_bound(cy.begin() + st[b], cy.begin() + st[b + 1], static_cast<uint32_t>(cyc)) - cy.begin();
+            for (; a < st[b + 1] && cy[a] == static_cast<uint32_t>(cyc) && want > 0; ++a) {
+              if (mzs[a] < lo || mzs[a] > hi) continue;
+              const double d = std::min<double>(its[a], want);
+              its[a] -= static_cast<float>(d); want -= d; removed += d;
+            }
+          }
+        }
+      }
+      ++n_sub;
+    }
+    Candidates sub;
+    std::vector<int64_t> rows;
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k];
+      if (keep[i]) continue;
+      rows.push_back(k);
+      sub.query.push_back(i); sub.apex.push_back(r.candidates.apex[k]);
+      sub.score.push_back(r.candidates.score[k]); sub.rank.push_back(r.candidates.rank[k]);
+    }
+    ScoringParams sc2 = sc; sc2.deconvolve = false; sc2.detection = false;
+    const Scores s2 = score_candidates(clean, run.has_ms1() ? &run.ms1 : nullptr, q, sub, sc2);
+    auto kept_old = [](int a) {
+      return (a >= kDecNeigh && a <= kDecResid) || a == kProtEvidence || (a >= kDetFaintHits && a <= kWinShareZ) ||
+             a == kProtAbundDev || a == kProtGraded || a == kClaimedSig || (a >= kMfMs2 && a <= kMfRatio) ||
+             a == kSelectionScore;
+    };
+    for (size_t u = 0; u < rows.size(); ++u)
+      for (int a = 0; a < kNumFeatures; ++a)
+        if (!kept_old(a)) r.scores.features[rows[u] * kNumFeatures + a] = s2.features[u * kNumFeatures + a];
+    std::fprintf(stderr, "  subtraction: %lld confident targets removed (%.3g intensity), %zu candidates rescored, %.1f s\n",
+                 (long long)n_sub, removed, rows.size(), seconds_since(ts));
+    f = classify_and_compete();
+  }
+  if (const char* e = std::getenv("FASTDIA_CLAIMED"); e && std::atoi(e) != 0) {
+    // Claimed signal (Alex, 2026-12-18): share of each peak's fragments with signal that are also top
+    // fragments of a confident target (q <= 1%) of another target/decoy pair in the same window, apex
+    // within 2 cycles; library-weighted. Decoys are scored on their own fragments the same way. Used by
+    // stage 2 (no extra classification round).
+    const int tf = sc.top_f;
+    struct Hit { float mz; int32_t apex; int64_t prec; };
+    std::vector<std::vector<Hit>> byw;
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (lib.decoy[i] || f.best[i] < 0 || f.qvalue[i] > 0.01f || q.window[i] < 0) continue;
+      if (static_cast<size_t>(q.window[i]) >= byw.size()) byw.resize(q.window[i] + 1);
+      for (int64_t a = q.frag_start[i], j = 0; a < q.frag_stop[i] && j < tf; ++a, ++j)
+        byw[q.window[i]].push_back({q.frag_mz[a], r.candidates.apex[f.best[i]], i});
+    }
+    for (auto& v : byw) std::sort(v.begin(), v.end(), [](const Hit& x, const Hit& y) { return x.mz < y.mz; });
+    const double tol = sc.ppm * 1e-6;
+    const std::vector<Hit> none;
+#pragma omp parallel for schedule(dynamic, 1024)
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k];
+      if (q.window[i] < 0) continue;
+      const auto& v = static_cast<size_t>(q.window[i]) < byw.size() ? byw[q.window[i]] : none;
+      double wsig = 0, wcl = 0;
+      for (int64_t a = q.frag_start[i], j = 0; a < q.frag_stop[i] && j < tf; ++a, ++j) {
+        if (r.scores.frag_area[k * tf + j] <= 0) continue;
+        const float mz = q.frag_mz[a], w = q.frag_int[a];
+        wsig += w;
+        auto it = std::lower_bound(v.begin(), v.end(), mz * (1 - tol), [](const Hit& h, double x) { return h.mz < x; });
+        for (; it != v.end() && it->mz <= mz * (1 + tol); ++it)
+          if (it->prec != i && it->prec != lib.pair[i] && std::abs(it->apex - r.candidates.apex[k]) <= 2) { wcl += w; break; }
+      }
+      r.scores.features[k * kNumFeatures + kClaimedSig] = static_cast<float>(wsig > 0 ? wcl / wsig : 0.0);
+    }
   }
   double st2_q = p.stage2_q;
   if (const char* e = std::getenv("FASTDIA_STAGE2_Q")) st2_q = std::atof(e);  // developer aid; 0 = off

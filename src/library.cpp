@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "fastdia/library.hpp"
 
 #include <algorithm>
@@ -361,6 +362,34 @@ void add_decoys(Library& lib, const FragmentParams& fp) {
   }
 }
 
+namespace {
+// DIA-NN 1.7.12 decoy mutation (src/diann.cpp, MutateAAto; CC BY 4.0) applied to a modified sequence:
+// the 2nd and 2nd-to-last residues are replaced and their modifications dropped (e.g. C(UniMod:4) -> S).
+std::string mutate_modseq(const std::string& s) {
+  static const std::string from = "GAVLIFMPWSCTYHKRQEND", to = "LLLVVLLLLTSSSSLLNDQE";
+  std::vector<std::string> res;  // residue tokens with their modifications
+  for (size_t i = 0; i < s.size();) {
+    std::string t(1, s[i++]);
+    while (i < s.size() && (s[i] == '(' || s[i] == '[')) {
+      const char close = s[i] == '(' ? ')' : ']';
+      const size_t e = s.find(close, i);
+      if (e == std::string::npos) break;
+      t += s.substr(i, e - i + 1); i = e + 1;
+    }
+    res.push_back(t);
+  }
+  const int n = static_cast<int>(res.size());
+  if (n >= 3)
+    for (int p : {1, n - 2}) {
+      const size_t a = from.find(res[p][0]);
+      if (a != std::string::npos) res[p] = std::string(1, to[a]);
+    }
+  std::string out;
+  for (auto& t : res) out += t;
+  return out;
+}
+}  // namespace
+
 int64_t add_predicted_decoys(Library& lib, const Library& dec) {
   auto key = [](const std::string& s, int z) {
     std::string k = s;
@@ -372,12 +401,20 @@ int64_t add_predicted_decoys(Library& lib, const Library& dec) {
   for (int64_t i = 0; i < nt; ++i)
     if (!lib.decoy[i] && lib.pair[i] < 0) free_t.emplace(key(lib.sequence[i], lib.charge[i]), i);
   int64_t paired = 0;
+  std::unordered_multimap<std::string, int64_t> mut_t;
+  if (std::getenv("FASTDIA_MUTATED_DECOYS"))
+    for (int64_t i = 0; i < nt; ++i)
+      if (!lib.decoy[i] && lib.pair[i] < 0) mut_t.emplace(mutate_modseq(lib.sequence[i]) + "/" + std::to_string(lib.charge[i]), i);
   for (int64_t j = 0; j < dec.size(); ++j) {
     if (dec.decoy[j]) continue;
     const int64_t row = lib.size();
     int64_t t = -1;
     const auto it = free_t.find(key(dec.sequence[j], dec.charge[j]));
     if (it != free_t.end()) { t = it->second; free_t.erase(it); ++paired; }
+    else if (!mut_t.empty()) {  // mutated decoys (DIA-NN rule): pair with the target that mutates to this sequence
+      const auto im = mut_t.find(dec.sequence[j] + "/" + std::to_string(dec.charge[j]));
+      if (im != mut_t.end() && lib.pair[im->second] < 0) { t = im->second; mut_t.erase(im); ++paired; }
+    }
     lib.sequence.push_back(dec.sequence[j]);
     lib.charge.push_back(dec.charge[j]);
     lib.mz.push_back(dec.mz[j]);

@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "claimed_sig", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -25,6 +25,10 @@ bool is_classifier_feature(int f) {
   // kDc* exist only for the peaks stage 2 rescores; stage 2 adds them itself
   static const bool pexp = [] { const char* e = std::getenv("FASTDIA_PROT_EXPECT"); return e && std::atoi(e) != 0; }();
   if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
+  static const bool clm = [] { const char* e = std::getenv("FASTDIA_CLAIMED"); return e && std::atoi(e) != 0; }();
+  if (f == kClaimedSig && !clm) return false;
+  static const bool mf = [] { const char* e = std::getenv("FASTDIA_MATCHED"); return e && std::atoi(e) != 0; }();
+  if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
   return f != kMassErrSigned && f != kMs1PpmSigned && f != kDcCorr && f != kDcCount && f != kDcMatched &&
          f != kDcAngle;
 }
@@ -603,6 +607,97 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
     a = e;
   }
   return out;
+}
+
+}  // namespace fastdia
+
+namespace fastdia {
+
+// MS1 + MS2 matched filter (Alex, 2026-12-18). Every channel (top fragments, MS1 M0..M2) is modelled as
+// amplitude x expected share x one Gaussian elution profile (sigma 1 cycle, centred at the apex, best of
+// shifts -1/0/+1) + its own background. Background mean and variance come from 15 cycles each side; a
+// floor of (5% of the candidate's largest point)^2 keeps empty-background channels from dominating. The
+// weighted least-squares amplitude gives the matched-filter statistic T = (sum w a s (x-b))^2 / sum w a^2 s^2,
+// the Gaussian log-likelihood ratio of "profile present" vs "background only".
+void matched_filter_features(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
+                             const ScoringParams& p, Scores& out) {
+  const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
+  const double tol1 = p.ms1_ppm * 1e-6, off1 = p.ms1_ppm_offset * 1e-6;
+  const bool use_ms1 = ms1 && ms1->n_cycles > 0 && q.prec_mz && q.charge;
+  const int H = p.half_width, W = 2 * H + 1, E = 15, WF = W + 2 * E;
+#pragma omp parallel
+  {
+    std::vector<float> buf;
+    std::vector<double> amp, bmean, bvar;
+#pragma omp for schedule(dynamic, 256)
+    for (int64_t k = 0; k < out.n; ++k) {
+      const int64_t i = c.query[k];
+      float* feat = &out.features[k * kNumFeatures];
+      const int64_t fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(p.top_f, q.frag_stop[i] - fs));
+      if (F <= 0) continue;
+      const int NC = F + (use_ms1 ? 3 : 0);
+      buf.assign(static_cast<size_t>(NC) * WF, 0.f);
+      amp.assign(NC, 0.0); bmean.assign(NC, 0.0); bvar.assign(NC, 0.0);
+      const int c0 = c.apex[k] - H - E;
+      double lsum = 0;
+      for (int f = 0; f < F; ++f) {
+        const double mzc = q.frag_mz[fs + f] * (1.0 + off);
+        run.xic(q.window[i], mzc * (1 - tol), mzc * (1 + tol), c0, c0 + WF, &buf[f * WF]);
+        amp[f] = q.frag_int[fs + f]; lsum += amp[f];
+      }
+      for (int f = 0; f < F; ++f) amp[f] /= (lsum > 0 ? lsum : 1.0);
+      if (use_ms1) {
+        const int z = std::max<int>(1, q.charge[i]);
+        const double mz0 = q.prec_mz[i] * (1.0 + off1), r1 = q.prec_mz[i] * z * 0.000555, r2 = 0.5 * r1 * r1;
+        const double tot = 1 + r1 + r2;
+        for (int j = 0; j < 3; ++j) {
+          const double mz = mz0 + j * kC13 / z;
+          ms1->xic(0, mz * (1 - tol1), mz * (1 + tol1), c0, c0 + WF, &buf[(F + j) * WF]);
+        }
+        amp[F] = 1 / tot; amp[F + 1] = r1 / tot; amp[F + 2] = r2 / tot;
+      }
+      // background per channel from the flanks
+      for (int j = 0; j < NC; ++j) {
+        const float* x = &buf[j * WF];
+        double s = 0, s2 = 0; int n = 0;
+        for (int t = 0; t < WF; ++t) if (t < E || t >= E + W) { s += x[t]; s2 += double(x[t]) * x[t]; ++n; }
+        bmean[j] = s / n; bvar[j] = std::max(0.0, s2 / n - bmean[j] * bmean[j]);
+      }
+      double best_t2 = 0, best_t1 = 0, best_a2 = 0, best_a1 = 0, best_coh = 0, best_tot = -1;
+      for (int sh = -1; sh <= 1; ++sh) {
+        double prof[64];
+        for (int t = 0; t < W; ++t) { const double d = t - H - sh; prof[t] = std::exp(-0.5 * d * d); }
+        auto group = [&](int j0, int j1, double& A, double& T, double& coh) {
+          double mx = 0;
+          for (int j = j0; j < j1; ++j) for (int t = 0; t < W; ++t) mx = std::max(mx, double(buf[j * WF + E + t]));
+          const double floor = std::pow(0.05 * mx, 2) + 1.0;
+          double num = 0, den = 0, en = 0;
+          for (int j = j0; j < j1; ++j) {
+            const double w = 1.0 / (bvar[j] + floor);
+            for (int t = 0; t < W; ++t) {
+              const double y = buf[j * WF + E + t] - bmean[j], m = amp[j] * prof[t];
+              num += w * m * y; den += w * m * m; en += w * y * y;
+            }
+          }
+          A = den > 0 ? num / den : 0;
+          T = den > 0 ? (num > 0 ? 1 : -1) * num * num / den : 0;
+          coh = en > 0 ? std::max(0.0, T) / en : 0;
+        };
+        double A2, T2, C2, A1 = 0, T1 = 0, C1;
+        group(0, F, A2, T2, C2);
+        if (use_ms1) group(F, F + 3, A1, T1, C1);
+        const double tot = std::max(0.0, T2) + std::max(0.0, T1);
+        if (tot > best_tot) { best_tot = tot; best_t2 = T2; best_t1 = T1; best_a2 = A2; best_a1 = A1; best_coh = C2; }
+      }
+      auto ssqrt = [](double v) { return static_cast<float>(v >= 0 ? std::sqrt(v) : -std::sqrt(-v)); };
+      feat[kMfMs2] = ssqrt(best_t2);
+      feat[kMfMs1] = ssqrt(best_t1);
+      feat[kMfTotal] = static_cast<float>(std::sqrt(std::max(0.0, best_tot)));
+      feat[kMfCoherence] = static_cast<float>(best_coh);
+      feat[kMfRatio] = static_cast<float>(std::log((std::max(0.0, best_a1) + 1.0) / (std::max(0.0, best_a2) + 1.0)));
+    }
+  }
 }
 
 }  // namespace fastdia

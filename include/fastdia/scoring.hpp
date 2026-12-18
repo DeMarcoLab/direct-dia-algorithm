@@ -78,6 +78,15 @@ enum Feature : int {
   // --- expected protein evidence (Alex, 2026-12-18; experiment, FASTDIA_PROT_EXPECT=1): set by search() ---
   kProtAbundDev,     // log_area minus the area expected from the protein's confident precursors (+ peptide terms)
   kProtGraded,       // log(1 + other target precursors of the protein at q <= 5%, weighted 1 - q/0.05)
+  // --- claimed signal (Alex, 2026-12-18; experiment, FASTDIA_CLAIMED=1): set by search() ---
+  kClaimedSig,       // share (library-weighted) of the fragments with signal that are top fragments of a confident
+                     // target of another precursor pair in the same window, apex within 2 cycles
+  // --- MS1 + MS2 matched filter (Alex, 2026-12-18; experiment, FASTDIA_MATCHED=1): matched_filter_features() ---
+  kMfMs2,            // signed sqrt of the matched-filter statistic of the fragment channels (one Gaussian profile)
+  kMfMs1,            // same for the three MS1 isotope channels (averagine ratios)
+  kMfTotal,          // sqrt of both together (each group has its own amplitude)
+  kMfCoherence,      // share of the fragment channels' weighted energy the profile explains
+  kMfRatio,          // log of fitted MS1 amplitude / fitted MS2 amplitude
   kNumFeatures
 };
 
@@ -112,6 +121,10 @@ struct Scores {
 };
 
 // ms1 may be null or empty (then the MS1 features are 0).
+// FASTDIA_MATCHED experiment: fills kMf* (needs the candidates; ms1 may be null).
+void matched_filter_features(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
+                             const ScoringParams& p, Scores& out);
+
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p);
 

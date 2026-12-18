@@ -494,3 +494,20 @@ Not a default.
 `FASTDIA_SCORE_CACHE=<prefix>` (developer aid) saves candidates and scores per library size
 (`<prefix>.<rows>`, ~3 GB for run 01 on the in-protein library) and reloads them on later runs: run 01 goes
 from 161 s to 110 s with identical output. Delete the files after changing selection or scoring code.
+
+## Four more tests (2026-12-18, run 01, in-protein entrapment, seeds 7 and 11, real 1% FDR)
+
+All opt-in developer switches; none is a default.
+
+| Condition | Real-1% precursors (mean) | Nominal-1% real FDP | Genes | Extra time |
+|---|---|---|---|---|
+| Baseline | 14,755 | 0.94-1.15% | 3,581-3,613 | |
+| `FASTDIA_CLAIMED=1` signal already explained by confident IDs | 14,463 | 1.16% | 3,539-3,664 | ~0 s |
+| `FASTDIA_MATCHED=1` MS1+MS2 matched filter | 14,959 (+1.4%) | 0.97-1.39% | 3,663-3,708 | ~14 s |
+| `FASTDIA_SUBTRACT=1` subtract confident IDs, rescore the rest | 14,639 | 0.95% | 3,549-3,637 | ~45 s |
+| Mutated decoys (DIA-NN 1.7.12 rule) predicted by DIA-NN | 14,556 | 1.81-1.86% | | 0 s |
+
+Mutated decoys: FASTA from `tools/diagnostics/mutate_fasta.py`, predicted by DIA-NN 2.7, imported with
+`FASTDIA_MUTATED_DECOYS=1 fastdia import-lib ... --decoy-lib` (1.63M of 3.62M decoys pair with their target;
+peptides spanning a missed cleavage are mutated at other positions). They are easier than shuffled decoys:
+the nominal 1% runs at ~1.8% real FDR, and at a real 1% they give fewer IDs.
