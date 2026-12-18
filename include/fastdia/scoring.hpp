@@ -75,6 +75,9 @@ enum Feature : int {
   kWinShare,         // share of the window's MS2 signal at the apex carried by the fragments
   kWinShareRank,     // rank of that share among candidates of the window within 2 apex cycles (0.5 if alone)
   kWinShareZ,        // leave-one-out z-score of that share among the same candidates
+  // --- expected protein evidence (Alex, 2026-12-18; experiment, FASTDIA_PROT_EXPECT=1): set by search() ---
+  kProtAbundDev,     // log_area minus the area expected from the protein's confident precursors (+ peptide terms)
+  kProtGraded,       // log(1 + other target precursors of the protein at q <= 5%, weighted 1 - q/0.05)
   kNumFeatures
 };
 

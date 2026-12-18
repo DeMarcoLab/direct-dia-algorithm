@@ -479,3 +479,18 @@ precursors at a real 1% FDR (in-protein entrapment, 3 runs x 2 seeds), about 70-
 ~480 s for DIA-NN (4 threads). Open leads, none tested in the engine: DIA-NN-style classifier training on all
 targets vs decoys (offline 12,913 at 1.21% FDP vs the engine's 13,431 at 1.07%), the full human FASTA, cheaper
 protein-evidence pass.
+
+## Expected protein evidence, and a score cache (2026-12-18)
+
+Alex's idea: once a protein is known to be present, a peak for one of its other peptides should be easier to
+accept, all the more if it has the intensity the protein would lead us to expect. `FASTDIA_PROT_EXPECT=1`
+(opt-in) adds two classifier scores after the first classification: `prot_abund_dev` (peak area minus the
+protein's abundance, the median residual of its confident precursors after a per-run least-squares fit of
+area on charge, length and m/z) and `prot_graded` (other precursors of the protein at q <= 5%, weighted
+1 - q/0.05). Decoys use their target's protein, as for `prot_evidence`. Run 01, in-protein entrapment,
+seeds 7 and 11, real 1% FDR: 14,885 vs 14,615 without (+1.8%, inside seed noise); genes 3,558 vs 3,576.
+Not a default.
+
+`FASTDIA_SCORE_CACHE=<prefix>` (developer aid) saves candidates and scores per library size
+(`<prefix>.<rows>`, ~3 GB for run 01 on the in-protein library) and reloads them on later runs: run 01 goes
+from 161 s to 110 s with identical output. Delete the files after changing selection or scoring code.

@@ -203,11 +203,58 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
 
   RunResult r;
   auto t = std::chrono::steady_clock::now();
-  r.candidates = select_candidates(run.ms2, q, sp);
-  if (times) times->selection += seconds_since(t);
-  t = std::chrono::steady_clock::now();
-  r.scores = score_candidates(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc);
-  if (times) times->scoring += seconds_since(t);
+  // Developer aid (Alex, 2026-12-18): FASTDIA_SCORE_CACHE=<file> saves the candidates and their scores
+  // after the first run and loads them on later runs, so classifier experiments skip selection and
+  // scoring. The file is only reused if the library size and feature count match; delete it after
+  // changing selection or scoring code.
+  // One file per library size, so the calibration rounds (smaller libraries) are cached too.
+  const char* cache_env = std::getenv("FASTDIA_SCORE_CACHE");
+  const std::string cache_s = cache_env ? std::string(cache_env) + "." + std::to_string(lib.size()) : std::string();
+  const char* cache = cache_env ? cache_s.c_str() : nullptr;
+  bool loaded = false;
+  if (cache) {
+    if (std::FILE* fh = std::fopen(cache, "rb")) {
+      int64_t hdr[4] = {};
+      if (std::fread(hdr, sizeof(int64_t), 4, fh) == 4 && hdr[0] == 0x46444332 && hdr[1] == lib.size() &&
+          hdr[2] == kNumFeatures && hdr[3] == sp.top_f) {
+        int64_t n = 0;
+        bool ok = std::fread(&n, sizeof n, 1, fh) == 1;
+        auto rd = [&](auto& v, size_t) {  // each array is stored as its length, then its values
+          int64_t m = 0; if (ok) ok = std::fread(&m, sizeof m, 1, fh) == 1 && m >= 0;
+          v.resize(ok ? static_cast<size_t>(m) : 0);
+          if (ok && m) ok = std::fread(v.data(), sizeof(v[0]), static_cast<size_t>(m), fh) == static_cast<size_t>(m); };
+        rd(r.candidates.query, n); rd(r.candidates.apex, n); rd(r.candidates.score, n); rd(r.candidates.rank, n);
+        r.scores.n = n;
+        rd(r.scores.features, static_cast<size_t>(n) * kNumFeatures);
+        rd(r.scores.frag_area, static_cast<size_t>(n) * sp.top_f);
+        rd(r.scores.apex3, static_cast<size_t>(n) * sp.top_f);
+        loaded = ok;
+        std::fprintf(stderr, "  score cache %s: %s (%lld candidates)\n", cache, ok ? "loaded" : "unreadable", (long long)n);
+      }
+      std::fclose(fh);
+    }
+  }
+  if (!loaded) {
+    r.candidates = select_candidates(run.ms2, q, sp);
+    if (times) times->selection += seconds_since(t);
+    t = std::chrono::steady_clock::now();
+    r.scores = score_candidates(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc);
+    if (times) times->scoring += seconds_since(t);
+    if (cache) {
+      if (std::FILE* fh = std::fopen(cache, "wb")) {
+        const int64_t hdr[5] = {0x46444332, lib.size(), kNumFeatures, sp.top_f, r.scores.n};
+        bool ok = std::fwrite(hdr, sizeof(int64_t), 5, fh) == 5;
+        auto wr = [&](const auto& v) {
+          const int64_t m = static_cast<int64_t>(v.size()); if (ok) ok = std::fwrite(&m, sizeof m, 1, fh) == 1;
+          if (ok && m) ok = std::fwrite(v.data(), sizeof(v[0]), v.size(), fh) == v.size(); };
+        wr(r.candidates.query); wr(r.candidates.apex); wr(r.candidates.score); wr(r.candidates.rank);
+        wr(r.scores.features); wr(r.scores.frag_area); wr(r.scores.apex3);
+        std::fclose(fh);
+        std::fprintf(stderr, "  score cache %s: %s\n", cache, ok ? "saved" : "write failed");
+        if (!ok) std::remove(cache);
+      }
+    }
+  } else if (times) times->scoring += seconds_since(t);
   t = std::chrono::steady_clock::now();
   FdrParams fp = p.fdr;
   // developer aids for experiments (docs/scores.md)
@@ -263,6 +310,72 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       for (int64_t a = lib.prot_start[pr]; a < lib.prot_stop[pr]; ++a) m = std::max(m, cnt[lib.prot_ids[a]]);
       if (t >= 0 && f.qvalue[t] <= 0.01f) m -= 1;  // leave the target itself out (for its decoy too)
       r.scores.features[k * kNumFeatures + kProtEvidence] = std::log1p(static_cast<float>(std::max(0, m)));
+    }
+    const char* pxe = std::getenv("FASTDIA_PROT_EXPECT");
+    if (pxe && std::atoi(pxe) != 0) {
+      // Expected protein evidence (Alex, 2026-12-18): from the confident targets, fit
+      // log_area ~ peptide terms (charge, length, m/z) by least squares; a protein's abundance is the
+      // median residual of its confident precursors. A peak's deviation from protein abundance + its
+      // peptide terms says whether it looks like a peptide this protein should show at this intensity.
+      // Decoys use their target's protein (and the target's peptide terms), as for kProtEvidence.
+      auto plen = [&](int64_t i) { int n = 0; for (char ch : lib.sequence[i]) n += (ch >= 'A' && ch <= 'Z'); return n; };
+      auto terms = [&](int64_t i, double* x) {
+        x[0] = 1; x[1] = lib.charge[i] == 2; x[2] = lib.charge[i] >= 3; x[3] = plen(i) / 10.0; x[4] = lib.mz[i] / 1000.0; };
+      constexpr int P = 5;
+      double A[P][P] = {}, b[P] = {};
+      std::vector<int64_t> conf;
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (!lib.decoy[i] && f.best[i] >= 0 && f.qvalue[i] <= 0.01f) {
+          conf.push_back(i);
+          double x[P]; terms(i, x); const double y = r.scores.at(f.best[i], kLogArea);
+          for (int u = 0; u < P; ++u) { b[u] += x[u] * y; for (int v = 0; v < P; ++v) A[u][v] += x[u] * x[v]; }
+        }
+      double beta[P] = {};
+      {  // Gauss-Jordan with a small ridge
+        double M[P][P + 1];
+        for (int u = 0; u < P; ++u) { for (int v = 0; v < P; ++v) M[u][v] = A[u][v] + (u == v ? 1e-6 : 0); M[u][P] = b[u]; }
+        for (int c = 0; c < P; ++c) {
+          int piv = c; for (int u = c + 1; u < P; ++u) if (std::fabs(M[u][c]) > std::fabs(M[piv][c])) piv = u;
+          for (int v = 0; v <= P; ++v) std::swap(M[c][v], M[piv][v]);
+          const double d = M[c][c]; if (std::fabs(d) < 1e-12) continue;
+          for (int v = 0; v <= P; ++v) M[c][v] /= d;
+          for (int u = 0; u < P; ++u) if (u != c) { const double g = M[u][c]; for (int v = 0; v <= P; ++v) M[u][v] -= g * M[c][v]; }
+        }
+        for (int u = 0; u < P; ++u) beta[u] = M[u][P];
+      }
+      auto pred = [&](int64_t i) { double x[P]; terms(i, x); double y = 0; for (int u = 0; u < P; ++u) y += beta[u] * x[u]; return y; };
+      const size_t NP = lib.protein_names.size();
+      std::vector<std::vector<float>> res(NP);
+      for (int64_t i : conf) {
+        const float e = static_cast<float>(r.scores.at(f.best[i], kLogArea) - pred(i));
+        for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a) res[lib.prot_ids[a]].push_back(e);
+      }
+      std::vector<float> pab(NP, std::numeric_limits<float>::quiet_NaN());
+      for (size_t a = 0; a < NP; ++a) if (!res[a].empty()) {
+        auto& v = res[a]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); pab[a] = v[v.size() / 2]; }
+      std::vector<float> grad(NP, 0.f);
+      for (int64_t i = 0; i < lib.size(); ++i)
+        if (!lib.decoy[i] && f.best[i] >= 0 && f.qvalue[i] <= 0.05f)
+          for (int64_t a = lib.prot_start[i]; a < lib.prot_stop[i]; ++a) grad[lib.prot_ids[a]] += 1.f - f.qvalue[i] / 0.05f;
+      for (int64_t k = 0; k < r.scores.n; ++k) {
+        const int64_t i = r.candidates.query[k];
+        const int64_t t = target_of(i);
+        const int64_t pr = t >= 0 ? t : i;
+        // abundance from the protein with most confident precursors; leave the target itself out
+        float best_ab = std::numeric_limits<float>::quiet_NaN(); size_t best_n = 0; float g = 0.f;
+        const bool self_conf = t >= 0 && !lib.decoy[t] && f.best[t] >= 0 && f.qvalue[t] <= 0.01f;
+        const float self_g = (t >= 0 && f.best[t] >= 0 && f.qvalue[t] <= 0.05f) ? 1.f - f.qvalue[t] / 0.05f : 0.f;
+        for (int64_t a = lib.prot_start[pr]; a < lib.prot_stop[pr]; ++a) {
+          const uint32_t pa = lib.prot_ids[a];
+          const size_t n = res[pa].size() - (self_conf ? 1 : 0);
+          if (n > best_n && !std::isnan(pab[pa])) { best_n = n; best_ab = pab[pa]; }
+          g = std::max(g, grad[pa] - self_g);
+        }
+        float dev = 0.f;
+        if (best_n > 0) dev = std::clamp(static_cast<float>(r.scores.at(k, kLogArea) - pred(pr) - best_ab), -8.f, 8.f);
+        r.scores.features[k * kNumFeatures + kProtAbundDev] = dev;
+        r.scores.features[k * kNumFeatures + kProtGraded] = std::log1p(std::max(0.f, g));
+      }
     }
     if (std::getenv("FASTDIA_TIMING")) {
       int64_t nd = 0, unp = 0;

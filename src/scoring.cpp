@@ -17,12 +17,14 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
 bool is_classifier_feature(int f) {
   // kDc* exist only for the peaks stage 2 rescores; stage 2 adds them itself
+  static const bool pexp = [] { const char* e = std::getenv("FASTDIA_PROT_EXPECT"); return e && std::atoi(e) != 0; }();
+  if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
   return f != kMassErrSigned && f != kMs1PpmSigned && f != kDcCorr && f != kDcCount && f != kDcMatched &&
          f != kDcAngle;
 }
