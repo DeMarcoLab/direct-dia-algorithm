@@ -308,11 +308,13 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (const char* e = std::getenv("FASTDIA_NN_TRAIN_Q")) fp.nn_train_q = std::atof(e);
   std::vector<int64_t> trace_best_pre;  // FASTDIA_DUMP_TRACE: stage-1 winner and q before competition
   std::vector<float> trace_q_pre, trace_score_pre;
+  CompetitionParams comp = p.competition;
+  if (const char* e = std::getenv("FASTDIA_COMP_APEX")) comp.max_apex_dist = std::atoi(e);  // developer aid
   auto classify_and_compete = [&]() {
     FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
     trace_best_pre = f.best; trace_q_pre = f.qvalue; trace_score_pre = f.cand_score;
-    if (p.competition.enabled) {
-      r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
+    if (comp.enabled) {
+      r.n_competed = compete(lib, qa, r.candidates, comp, sc.top_f, f.best, f.cand_score, f.qvalue);
       // q-values again over the precursors that kept a peak group
       std::vector<float> s2;
       std::vector<uint8_t> d2;
@@ -669,6 +671,17 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
                    trace_post_q[i], int(trace_stage2[i]), bf >= 0 ? run.rt_of_cycle(r.candidates.apex[bf]) : -1.0, f.qvalue[i]);
     }
     std::fclose(o);
+    // <dump>.feat: float32, one row per line of the TSV above (same order), kNumFeatures scores of the
+    // stage-1 winner before competition (zeros if none)
+    std::FILE* b = std::fopen((std::string(dump) + ".feat").c_str(), "wb");
+    std::vector<float> row(kNumFeatures);
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (cand_of[i].empty()) continue;
+      const int64_t b0 = trace_best_pre.empty() ? -1 : trace_best_pre[i];
+      for (int a = 0; a < kNumFeatures; ++a) row[a] = b0 >= 0 ? r.scores.at(b0, a) : 0.f;
+      std::fwrite(row.data(), sizeof(float), row.size(), b);
+    }
+    std::fclose(b);
   }
   if (const char* dump = std::getenv("FASTDIA_DUMP_RICH")) {  // developer aid (2026-12-18): network study
     // Per precursor (best peak), rows with q <= 0.5 plus a 10% hash sample of the rest: float32 matrix
