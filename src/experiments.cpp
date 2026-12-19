@@ -169,6 +169,52 @@ void expected_protein_features(const Library& lib, const FdrResult& f, const std
   }
 }
 
+// ---------------------------------------------------------------- MS2/MS1 ratio vs expected
+void ratio_dev_features(const Library& lib, const Queries& q, const FdrResult& f, const Candidates& c, Scores& s) {
+  constexpr int P = 6;
+  auto terms = [&](int64_t i, double* x) {
+    int len = 0;
+    for (char ch : lib.sequence[i]) len += (ch >= 'A' && ch <= 'Z') || ch == 'm';
+    x[0] = 1; x[1] = lib.charge[i] == 2; x[2] = lib.charge[i] >= 3; x[3] = len / 10.0; x[4] = lib.mz[i] / 1000.0;
+    x[5] = static_cast<double>(q.frag_stop[i] - q.frag_start[i]) / 12.0;
+  };
+  auto ratio = [&](int64_t k) { return static_cast<double>(s.at(k, kLogArea)) - s.at(k, kMs1LogInt); };
+  double A[P][P] = {}, b[P] = {};
+  int64_t n = 0;
+  for (int64_t i = 0; i < lib.size(); ++i) {
+    const int64_t k = f.best[i];
+    if (lib.decoy[i] || k < 0 || f.qvalue[i] > 0.01f || s.at(k, kMs1LogInt) <= 0) continue;
+    double x[P]; terms(i, x);
+    const double y = ratio(k);
+    for (int u = 0; u < P; ++u) { b[u] += x[u] * y; for (int v = 0; v < P; ++v) A[u][v] += x[u] * x[v]; }
+    ++n;
+  }
+  double beta[P] = {};
+  if (n >= 50) {  // Gauss-Jordan with a small ridge
+    double M[P][P + 1];
+    for (int u = 0; u < P; ++u) { for (int v = 0; v < P; ++v) M[u][v] = A[u][v] + (u == v ? 1e-6 * n : 0); M[u][P] = b[u]; }
+    for (int col = 0; col < P; ++col) {
+      int piv = col; for (int u = col + 1; u < P; ++u) if (std::fabs(M[u][col]) > std::fabs(M[piv][col])) piv = u;
+      for (int v = 0; v <= P; ++v) std::swap(M[col][v], M[piv][v]);
+      const double d = M[col][col]; if (std::fabs(d) < 1e-12) continue;
+      for (int v = 0; v <= P; ++v) M[col][v] /= d;
+      for (int u = 0; u < P; ++u) if (u != col) { const double g = M[u][col]; for (int v = 0; v <= P; ++v) M[u][v] -= g * M[col][v]; }
+    }
+    for (int u = 0; u < P; ++u) beta[u] = M[u][P];
+  }
+#pragma omp parallel for schedule(static)
+  for (int64_t k = 0; k < s.n; ++k) {
+    float dev = 0.f;
+    if (n >= 50 && s.at(k, kMs1LogInt) > 0) {
+      double x[P]; terms(c.query[k], x);
+      double e = 0; for (int u = 0; u < P; ++u) e += beta[u] * x[u];
+      dev = std::clamp(static_cast<float>(ratio(k) - e), -8.f, 8.f);
+    }
+    s.features[k * kNumFeatures + kRatioDev] = dev;
+    s.features[k * kNumFeatures + kRatioAbsDev] = std::fabs(dev);
+  }
+}
+
 // ---------------------------------------------------------------- dumps
 // One row per target precursor with candidates: its candidate apexes and stage-1 scores, the stage-1
 // winner and q before competition (after protein evidence), the q after competition (1 if competition

@@ -86,6 +86,9 @@ enum Feature : int {
   kLadderPairs,      // fragments with signal whose next ion of the same series and charge also has signal
   kLadderFrac,       // the same / the number of such adjacent pairs among the library fragments scored
   kLadderRun,        // longest run of consecutive ions with signal in one series
+  // --- MS2/MS1 ratio vs expected (Alex, 2026-12-19; experiment, FASTDIA_RATIO_DEV=1): set by search() ---
+  kRatioDev,         // log(MS2 area / MS1 M0) minus its value predicted from charge, length, m/z, library size
+  kRatioAbsDev,      // |kRatioDev| (0 when the peak has no MS1 signal)
   kNumFeatures
 };
 

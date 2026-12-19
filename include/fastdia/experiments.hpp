@@ -33,6 +33,11 @@ void ladder_features(const Library& lib, const Queries& q, const Candidates& c, 
 void expected_protein_features(const Library& lib, const FdrResult& f, const std::vector<int64_t>& target,
                                const Candidates& c, Scores& s);
 
+// FASTDIA_RATIO_DEV (Alex, 2026-12-19): MS2/MS1 ratio against the ratio expected for the peptide,
+// fitted on the confident targets of the first classification. Fills kRatioDev, kRatioAbsDev; decoys
+// use their own peptide terms.
+void ratio_dev_features(const Library& lib, const Queries& q, const FdrResult& f, const Candidates& c, Scores& s);
+
 // FASTDIA_DUMP_TRACE (2026-12-19): where IDs drop out between stage 1, competition and stage 2.
 struct SearchTrace {
   std::vector<int64_t> best_pre;   // stage-1 winner before competition (after protein evidence)

@@ -17,14 +17,16 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
 bool is_classifier_feature(int f) {
   // experiments (docs/scores.md): their features are classifier inputs only when switched on
   auto on = [](const char* name) { const char* e = std::getenv(name); return e && std::atoi(e) != 0; };
-  static const bool pexp = on("FASTDIA_PROT_EXPECT"), mf = on("FASTDIA_MATCHED"), lad = on("FASTDIA_LADDER");
+  static const bool pexp = on("FASTDIA_PROT_EXPECT"), mf = on("FASTDIA_MATCHED"), lad = on("FASTDIA_LADDER"),
+                    rdev = on("FASTDIA_RATIO_DEV");
+  if ((f == kRatioDev || f == kRatioAbsDev) && !rdev) return false;
   if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
   if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
   if (f >= kLadderPairs && f <= kLadderRun && !lad) return false;
