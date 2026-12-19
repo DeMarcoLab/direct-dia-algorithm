@@ -127,77 +127,111 @@ std::vector<double> decode_array(const std::string& s, size_t a, size_t b, size_
 
 }  // namespace
 
+namespace {
+
+struct ParsedSpectrum {
+  int level = 0;  // 0: skipped (not MS1/MS2)
+  double rt = 0, lo = 0, hi = 0;
+  std::vector<float> mz, in;
+};
+
+// One <spectrum> element, [a, b) in s.
+ParsedSpectrum parse_spectrum(const std::string& s, size_t a, size_t b) {
+  ParsedSpectrum sp;
+  const size_t tag_end = s.find('>', a);
+  const size_t expected = static_cast<size_t>(std::atoll(attr(s, a, tag_end, "defaultArrayLength").c_str()));
+  // spectrum-level params (before the first binaryDataArrayList / precursorList)
+  const size_t first_array = s.find("<binaryDataArrayList", a);
+  const auto cv = cv_params(s, a, std::min(b, first_array));
+  const CvParam* lvl = find_cv(cv, "MS:1000511");
+  const int level = lvl ? std::atoi(lvl->value.c_str()) : 0;
+  if (level != 1 && level != 2) return sp;
+  if (find_cv(cv, "MS:1000128"))
+    throw std::runtime_error("mzML has profile spectra; convert with peak picking (msconvert --filter \"peakPicking vendor msLevel=1-\")");
+  const CvParam* st = find_cv(cv, "MS:1000016");
+  if (!st) throw std::runtime_error("mzML spectrum without scan start time");
+  sp.rt = std::atof(st->value.c_str());
+  if (st->unit == "second") sp.rt /= 60.0;  // otherwise minutes
+  if (level == 2) {
+    const size_t iw = s.find("<isolationWindow", a);
+    if (iw == std::string::npos || iw > b) throw std::runtime_error("mzML MS2 spectrum without isolation window");
+    const size_t iwe = s.find("</isolationWindow>", iw);
+    const auto icv = cv_params(s, iw, iwe);
+    const CvParam* t = find_cv(icv, "MS:1000827");
+    const CvParam* l = find_cv(icv, "MS:1000828");
+    const CvParam* u = find_cv(icv, "MS:1000829");
+    if (!t) throw std::runtime_error("mzML isolation window without target m/z");
+    const double target = std::atof(t->value.c_str());
+    sp.lo = target - (l ? std::atof(l->value.c_str()) : 0.0);
+    sp.hi = target + (u ? std::atof(u->value.c_str()) : 0.0);
+  }
+  std::vector<double> mzs, ints;
+  for (size_t p = s.find("<binaryDataArray ", a); p != std::string::npos && p < b;
+       p = s.find("<binaryDataArray ", p + 16)) {
+    const size_t pe = s.find("</binaryDataArray>", p);
+    const auto acv = cv_params(s, p, s.find("<binary", p + 16));
+    if (find_cv(acv, "MS:1000514")) mzs = decode_array(s, p, pe, expected);
+    else if (find_cv(acv, "MS:1000515")) ints = decode_array(s, p, pe, expected);
+  }
+  if (mzs.size() != ints.size()) throw std::runtime_error("mzML: m/z and intensity arrays differ in length");
+  // mzML stores 64-bit values; the index keeps 32-bit floats (enough for ppm-level m/z).
+  sp.mz.assign(mzs.begin(), mzs.end());
+  sp.in.assign(ints.begin(), ints.end());
+  sp.level = level;
+  return sp;
+}
+
+}  // namespace
+
+// Spectra are located in one pass, then decoded in parallel (base64 + zlib dominate), in blocks
+// so memory stays bounded, and added to the run in file order.
 RawRun parse_mzml(const std::string& s, const std::string& name) {
   RawRun run;
   run.name = name;
-  size_t pos = 0;
-  std::vector<float> mz, in;
-  while (true) {
+  std::vector<std::pair<size_t, size_t>> spans;
+  for (size_t pos = 0;;) {
     const size_t a = s.find("<spectrum ", pos);
     if (a == std::string::npos) break;
     const size_t b = s.find("</spectrum>", a);
     if (b == std::string::npos) throw std::runtime_error("mzML: unterminated <spectrum>");
+    spans.emplace_back(a, b);
     pos = b + 11;
-    const size_t tag_end = s.find('>', a);
-    const size_t expected = static_cast<size_t>(std::atoll(attr(s, a, tag_end, "defaultArrayLength").c_str()));
-
-    // spectrum-level params (before the first binaryDataArrayList / precursorList)
-    const size_t first_array = s.find("<binaryDataArrayList", a);
-    const auto cv = cv_params(s, a, std::min(b, first_array));
-    const CvParam* lvl = find_cv(cv, "MS:1000511");
-    const int level = lvl ? std::atoi(lvl->value.c_str()) : 0;
-    if (level != 1 && level != 2) continue;
-    if (find_cv(cv, "MS:1000128"))
-      throw std::runtime_error("mzML has profile spectra; convert with peak picking (msconvert --filter \"peakPicking vendor msLevel=1-\")");
-    const CvParam* st = find_cv(cv, "MS:1000016");
-    if (!st) throw std::runtime_error("mzML spectrum without scan start time");
-    double rt = std::atof(st->value.c_str());
-    if (st->unit == "second") rt /= 60.0;  // otherwise minutes
-    double lo = 0, hi = 0;
-    if (level == 2) {
-      const size_t iw = s.find("<isolationWindow", a);
-      if (iw == std::string::npos || iw > b) throw std::runtime_error("mzML MS2 spectrum without isolation window");
-      const size_t iwe = s.find("</isolationWindow>", iw);
-      const auto icv = cv_params(s, iw, iwe);
-      const CvParam* t = find_cv(icv, "MS:1000827");
-      const CvParam* l = find_cv(icv, "MS:1000828");
-      const CvParam* u = find_cv(icv, "MS:1000829");
-      if (!t) throw std::runtime_error("mzML isolation window without target m/z");
-      const double target = std::atof(t->value.c_str());
-      lo = target - (l ? std::atof(l->value.c_str()) : 0.0);
-      hi = target + (u ? std::atof(u->value.c_str()) : 0.0);
+  }
+  const int64_t n = static_cast<int64_t>(spans.size()), block = 4096;
+  std::vector<ParsedSpectrum> parsed;
+  for (int64_t s0 = 0; s0 < n; s0 += block) {
+    const int64_t s1 = std::min(n, s0 + block);
+    parsed.assign(s1 - s0, ParsedSpectrum{});
+    std::string error;
+#pragma omp parallel for schedule(dynamic, 16)
+    for (int64_t k = s0; k < s1; ++k) {
+      try {
+        parsed[k - s0] = parse_spectrum(s, spans[k].first, spans[k].second);
+      } catch (const std::exception& e) {
+#pragma omp critical(mzml_error)
+        if (error.empty()) error = e.what();
+      }
     }
-    std::vector<double> mzs, ints;
-    for (size_t p = s.find("<binaryDataArray ", a); p != std::string::npos && p < b;
-         p = s.find("<binaryDataArray ", p + 16)) {
-      const size_t pe = s.find("</binaryDataArray>", p);
-      const auto acv = cv_params(s, p, s.find("<binary", p + 16));
-      if (find_cv(acv, "MS:1000514")) mzs = decode_array(s, p, pe, expected);
-      else if (find_cv(acv, "MS:1000515")) ints = decode_array(s, p, pe, expected);
-    }
-    if (mzs.size() != ints.size()) throw std::runtime_error("mzML: m/z and intensity arrays differ in length");
-    // mzML stores 64-bit values; the index keeps 32-bit floats (enough for ppm-level m/z).
-    mz.resize(mzs.size());
-    in.resize(ints.size());
-    for (size_t i = 0; i < mzs.size(); ++i) mz[i] = static_cast<float>(mzs[i]);
-    for (size_t i = 0; i < ints.size(); ++i) in[i] = static_cast<float>(ints[i]);
-    run.add_spectrum(level, rt, lo, hi, mz, in);
+    if (!error.empty()) throw std::runtime_error(error);
+    for (auto& sp : parsed)
+      if (sp.level) run.add_spectrum(sp.level, sp.rt, sp.lo, sp.hi, sp.mz, sp.in);
   }
   if (run.n_spectra() == 0) throw std::runtime_error("no MS1/MS2 spectra found in " + name);
   return run;
 }
 
 RawRun read_mzml(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) throw std::runtime_error("cannot open " + path);
-  std::stringstream ss;
-  ss << f.rdbuf();
+  std::string data(static_cast<size_t>(f.tellg()), '\0');
+  f.seekg(0);
+  if (!f.read(&data[0], static_cast<std::streamsize>(data.size()))) throw std::runtime_error("cannot read " + path);
   std::string name = path;
   const size_t slash = name.find_last_of("/\\");
   if (slash != std::string::npos) name = name.substr(slash + 1);
   const size_t dot = name.rfind(".mzML");
   if (dot != std::string::npos) name = name.substr(0, dot);
-  return parse_mzml(ss.str(), name);
+  return parse_mzml(data, name);
 }
 
 // ---------------------------------------------------------------- writing
