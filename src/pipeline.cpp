@@ -232,6 +232,62 @@ void protein_evidence(const Library& lib, const FdrResult& f, const std::vector<
   }
 }
 
+// Cascade (experiment, FASTDIA_CASCADE=1; Alex, 2026-12-19): after stage 2, the targets at q <= 1%
+// are accepted, their paired decoys leave the competition (picked target-decoy: the pair is decided),
+// and the decoys that scored above the accepted set's lowest score stay where they are, so they are
+// still counted. The trees are then refitted on the remaining stage-2 peaks only, which rank below the
+// accepted set; q-values are recomputed over the whole ranking (decoys / targets above each score).
+void stage2_cascade(const Library& lib, const std::vector<int64_t>& rows, const std::vector<int64_t>& rcand,
+                    const std::vector<float>& X, const std::vector<uint8_t>& y, const std::vector<int>& fold, int D,
+                    float hi, FdrResult& f) {
+  const float acc_q = 0.01f;
+  float cut = std::numeric_limits<float>::infinity();  // lowest score of an accepted target
+  std::vector<uint8_t> accepted(lib.size(), 0);
+  for (int64_t i = 0; i < lib.size(); ++i)
+    if (!lib.decoy[i] && f.best[i] >= 0 && f.qvalue[i] <= acc_q) {
+      accepted[i] = 1;
+      cut = std::min(cut, f.cand_score[f.best[i]]);
+    }
+  std::vector<size_t> rest;  // stage-2 rows that are refitted
+  for (size_t k = 0; k < rows.size(); ++k) {
+    const int64_t i = rows[k];
+    if (accepted[i]) continue;
+    if (lib.decoy[i] && lib.pair[i] >= 0 && accepted[lib.pair[i]]) {
+      f.best[i] = -1;  // decided pair: the target won
+      continue;
+    }
+    if (lib.decoy[i] && f.cand_score[rcand[k]] >= cut) continue;  // counted with the accepted set
+    rest.push_back(k);
+  }
+  const int64_t m = static_cast<int64_t>(rest.size());
+  int64_t npos = 0;
+  std::vector<float> X2(static_cast<size_t>(m) * D);
+  std::vector<uint8_t> y2(m);
+  std::vector<int> fold2(m);
+  for (int64_t u = 0; u < m; ++u) {
+    const size_t k = rest[u];
+    std::copy(X.begin() + k * D, X.begin() + (k + 1) * D, X2.begin() + u * D);
+    y2[u] = y[k]; fold2[u] = fold[k]; npos += y[k];
+  }
+  if (npos < 200 || m - npos < 50) { requalify(lib, f); return; }
+  const auto pred = gbt_cross_predict(X2, y2, fold2, m, D, 5, GbtParams{});
+  // rescored rows go between the stage-1 scores (<= hi) and the accepted set (>= cut)
+  double lo = std::numeric_limits<double>::infinity(), top = -lo;
+  for (double v : pred) { lo = std::min(lo, v); top = std::max(top, v); }
+  const double span = std::max(1e-9, top - lo), room = 0.999 * (static_cast<double>(cut) - hi - 1.0);
+  for (int64_t u = 0; u < m; ++u)
+    f.cand_score[rcand[rest[u]]] = static_cast<float>(hi + 1.0 + room * (pred[u] - lo) / span);
+  int64_t before = 0;
+  for (int64_t i = 0; i < lib.size(); ++i) before += accepted[i];
+  requalify(lib, f);
+  if (std::getenv("FASTDIA_TIMING")) {
+    int64_t after = 0;
+    for (int64_t i = 0; i < lib.size(); ++i) after += !lib.decoy[i] && f.qvalue[i] <= acc_q;
+    std::fprintf(stderr, "  cascade: %lld accepted, %lld rows refitted, %lld targets at 1%% after\n",
+                 (long long)before, (long long)m, (long long)after);
+  }
+}
+
 // Stage 2 (Alex, 2026-12-17: accept low scores first, clean up later): the best peaks of targets and
 // decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold cross-validated
 // by target/decoy pair, with the stage-1 score as one input. They rank above all other peaks; q-values
@@ -288,6 +344,7 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   for (size_t k = 0; k < rows.size(); ++k)  // shift above every stage-1 score
     f.cand_score[rcand[k]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
   requalify(lib, f);
+  if (env_flag("FASTDIA_CASCADE")) stage2_cascade(lib, rows, rcand, X, y, fold, D, hi, f);
 }
 
 }  // namespace
