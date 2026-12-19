@@ -106,6 +106,19 @@ const char* feature_name(int f);
 // features whose switch is off.
 bool is_classifier_feature(int f);
 
+// Which optional score groups feed the classifier. search() sets this from SearchParams (and the
+// FASTDIA_* env overrides) before classifying. Defaults = the 2026-12-19 defaults (docs/scores.md).
+struct FeatureSwitches {
+  bool protein_expectation = true;  // kProtAbundDev, kProtGraded
+  bool matched_filter = true;       // kMf*
+  bool ladder = true;               // kLadder*
+  bool ratio_dev = true;            // kRatioDev, kRatioAbsDev
+  bool width = false;               // kWidth* (experiment, FASTDIA_WIDTH)
+  bool s1_ref = false;              // kRefCorr, kCappedAngle (experiment, FASTDIA_S1_REF)
+};
+void set_feature_switches(const FeatureSwitches& s);
+const FeatureSwitches& feature_switches();
+
 struct Scores;
 // Fills kDetFaint*, kClaimRarity, kScanLogCands, kWinShare* for every candidate (needs all candidates).
 void detection_features(const RunIndex& run, const Queries& q, const Candidates& c, const struct ScoringParams& p,

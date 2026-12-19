@@ -77,7 +77,10 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
-  double stage2_q = 0.3;         // boosted-tree rescoring of best peaks to this q (0 = off)
+  double stage2_q = 0.5;         // boosted-tree rescoring of best peaks to this q (0 = off);
+                                 // 0.3 until 2026-12-19, 0.5 is part of the joint +11% (docs/scores.md)
+  FeatureSwitches features;      // optional score groups (--no-protein-expectation, --no-matched-filter,
+                                 // --no-ladder, --no-ratio-dev); FASTDIA_* env vars override
   bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
   bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence);
                                  // +6% at a real 1% FDR on in-protein entrapment (docs/scores.md)

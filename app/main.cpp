@@ -83,8 +83,14 @@ search / bench options:
   --no-protein-evidence skip the classification with the protein-evidence score (confident
                         precursors of the same protein, like DIA-NN's default q-value refinement):
                         ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
-  --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.3
+  --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.5
                         (~13% fewer IDs, docs/scores.md).
+  --no-protein-expectation  skip the expected-protein-intensity scores
+  --no-matched-filter       skip the MS1+MS2 matched-filter scores
+  --no-ladder               skip the b/y ladder-continuity scores
+  --no-ratio-dev            skip the MS2/MS1 ratio against its expected value
+                        Together these four and the stage-2 q 0.5 give +10-14% IDs at a real 1% FDR,
+                        ~30% more search time (docs/scores.md).
   --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
   --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2 (~4% fewer IDs)
 )";
@@ -105,7 +111,8 @@ Args parse_args(int argc, char** argv, int from) {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
-      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features"};
+      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
+      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -149,6 +156,10 @@ SearchParams search_params(const Args& a) {
   if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
   sp.scoring.detection = get(a, "no-detection-features", "0") == "0";
   sp.ext_features = get(a, "no-ext-features", "0") == "0";
+  sp.features.protein_expectation = get(a, "no-protein-expectation", "0") == "0";
+  sp.features.matched_filter = get(a, "no-matched-filter", "0") == "0";
+  sp.features.ladder = get(a, "no-ladder", "0") == "0";
+  sp.features.ratio_dev = get(a, "no-ratio-dev", "0") == "0";
   return sp;
 }
 

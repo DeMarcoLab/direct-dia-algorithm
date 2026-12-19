@@ -321,7 +321,11 @@ precursors at 1 % FDR.
 | `--second-pass` | off | refit RT and mass on all IDs and search again (~7% more IDs, ~1.7x the time) |
 | `--no-deconvolve` | on | local deconvolution of overlapping precursors |
 | `--no-protein-evidence` | on | second classification with evidence from other precursors of the same protein (+6% at a real 1% FDR) |
-| `--no-stage2` | on | final boosted-tree rescoring of the peaks kept to q 0.3 |
+| `--no-stage2` | on | final boosted-tree rescoring of the peaks kept to q 0.5 |
+| `--no-protein-expectation` | on | intensity expected from the protein's confident peptides |
+| `--no-matched-filter` | on | MS1+MS2 matched filter against the predicted spectrum |
+| `--no-ladder` | on | b/y ladder continuity |
+| `--no-ratio-dev` | on | MS2/MS1 ratio against the ratio expected for the peptide |
 | `--no-detection-features` | on | one-scan-peak scores (AlphaDIA ideas) |
 | `--no-ext-features` | on | DIA-NN 1.7.12-style extended scores in stage 2 |
 

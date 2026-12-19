@@ -356,6 +356,17 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   const Queries q = qa.view(lib);
 
   // FASTDIA_* overrides below are developer aids for experiments (docs/scores.md)
+  bool prot_ev = p.protein_evidence;
+  if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;
+  FeatureSwitches fsw = p.features;
+  auto env_bool = [](const char* name, bool& v) { if (const char* e = std::getenv(name)) v = std::atoi(e) != 0; };
+  env_bool("FASTDIA_PROT_EXPECT", fsw.protein_expectation);
+  env_bool("FASTDIA_MATCHED", fsw.matched_filter);
+  env_bool("FASTDIA_LADDER", fsw.ladder);
+  env_bool("FASTDIA_RATIO_DEV", fsw.ratio_dev);
+  env_bool("FASTDIA_WIDTH", fsw.width);
+  env_bool("FASTDIA_S1_REF", fsw.s1_ref);
+  set_feature_switches(fsw);
   SelectionParams sp = p.selection;
   if (const char* e = std::getenv("FASTDIA_N_CAND")) sp.n_candidates = std::atoi(e);
   if (const char* e = std::getenv("FASTDIA_TOPF")) sp.top_f = std::atoi(e);  // library must hold that many
@@ -385,8 +396,8 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   } else if (times) {
     times->scoring += seconds_since(t);
   }
-  if (env_flag("FASTDIA_LADDER")) ladder_features(lib, q, r.candidates, sc.top_f, r.scores);
-  if (env_flag("FASTDIA_MATCHED")) {
+  if (fsw.ladder) ladder_features(lib, q, r.candidates, sc.top_f, r.scores);
+  if (fsw.matched_filter) {
     const auto tm = std::chrono::steady_clock::now();
     matched_filter_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, r.scores);
     if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  matched filter %.1f s\n", seconds_since(tm));
@@ -418,14 +429,12 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   FdrResult f = classify_and_compete();
   if (std::getenv("FASTDIA_TIMING"))
     std::fprintf(stderr, "  classification %.1f s (%lld candidates)\n", seconds_since(tc), (long long)r.scores.n);
-  bool prot_ev = p.protein_evidence;
-  if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;
   if (prot_ev) {
     const std::vector<int64_t> target = protein_targets(lib);
     protein_evidence(lib, f, target, r.candidates, r.scores);
-    if (env_flag("FASTDIA_PROT_EXPECT")) expected_protein_features(lib, f, target, r.candidates, r.scores);
-    if (env_flag("FASTDIA_RATIO_DEV")) ratio_dev_features(lib, q, f, r.candidates, r.scores);
-    if (env_flag("FASTDIA_WIDTH")) width_dev_features(lib, f, r.candidates, r.scores);
+    if (fsw.protein_expectation) expected_protein_features(lib, f, target, r.candidates, r.scores);
+    if (fsw.ratio_dev) ratio_dev_features(lib, q, f, r.candidates, r.scores);
+    if (fsw.width) width_dev_features(lib, f, r.candidates, r.scores);
     f = classify_and_compete();
   }
   double st2_q = p.stage2_q;

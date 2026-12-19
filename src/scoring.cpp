@@ -21,17 +21,21 @@ const char* feature_name(int f) {
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
+namespace {
+FeatureSwitches g_switches;
+}
+void set_feature_switches(const FeatureSwitches& s) { g_switches = s; }
+const FeatureSwitches& feature_switches() { return g_switches; }
+
 bool is_classifier_feature(int f) {
-  // experiments (docs/scores.md): their features are classifier inputs only when switched on
-  auto on = [](const char* name) { const char* e = std::getenv(name); return e && std::atoi(e) != 0; };
-  static const bool pexp = on("FASTDIA_PROT_EXPECT"), mf = on("FASTDIA_MATCHED"), lad = on("FASTDIA_LADDER"),
-                    rdev = on("FASTDIA_RATIO_DEV"), wid = on("FASTDIA_WIDTH"), s1ref = on("FASTDIA_S1_REF");
-  if ((f == kRefCorr || f == kCappedAngle) && !s1ref) return false;
-  if (f >= kWidthSigma && f <= kWidthDev && !wid) return false;
-  if ((f == kRatioDev || f == kRatioAbsDev) && !rdev) return false;
-  if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
-  if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
-  if (f >= kLadderPairs && f <= kLadderRun && !lad) return false;
+  // optional score groups (docs/scores.md) are classifier inputs only when switched on
+  const FeatureSwitches& s = g_switches;
+  if ((f == kRefCorr || f == kCappedAngle) && !s.s1_ref) return false;
+  if (f >= kWidthSigma && f <= kWidthDev && !s.width) return false;
+  if ((f == kRatioDev || f == kRatioAbsDev) && !s.ratio_dev) return false;
+  if ((f == kProtAbundDev || f == kProtGraded) && !s.protein_expectation) return false;
+  if (f >= kMfMs2 && f <= kMfRatio && !s.matched_filter) return false;
+  if (f >= kLadderPairs && f <= kLadderRun && !s.ladder) return false;
   return f != kMassErrSigned && f != kMs1PpmSigned;
 }
 

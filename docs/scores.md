@@ -472,7 +472,8 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
 | `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, each RT fit (IDs, knots, residuals), the classification and stage-2 tree times. |
 | `FASTDIA_SCORE_CACHE=prefix`, `FASTDIA_DUMP_TRACE=file.tsv` | Save/reuse candidates and scores per library size; write where each precursor drops out. |
-| `FASTDIA_PROT_EXPECT=1`, `FASTDIA_MATCHED=1`, `FASTDIA_LADDER=1` | The three opt-in score experiments still in the code (each +1.4-1.8%, within seed noise). |
+| `FASTDIA_PROT_EXPECT`, `FASTDIA_MATCHED`, `FASTDIA_LADDER`, `FASTDIA_RATIO_DEV` (0/1) | Override the four default-on score groups (CLI: `--no-protein-expectation`, `--no-matched-filter`, `--no-ladder`, `--no-ratio-dev`). |
+| `FASTDIA_WIDTH=1`, `FASTDIA_S1_REF=1`, `FASTDIA_S1_GBT=1`, `FASTDIA_CASCADE=1` | Opt-in experiments: elution width, best-fragment reference + capped angle in stage 1, shallow trees for stage 1b, refit on the remainder after stage 2. |
 
 The experiment and dump code lives in `src/experiments.cpp`, so `search()` in `src/pipeline.cpp` holds only
 the default path.
@@ -571,3 +572,20 @@ decoys with the information in a +-7 scan window of the top 12 fragments and the
 - Bucket 3 profile: sparse (3 matched, corr 0.33, apex ratio ~0), MS1 present in 84%. In a box that fits them (MS1 present, corr > 0.3, angle > 0.5, >= 3 matched, RT error <= 15 cycles) at stage-1 q > 0.3: 1,810 targets vs 1,169 decoys, so about 65% of such targets are false.
 - `FASTDIA_CORE=1` (core-window correlations over apex +-2 against the cleanest fragment's trace, median and library-weighted |ppm|, joint count of co-eluting fragments within tolerance/3; +6 s): 14,712 vs 14,755, real FDR 1.07-1.10%. No gain.
 - `FASTDIA_HARD_NEG=1` (half of the stage-1b negatives are the top-scoring decoys): 14,650, real FDR 1.09-1.26%. No gain.
+
+## 2026-12-19: joint test of the positives, new defaults
+
+Arabidopsis foreign entrapment (Swiss-Prot human + UP000006548), IDs at a real 1% FDR, mean of seeds 7 and 11, 4 threads.
+
+| Setting | Run 01 | Run 02 | Run 03 | Wall time (run 01) |
+|---|---|---|---|---|
+| Old defaults | 16,330 | 15,890 | 14,070 | 148 s |
+| + protein expectation, matched filter, ladder, stage-2 q 0.5 | 18,140 | 16,930 | 15,790 | 177 s |
+| + MS2/MS1 ratio vs expected (**new defaults**) | 18,380 | 17,250 | 15,980 | 183 s |
+| + best-fragment reference + capped angle in stage 1 (`FASTDIA_S1_REF`) | 18,540 | 17,450 | 15,980 | ~197 s |
+
+Real FDR at nominal 1%: 0.3-0.6% throughout. Each of the four gave +1.2-1.8% alone (seed noise), together +6.5-12%.
+Run 01 only, on top of the four: cascade (refit on the remainder) 18,150; elution width 18,060; 18-model
+stage-1 ensemble 18,430 (+70 s); stage-1b shallow trees (100 x 15) 17,760. Ratio models (CV RMS of log MS2/MS1 on
+15.6k confident IDs, raw sd 0.68): linear 0.67, + composition 0.63, boosted trees 0.61.
+Alex chose (2026-12-19) the four plus the ratio as defaults; `FASTDIA_S1_REF` stays opt-in.
