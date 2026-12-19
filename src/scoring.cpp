@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev", "width_sigma", "width_spread", "width_dev"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -25,7 +25,8 @@ bool is_classifier_feature(int f) {
   // experiments (docs/scores.md): their features are classifier inputs only when switched on
   auto on = [](const char* name) { const char* e = std::getenv(name); return e && std::atoi(e) != 0; };
   static const bool pexp = on("FASTDIA_PROT_EXPECT"), mf = on("FASTDIA_MATCHED"), lad = on("FASTDIA_LADDER"),
-                    rdev = on("FASTDIA_RATIO_DEV");
+                    rdev = on("FASTDIA_RATIO_DEV"), wid = on("FASTDIA_WIDTH");
+  if (f >= kWidthSigma && f <= kWidthDev && !wid) return false;
   if ((f == kRatioDev || f == kRatioAbsDev) && !rdev) return false;
   if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
   if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
@@ -358,6 +359,24 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         while (lo > 0 && total[lo - 1] >= half && total[H] > 0) --lo;
         while (hi < W - 1 && total[hi + 1] >= half && total[H] > 0) ++hi;
         feat[kFwhm] = static_cast<float>(hi - lo + 1);
+        // RMS widths (experiment FASTDIA_WIDTH; computed always, used only when switched on)
+        auto rms_width = [&](const float* x, double& w) {
+          double s0 = 0, s1 = 0, s2 = 0;
+          for (int t = 0; t < W; ++t) { s0 += x[t]; s1 += x[t] * (t - H); s2 += x[t] * (t - H) * (t - H); }
+          if (s0 <= 0) return false;
+          const double m = s1 / s0;
+          w = std::sqrt(std::max(0.0, s2 / s0 - m * m));
+          return true;
+        };
+        double ws = 0;
+        feat[kWidthSigma] = rms_width(total.data(), ws) ? static_cast<float>(ws) : 0.f;
+        double a = 0, b = 0;
+        int nw = 0;
+        for (int f = 0; f < std::min(F, 6); ++f) {
+          double w;
+          if (rms_width(X(f), w)) { a += w; b += w * w; ++nw; }
+        }
+        feat[kWidthSpread] = nw >= 2 ? static_cast<float>(std::sqrt(std::max(0.0, b / nw - (a / nw) * (a / nw)))) : 0.f;
       }
       if (p.flank > 0) {
         const int E = p.flank, WF = W + 2 * E;

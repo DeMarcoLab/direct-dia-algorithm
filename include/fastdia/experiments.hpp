@@ -38,6 +38,10 @@ void expected_protein_features(const Library& lib, const FdrResult& f, const std
 // use their own peptide terms.
 void ratio_dev_features(const Library& lib, const Queries& q, const FdrResult& f, const Candidates& c, Scores& s);
 
+// FASTDIA_WIDTH (Alex, 2026-12-19): kWidthDev, the elution width against the width expected for the
+// peptide (charge, length, m/z, library RT), fitted on the confident targets of the first classification.
+void width_dev_features(const Library& lib, const FdrResult& f, const Candidates& c, Scores& s);
+
 // FASTDIA_DUMP_TRACE (2026-12-19): where IDs drop out between stage 1, competition and stage 2.
 struct SearchTrace {
   std::vector<int64_t> best_pre;   // stage-1 winner before competition (after protein evidence)

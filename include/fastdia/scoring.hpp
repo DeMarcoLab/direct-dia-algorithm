@@ -89,6 +89,10 @@ enum Feature : int {
   // --- MS2/MS1 ratio vs expected (Alex, 2026-12-19; experiment, FASTDIA_RATIO_DEV=1): set by search() ---
   kRatioDev,         // log(MS2 area / MS1 M0) minus its value predicted from charge, length, m/z, library size
   kRatioAbsDev,      // |kRatioDev| (0 when the peak has no MS1 signal)
+  // --- elution width (Alex, 2026-12-19; experiment, FASTDIA_WIDTH=1): kWidthSigma/Spread from scoring ---
+  kWidthSigma,       // RMS width (cycles) of the summed fragment trace over the scoring window
+  kWidthSpread,      // sd of the RMS widths of the top-6 fragments with signal (0 if fewer than 2)
+  kWidthDev,         // kWidthSigma minus its value predicted for the peptide (set by search())
   kNumFeatures
 };
 

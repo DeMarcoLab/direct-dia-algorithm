@@ -425,6 +425,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     protein_evidence(lib, f, target, r.candidates, r.scores);
     if (env_flag("FASTDIA_PROT_EXPECT")) expected_protein_features(lib, f, target, r.candidates, r.scores);
     if (env_flag("FASTDIA_RATIO_DEV")) ratio_dev_features(lib, q, f, r.candidates, r.scores);
+    if (env_flag("FASTDIA_WIDTH")) width_dev_features(lib, f, r.candidates, r.scores);
     f = classify_and_compete();
   }
   double st2_q = p.stage2_q;
