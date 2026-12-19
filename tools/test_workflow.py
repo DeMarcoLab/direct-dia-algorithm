@@ -36,7 +36,21 @@ def fake_diann(argv):
     if "--fasta-search" in flags:  # predict: write <out-lib stem>.predicted.speclib
         out = args["--out-lib"]
         spec = out[: -len(".parquet")] + ".predicted.speclib"
-        shutil.copyfile(truth, spec)  # stands in for DIA-NN's binary format
+        if args.get("--fasta", "").endswith(".decoys.fasta"):  # --decoys predicted: a decoy-like library
+            t = pd.read_csv(truth, sep="\t")
+            t = t[~t["Modified.Sequence"].str.contains("(", regex=False)].copy()
+
+            def rev(s):  # pseudo-reverse: same composition, last residue kept
+                return s[-2::-1] + s[-1] if len(s) > 2 else s
+
+            t["Modified.Sequence"] = t["Modified.Sequence"].map(rev)
+            if "Stripped.Sequence" in t:
+                t["Stripped.Sequence"] = t["Stripped.Sequence"].map(rev)
+            t["Precursor.Id"] = t["Modified.Sequence"] + t["Precursor.Charge"].astype(str)
+            t["Product.Mz"] = t["Product.Mz"] + 7.31  # fragments that match nothing in the simulated run
+            t.to_csv(spec, sep="\t", index=False)
+        else:
+            shutil.copyfile(truth, spec)  # stands in for DIA-NN's binary format
         return 0
     if "--lib" in args and "--out-lib" in args:  # convert
         pd.read_csv(args["--lib"], sep="\t").to_parquet(args["--out-lib"])

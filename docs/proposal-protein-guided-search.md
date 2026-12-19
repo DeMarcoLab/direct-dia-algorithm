@@ -36,7 +36,8 @@ It changes stage A (what goes into the library) and adds one search before the m
 - **DIA-NN** has no such mode, but it can be emulated from outside: predict the full library, filter it to the top-k
   peptides per protein, search, collect proteins, then search a library restricted to those proteins with tolerances
   fixed from the scout run **[inferred]**. Whether a filtered predicted library can be exported and re-imported without
-  losing anything needs a check **[guess]**.
+  losing anything needs a check **[guess]**. Implemented as `tools/diann_scout.py` (2026-12-15), using DIA-NN's own `--fasta-filter`
+  by default or a filtered `.parquet` library; see [usage.md](usage.md) section 9.
 
 ## Step 1: scoring peptide "likelihood to be seen"
 

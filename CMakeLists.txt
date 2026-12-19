@@ -30,7 +30,11 @@ add_library(fastdia_core STATIC
   src/run_index.cpp
   src/selection.cpp
   src/scoring.cpp
+  src/detection.cpp
+  src/ext_features.cpp
   src/fdr.cpp
+  src/gbt.cpp
+  src/protein_fdr.cpp
   src/pipeline.cpp
   src/synthetic.cpp)
 target_include_directories(fastdia_core PUBLIC include)
@@ -83,7 +87,9 @@ target_link_libraries(fastdia PRIVATE fastdia_core)
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
-                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp)
+                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
+                               tests/test_protein_fdr.cpp
+                               tests/test_ms1_mlp.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()

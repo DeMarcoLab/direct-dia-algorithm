@@ -85,6 +85,7 @@ Library read_library_table(const std::string& path, const ImportParams& p, Impor
   const int c_fz = find_col(header, {"Fragment.Charge", "FragmentCharge", "fragment_charge"});
   const int c_loss = find_col(header, {"Fragment.Loss.Type", "FragmentLossType"});
   const int c_decoy = find_col(header, {"Decoy", "decoy"});
+  const int c_genes = find_col(header, {"Genes", "GeneName", "genes"});
   std::string missing;
   auto need = [&](int c, const char* what) { if (c < 0) missing += std::string(missing.empty() ? "" : ", ") + what; };
   need(c_mod, "modified sequence"); need(c_z, "precursor charge"); need(c_rt, "RT"); need(c_prot, "proteins");
@@ -141,10 +142,16 @@ Library read_library_table(const std::string& path, const ImportParams& p, Impor
         lib.decoy.push_back(0);
         lib.pair.push_back(-1);
         lib.prot_start.push_back(static_cast<int64_t>(lib.prot_ids.size()));
-        for (const auto& acc : split(v[c_prot], ';')) {
+        const auto accs = split(v[c_prot], ';');
+        // Genes in the table are used only when they pair up one-to-one with the proteins.
+        const auto genes = c_genes >= 0 ? split(v[c_genes], ';') : std::vector<std::string>{};
+        for (size_t a = 0; a < accs.size(); ++a) {
+          const auto& acc = accs[a];
           if (acc.empty()) continue;
           const auto pi = prot_index.emplace(acc, static_cast<uint32_t>(lib.protein_names.size()));
-          if (pi.second) lib.protein_names.push_back(acc);
+          if (pi.second) { lib.protein_names.push_back(acc); lib.gene_names.push_back(""); }
+          if (genes.size() == accs.size() && lib.gene_names[pi.first->second].empty())
+            lib.gene_names[pi.first->second] = genes[a];
           lib.prot_ids.push_back(pi.first->second);
         }
         lib.prot_stop.push_back(static_cast<int64_t>(lib.prot_ids.size()));
@@ -206,7 +213,8 @@ void write_library_table(const std::string& path, const Library& lib) {
 namespace {
 
 // Version 2 adds the provenance lines (Library::info) after the magic; version 1 files still load.
-constexpr char kMagic[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '2'};
+constexpr char kMagic[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '3'};  // 3: + gene_names
+constexpr char kMagicV2[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '2'};
 constexpr char kMagicV1[8] = {'F', 'D', 'L', 'I', 'B', '0', '0', '1'};
 
 template <class T>
@@ -257,6 +265,7 @@ void save_library(const std::string& path, const Library& lib) {
   put(o, lib.prot_start); put(o, lib.prot_stop); put(o, lib.prot_ids); put(o, lib.protein_names);
   put(o, lib.frag_start); put(o, lib.frag_stop); put(o, lib.frag_mz); put(o, lib.frag_int);
   put(o, lib.frag_type); put(o, lib.frag_num); put(o, lib.frag_charge);
+  put(o, lib.gene_names);
   if (!o) throw std::runtime_error("error writing " + path);
 }
 
@@ -265,7 +274,8 @@ Library load_library(const std::string& path) {
   if (!in) throw std::runtime_error("cannot open " + path);
   char magic[8];
   in.read(magic, sizeof magic);
-  const bool v2 = in && std::memcmp(magic, kMagic, sizeof magic) == 0;
+  const bool v3 = in && std::memcmp(magic, kMagic, sizeof magic) == 0;
+  const bool v2 = v3 || (in && std::memcmp(magic, kMagicV2, sizeof magic) == 0);
   const bool v1 = in && std::memcmp(magic, kMagicV1, sizeof magic) == 0;
   if (!v1 && !v2) throw std::runtime_error(path + " is not a fastdia .fdlib file (or a newer version)");
   Library lib;
@@ -274,6 +284,7 @@ Library load_library(const std::string& path) {
   get(in, lib.prot_start); get(in, lib.prot_stop); get(in, lib.prot_ids); get(in, lib.protein_names);
   get(in, lib.frag_start); get(in, lib.frag_stop); get(in, lib.frag_mz); get(in, lib.frag_int);
   get(in, lib.frag_type); get(in, lib.frag_num); get(in, lib.frag_charge);
+  if (v3) get(in, lib.gene_names);
   if (!in) throw std::runtime_error("truncated .fdlib " + path);
   lib.check();
   return lib;

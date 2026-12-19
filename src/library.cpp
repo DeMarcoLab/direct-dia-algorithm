@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "fastdia/library.hpp"
 
 #include <algorithm>
@@ -55,6 +56,8 @@ void Library::check() const {
   same(decoy.size(), "decoy"); same(pair.size(), "pair"); same(prot_start.size(), "prot_start");
   same(prot_stop.size(), "prot_stop"); same(frag_start.size(), "frag_start");
   same(frag_stop.size(), "frag_stop");
+  if (!gene_names.empty() && gene_names.size() != protein_names.size())
+    throw std::logic_error("gene_names must be empty or parallel to protein_names");
   const size_t nf = frag_mz.size();
   if (frag_int.size() != nf || frag_type.size() != nf || frag_num.size() != nf || frag_charge.size() != nf)
     throw std::logic_error("fragment column size mismatch");
@@ -77,6 +80,11 @@ std::vector<Protein> parse_fasta(const std::string& text) {
       Protein p;
       const size_t end = line.find_first_of(" \t");
       p.accession = line.substr(1, end == std::string::npos ? std::string::npos : end - 1);
+      const size_t gn = line.find(" GN=");
+      if (gn != std::string::npos) {
+        const size_t g0 = gn + 4, g1 = line.find_first_of(" \t", g0);
+        p.gene = line.substr(g0, g1 == std::string::npos ? std::string::npos : g1 - g0);
+      }
       out.push_back(std::move(p));
     } else if (!out.empty()) {
       for (char c : line)
@@ -84,6 +92,30 @@ std::vector<Protein> parse_fasta(const std::string& text) {
     }
   }
   return out;
+}
+
+std::string uniprot_accession(const std::string& token) {
+  const size_t a = token.find('|');
+  if (a == std::string::npos) return token;
+  const size_t b = token.find('|', a + 1);
+  return token.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+}
+
+int64_t annotate_genes(Library& lib, const std::vector<Protein>& proteins) {
+  std::unordered_map<std::string, std::string> gene;
+  for (const auto& p : proteins) {
+    if (p.gene.empty()) continue;
+    gene.emplace(p.accession, p.gene);
+    gene.emplace(uniprot_accession(p.accession), p.gene);
+  }
+  lib.gene_names.assign(lib.protein_names.size(), "");
+  int64_t n = 0;
+  for (size_t i = 0; i < lib.protein_names.size(); ++i) {
+    auto it = gene.find(lib.protein_names[i]);
+    if (it == gene.end()) it = gene.find(uniprot_accession(lib.protein_names[i]));
+    if (it != gene.end()) { lib.gene_names[i] = it->second; ++n; }
+  }
+  return n;
 }
 
 std::vector<Protein> read_fasta(const std::string& path) {
@@ -162,6 +194,7 @@ Library digest(const std::vector<Protein>& proteins, const DigestParams& p) {
   Library lib;
   lib.protein_names.reserve(proteins.size());
   for (const auto& pr : proteins) lib.protein_names.push_back(pr.accession);
+  for (const auto& pr : proteins) lib.gene_names.push_back(pr.gene);
   std::vector<std::string> variants;
   for (const auto& pep : order) {
     const auto& prots = peptides[pep];
@@ -329,10 +362,87 @@ void add_decoys(Library& lib, const FragmentParams& fp) {
   }
 }
 
+namespace {
+// DIA-NN 1.7.12 decoy mutation (src/diann.cpp, MutateAAto; CC BY 4.0) applied to a modified sequence:
+// the 2nd and 2nd-to-last residues are replaced and their modifications dropped (e.g. C(UniMod:4) -> S).
+std::string mutate_modseq(const std::string& s) {
+  static const std::string from = "GAVLIFMPWSCTYHKRQEND", to = "LLLVVLLLLTSSSSLLNDQE";
+  std::vector<std::string> res;  // residue tokens with their modifications
+  for (size_t i = 0; i < s.size();) {
+    std::string t(1, s[i++]);
+    while (i < s.size() && (s[i] == '(' || s[i] == '[')) {
+      const char close = s[i] == '(' ? ')' : ']';
+      const size_t e = s.find(close, i);
+      if (e == std::string::npos) break;
+      t += s.substr(i, e - i + 1); i = e + 1;
+    }
+    res.push_back(t);
+  }
+  const int n = static_cast<int>(res.size());
+  if (n >= 3)
+    for (int p : {1, n - 2}) {
+      const size_t a = from.find(res[p][0]);
+      if (a != std::string::npos) res[p] = std::string(1, to[a]);
+    }
+  std::string out;
+  for (auto& t : res) out += t;
+  return out;
+}
+}  // namespace
+
+int64_t add_predicted_decoys(Library& lib, const Library& dec) {
+  auto key = [](const std::string& s, int z) {
+    std::string k = s;
+    std::sort(k.begin(), k.end());
+    return k + "/" + std::to_string(z);
+  };
+  std::unordered_multimap<std::string, int64_t> free_t;
+  const int64_t nt = lib.size();
+  for (int64_t i = 0; i < nt; ++i)
+    if (!lib.decoy[i] && lib.pair[i] < 0) free_t.emplace(key(lib.sequence[i], lib.charge[i]), i);
+  int64_t paired = 0;
+  std::unordered_multimap<std::string, int64_t> mut_t;
+  if (std::getenv("FASTDIA_MUTATED_DECOYS"))
+    for (int64_t i = 0; i < nt; ++i)
+      if (!lib.decoy[i] && lib.pair[i] < 0) mut_t.emplace(mutate_modseq(lib.sequence[i]) + "/" + std::to_string(lib.charge[i]), i);
+  for (int64_t j = 0; j < dec.size(); ++j) {
+    if (dec.decoy[j]) continue;
+    const int64_t row = lib.size();
+    int64_t t = -1;
+    const auto it = free_t.find(key(dec.sequence[j], dec.charge[j]));
+    if (it != free_t.end()) { t = it->second; free_t.erase(it); ++paired; }
+    else if (!mut_t.empty()) {  // mutated decoys (DIA-NN rule): pair with the target that mutates to this sequence
+      const auto im = mut_t.find(dec.sequence[j] + "/" + std::to_string(dec.charge[j]));
+      if (im != mut_t.end() && lib.pair[im->second] < 0) { t = im->second; mut_t.erase(im); ++paired; }
+    }
+    lib.sequence.push_back(dec.sequence[j]);
+    lib.charge.push_back(dec.charge[j]);
+    lib.mz.push_back(dec.mz[j]);
+    lib.rt.push_back(dec.rt[j]);
+    lib.decoy.push_back(1);
+    lib.pair.push_back(t);
+    if (t >= 0) lib.pair[t] = row;
+    const int64_t ps = static_cast<int64_t>(lib.prot_ids.size());
+    lib.prot_start.push_back(t >= 0 ? lib.prot_start[t] : ps);
+    lib.prot_stop.push_back(t >= 0 ? lib.prot_stop[t] : ps);
+    lib.frag_start.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+    for (int64_t f = dec.frag_start[j]; f < dec.frag_stop[j]; ++f) {
+      lib.frag_mz.push_back(dec.frag_mz[f]);
+      lib.frag_int.push_back(dec.frag_int[f]);
+      lib.frag_type.push_back(dec.frag_type[f]);
+      lib.frag_num.push_back(dec.frag_num[f]);
+      lib.frag_charge.push_back(dec.frag_charge[f]);
+    }
+    lib.frag_stop.push_back(static_cast<int64_t>(lib.frag_mz.size()));
+  }
+  return paired;
+}
+
 // ---------------------------------------------------------------- step 4
 Library subset(const Library& lib, const std::vector<int64_t>& rows) {
   Library out;
   out.protein_names = lib.protein_names;
+  out.gene_names = lib.gene_names;
   std::vector<int64_t> new_row(lib.size(), -1);
   for (size_t k = 0; k < rows.size(); ++k) new_row[rows[k]] = static_cast<int64_t>(k);
   for (int64_t r : rows) {

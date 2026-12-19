@@ -6,7 +6,7 @@
 
 Tick each line, or explain the deviation and update `docs/goals.md` in this PR.
 
-- [ ] **G1 speed**: the change makes the search faster, or is needed to make or measure it faster.
+- [ ] **G1 / G3 speed**: the change makes the search (fastdia, or DIA-NN through the scout workflow) faster, or is needed to make or measure it faster.
 - [ ] **G2 / R10-R12 FDR**: q-values still mean what they say. If scoring, classification or the scout changed: decoys
       still mirror false targets (symmetric gating), and an entrapment or DIA-NN comparison result is attached or
       listed as a follow-up.

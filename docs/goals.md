@@ -13,6 +13,10 @@ whose engine is closed. (2026-12-14)
 reported q-values must mean what they say, and every speed-up is validated against DIA-NN on the same data.
 (Follows from G1 and the validation rules below.)
 
+**G3. Speed up DIA-NN itself with the scout-then-expand search**, as a DIA-NN-only workflow
+(`tools/diann_scout.py`) next to fastdia, with the same scout ranking and the same FDR rules (R9-R12). (2026-12-15,
+Alex: "can we also do the speedup by only running DIA-NN with the scouting approach?")
+
 ## Rules
 
 ### Language, build and portability
@@ -24,8 +28,9 @@ reported q-values must mean what they say, and every speed-up is validated again
   plus the oldest supported toolchain (GCC 9, CMake 3.16) and a build without OpenMP; the build downloads nothing.
   Requirements and minimum versions are listed in [usage.md](usage.md) §1. (2026-12-14: "as long as we
   can compile it easily on any machine. consider portability and environment".)
-- **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN, converting its
-  `.parquet` library and comparing reports are done by Python scripts in `tools/`, because they orchestrate
+- **R3. Helper scripts are allowed around the binary, not inside the search.** Driving DIA-NN (including the DIA-NN-only
+  scout search of G3, where DIA-NN does the searching), converting its `.parquet` library and comparing reports are
+  done by Python scripts in `tools/`, because they orchestrate
   another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
   [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.)
 
@@ -35,8 +40,12 @@ reported q-values must mean what they say, and every speed-up is validated again
   [hotspots.md](hotspots.md)) are written from scratch for speed. (2026-12-14)
 - **R5. AlphaDIA (Apache-2.0) may be reused or ported, with attribution** in `NOTICE` and in the header of every
   file that contains ported code. (2026-12-14)
-- **R6. Never copy DIA-NN code.** Its repository is "all rights reserved" and the engine is not public; only methods
-  described in its papers and documentation are reimplemented, and each is cited. (2026-12-14)
+- **R6. DIA-NN: cite every idea, copy no closed code.** DIA-NN 2.x is closed; only methods from its papers and
+  documentation are used from it. The one engine file DIA-NN ever published, `src/diann.cpp` of DIA-NN 1.7.12
+  (vdemichev/DiaNN commit cff04086, 2020, removed in f2c8a78f), was licensed CC BY 4.0: ideas from it may be
+  reimplemented, each with a comment naming the file and function, a line in NOTICE and a note in the docs that
+  says it comes from 1.7.12. (2026-12-14; relaxed 2026-12-16, Alex: "We can relax R6. as long as we describe in
+  the documentation and properly cite.")
 
 ### Predicted library
 
@@ -54,6 +63,11 @@ reported q-values must mean what they say, and every speed-up is validated again
 
 - **R9. Scout-then-expand search with `--scout-top N`**, N = 2, 3, 4, 5 or any n, as described in
   [proposal-protein-guided-search.md](proposal-protein-guided-search.md). (2026-12-14)
+  The DIA-NN-only version (G3) ranks peptides with the same rules, checked by a shared test list, and limits DIA-NN
+  with its own `--fasta-filter` (or a filtered predicted library), never with a FASTA of peptides. (2026-12-15) It ranks
+  per gene by default (per FASTA entry fails with TrEMBL), and a scout precursor must also pass the final FDR in the
+  scout search (`Scout.Q.Value`), because the expand search promoted false scout hits in an entrapment test
+  ([diann-scout-results.md](diann-scout-results.md), 2026-12-16).
 - **R10. Symmetric decoy gating in the scout.** Decoy proteins go through the same scout gate as target proteins,
   and whatever passes the gate enters the expand search with its target/decoy partners, so the decoys keep
   mirroring false targets (Jeong, Kim & Bandeira 2012). (Proposal, 2026-12-14)
@@ -62,6 +76,13 @@ reported q-values must mean what they say, and every speed-up is validated again
 - **R12. Entrapment checks.** No FDR-relevant mode (scout, new scores, new classifiers) is trusted until an
   entrapment experiment (foreign proteome added to the FASTA; Wen et al., Nat Methods 2025) shows the reported 1 %
   is close to the real false rate. (Proposal, 2026-12-14)
+- **R17. Protein- and gene-level FDR.** Protein-group and gene lists are reported only with their own q-value
+  (picked target-decoy on the best precursor), next to the precursor q-value, never as the union of precursor IDs.
+  (2026-12-16, Alex, after the entrapment test showed 5.7 % at gene level without it.)
+- **R18. Decoys are predicted, not transplanted.** By default the decoys are a shuffled copy of the FASTA (inside
+  tryptic segments) predicted by DIA-NN like the targets (R7 unchanged: DIA-NN stays the only predictor). fastdia's
+  mutated decoys remain as `--decoys mutated`. (2026-12-16, Alex: "try B [cheaper decoy changes], if it does not
+  work try A [predicted decoys]"; B failed, A held ~1 % in entrapment.)
 
 ### Validation
 

@@ -1,9 +1,14 @@
 // Step 9: target-decoy classification and q-values. Written fresh for fastdia.
-// First version: iterative linear discriminant (semi-supervised, in the spirit of
-// Percolator and of DIA-NN's linear-classifier iterations). An MLP ensemble as in the
-// DIA-NN paper is the planned second classifier (docs/architecture.md).
+// Two stages, both semi-supervised (in the spirit of Percolator and of DIA-NN, whose paper
+// describes linear-classifier iterations followed by a neural-network ensemble):
+//  1. iterative linear discriminant on the "linear" feature set (also used alone during
+//     calibration, where few IDs are available);
+//  2. a small multilayer perceptron on all classifier features, trained with 3-fold cross-
+//     validation: each candidate is scored by the network that did not see its precursor (or that
+//     precursor's target/decoy partner) during training. Written fresh; no library.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "fastdia/scoring.hpp"
@@ -15,7 +20,27 @@ struct FdrParams {
   double train_q = 0.05;  // targets below this q-value are positives in the next round
   int iterations = 3;
   double ridge = 1e-3;
+  // Stage 1 features; empty = linear_feature_default().
+  std::vector<int> linear_features;
+  // Stage 2 (MLP).
+  bool nonlinear = true;
+  int nn_rounds = 2;          // semi-supervised rounds
+  int nn_ensemble = 2;        // networks per fold; their logits are averaged
+  int nn_epochs = 12;
+  int nn_hidden1 = 32, nn_hidden2 = 16;
+  double nn_train_q = 0.05;   // positives for the network (0.05 also teaches it weak IDs with clean MS1: +4%, docs/scores.md)
+  double nn_lr = 3e-3;
+  int nn_batch = 128;
+  int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)
+  uint64_t seed = 7;
+  // Absolute-intensity scores are kept out of the network (Alex, 2026-12-16): trained on confident,
+  // mostly abundant IDs, it otherwise lets a peak with 2 strong fragments beat one with 5 weak ones.
+  // HeLa entrapment: 7,999 -> 8,658 precursors at the same FDP (docs/scores.md).
+  std::vector<std::string> nn_exclude = {"selection_score", "log_area", "hyperscore", "ms1_log_int"};
 };
+
+// The features of stage 1 (all classifier features: the MS2 and MS1 scores).
+std::vector<int> linear_feature_default();
 
 struct FdrResult {
   std::vector<float> cand_score;  // discriminant per candidate
@@ -27,7 +52,8 @@ struct FdrResult {
 // q-values for scores where higher is better; FDR = decoys / targets above threshold.
 std::vector<float> qvalues(const std::vector<float>& score, const std::vector<uint8_t>& is_decoy);
 
+// pair (may be null): target/decoy partner of each query, -1 if none; partners share a CV fold.
 FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, const uint8_t* query_is_decoy,
-                   const FdrParams& p);
+                   const FdrParams& p, const int64_t* pair = nullptr);
 
 }  // namespace fastdia
