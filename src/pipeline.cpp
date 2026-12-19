@@ -306,8 +306,11 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (const char* e = std::getenv("FASTDIA_NN_LR")) fp.nn_lr = std::atof(e);
   if (const char* e = std::getenv("FASTDIA_NN_EPOCHS")) fp.nn_epochs = std::atoi(e);
   if (const char* e = std::getenv("FASTDIA_NN_TRAIN_Q")) fp.nn_train_q = std::atof(e);
+  std::vector<int64_t> trace_best_pre;  // FASTDIA_DUMP_TRACE: stage-1 winner and q before competition
+  std::vector<float> trace_q_pre, trace_score_pre;
   auto classify_and_compete = [&]() {
     FdrResult f = classify(r.scores, r.candidates, lib.size(), lib.decoy.data(), fp, lib.pair.data());
+    trace_best_pre = f.best; trace_q_pre = f.qvalue; trace_score_pre = f.cand_score;
     if (p.competition.enabled) {
       r.n_competed = compete(lib, qa, r.candidates, p.competition, sc.top_f, f.best, f.cand_score, f.qvalue);
       // q-values again over the precursors that kept a peak group
@@ -537,6 +540,10 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   }
   double st2_q = p.stage2_q;
   if (const char* e = std::getenv("FASTDIA_STAGE2_Q")) st2_q = std::atof(e);  // developer aid; 0 = off
+  const std::vector<int64_t> trace_post_best = f.best;
+  const std::vector<float> trace_post_q = f.qvalue;
+  std::vector<uint8_t> trace_stage2(lib.size(), 0);
+  for (int64_t i = 0; i < lib.size(); ++i) trace_stage2[i] = st2_q > 0 && f.best[i] >= 0 && f.qvalue[i] <= st2_q;
   if (st2_q > 0) {
     // Stage 2 (Alex, 2026-12-17: accept low scores first, clean up later): the best peaks of targets
     // and decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold
@@ -637,6 +644,32 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     }
   }
   if (times) times->fdr += seconds_since(t);
+  if (const char* dump = std::getenv("FASTDIA_DUMP_TRACE")) {  // developer aid (2026-12-19): where IDs drop out
+    // One row per target precursor with candidates: its candidate apexes and stage-1 scores, the stage-1
+    // winner and q before competition (after protein evidence), the q after competition (1 if competition
+    // removed it), whether it entered stage 2, and the final peak and q.
+    std::vector<std::vector<int64_t>> cand_of(lib.size());
+    for (int64_t k = 0; k < r.scores.n; ++k) cand_of[r.candidates.query[k]].push_back(k);
+    std::FILE* o = std::fopen(dump, "w");
+    std::fprintf(o, "prec\tsequence\tcharge\tdecoy\tc_rts\tc_scores\ts1_rt\ts1_q\tcompeted\ts1c_q\tstage2\tfinal_rt\tfinal_q\n");
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      if (cand_of[i].empty()) continue;
+      std::string rts, scs;
+      for (int64_t k : cand_of[i]) {
+        char b[64];
+        std::snprintf(b, sizeof b, "%s%.4f", rts.empty() ? "" : ",", run.rt_of_cycle(r.candidates.apex[k])); rts += b;
+        std::snprintf(b, sizeof b, "%s%.4g", scs.empty() ? "" : ",", trace_score_pre.empty() ? 0.f : trace_score_pre[k]); scs += b;
+      }
+      const int64_t b0 = trace_best_pre.empty() ? -1 : trace_best_pre[i];
+      const bool competed = b0 >= 0 && trace_post_best[i] < 0;
+      const int64_t bf = f.best[i];
+      std::fprintf(o, "%lld\t%s\t%d\t%d\t%s\t%s\t%.4f\t%.5g\t%d\t%.5g\t%d\t%.4f\t%.5g\n", (long long)i, lib.sequence[i].c_str(),
+                   int(lib.charge[i]), int(lib.decoy[i]), rts.c_str(), scs.c_str(),
+                   b0 >= 0 ? run.rt_of_cycle(r.candidates.apex[b0]) : -1.0, b0 >= 0 ? trace_q_pre[i] : 1.f, int(competed),
+                   trace_post_q[i], int(trace_stage2[i]), bf >= 0 ? run.rt_of_cycle(r.candidates.apex[bf]) : -1.0, f.qvalue[i]);
+    }
+    std::fclose(o);
+  }
   if (const char* dump = std::getenv("FASTDIA_DUMP_RICH")) {  // developer aid (2026-12-18): network study
     // Per precursor (best peak), rows with q <= 0.5 plus a 10% hash sample of the rest: float32 matrix
     // <dump>.bin (rows x D) and <dump>.tsv (row metadata). D = 12x15 fragment XICs (apex +-7 cycles) +
