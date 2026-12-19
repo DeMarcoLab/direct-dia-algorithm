@@ -548,4 +548,4 @@ decoys with the information in a +-7 scan window of the top 12 fragments and the
 
 - `FASTDIA_LADDER=1` adds three classifier features: adjacent b/y pairs (same type and charge, consecutive number) where both fragments have signal, that count over the library's adjacent pairs, and the longest consecutive run. Idea: a weak true peak lights up consecutive ions, a chance match scattered ones.
   - Precursors at a real 1% FDR: 16,498 vs 16,264 baseline (+1.4%; seed 7: 16,482 vs 16,370, seed 11: 16,515 vs 16,157). Both seeds up, but inside seed noise (~3%). Opt-in.
-- `FASTDIA_TOPF=N` scores the top N library fragments (the library must be imported with `--top-fragments N`). Result for N = 24 below.
+- `FASTDIA_TOPF=N` scores the top N library fragments (the library must be imported with `--top-fragments N`). Tested N = 24: output identical to N = 12, because DIA-NN's predicted library stores at most 12 fragments per precursor (checked: 0 of 4.1M precursors have more). DIA-NN searched the same library, so it also had only 12; more fragments cannot explain the gap.
