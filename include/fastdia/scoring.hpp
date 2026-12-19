@@ -93,6 +93,11 @@ enum Feature : int {
   kWidthSigma,       // RMS width (cycles) of the summed fragment trace over the scoring window
   kWidthSpread,      // sd of the RMS widths of the top-6 fragments with signal (0 if fewer than 2)
   kWidthDev,         // kWidthSigma minus its value predicted for the peptide (set by search())
+  // --- stage-1 interference-robust scores (Alex, 2026-12-19; experiment, FASTDIA_S1_REF=1) ---
+  kRefCorr,          // mean r of the other top-6 fragments vs the best fragment's trace (the one most
+                     // correlated with the rest), instead of vs the summed trace
+  kCappedAngle,      // spectral angle after capping each fragment's area at 3x the area expected from
+                     // the median observed / library ratio (interference cannot inflate one channel)
   kNumFeatures
 };
 

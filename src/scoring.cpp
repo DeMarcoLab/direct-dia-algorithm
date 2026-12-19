@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev", "width_sigma", "width_spread", "width_dev"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev", "width_sigma", "width_spread", "width_dev", "ref_corr", "capped_angle"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -25,7 +25,8 @@ bool is_classifier_feature(int f) {
   // experiments (docs/scores.md): their features are classifier inputs only when switched on
   auto on = [](const char* name) { const char* e = std::getenv(name); return e && std::atoi(e) != 0; };
   static const bool pexp = on("FASTDIA_PROT_EXPECT"), mf = on("FASTDIA_MATCHED"), lad = on("FASTDIA_LADDER"),
-                    rdev = on("FASTDIA_RATIO_DEV"), wid = on("FASTDIA_WIDTH");
+                    rdev = on("FASTDIA_RATIO_DEV"), wid = on("FASTDIA_WIDTH"), s1ref = on("FASTDIA_S1_REF");
+  if ((f == kRefCorr || f == kCappedAngle) && !s1ref) return false;
   if (f >= kWidthSigma && f <= kWidthDev && !wid) return false;
   if ((f == kRatioDev || f == kRatioAbsDev) && !rdev) return false;
   if ((f == kProtAbundDev || f == kProtGraded) && !pexp) return false;
@@ -332,6 +333,32 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         dot += a * b; nl += a * a; no += b * b;
       }
       const double cosv = (nl > 0 && no > 0) ? std::min(1.0, dot / std::sqrt(nl * no)) : 0.0;
+      {  // experiment FASTDIA_S1_REF (computed always, used only when switched on)
+        const int n6 = std::min(F, 6);
+        int best_f = -1;
+        double best_s = -1e9;
+        for (int a = 0; a < n6; ++a) {
+          double sa = 0;
+          for (int b = 0; b < n6; ++b) if (b != a) sa += pearson(X(a), X(b), W);
+          if (sa > best_s) { best_s = sa; best_f = a; }
+        }
+        feat[kRefCorr] = (best_f >= 0 && n6 > 1) ? static_cast<float>(best_s / (n6 - 1)) : 0.f;
+        std::vector<double> rat;
+        for (int f = 0; f < F; ++f)
+          if (area[f] > 0 && q.frag_int[fs + f] > 0) rat.push_back(area[f] / q.frag_int[fs + f]);
+        double cdot = 0, cnl = 0, cno = 0;
+        if (!rat.empty()) {
+          std::nth_element(rat.begin(), rat.begin() + rat.size() / 2, rat.end());
+          const double scale = rat[rat.size() / 2];
+          for (int f = 0; f < F; ++f) {
+            const double lib = q.frag_int[fs + f], obs = std::min(area[f], 3.0 * scale * lib);
+            const double a = std::sqrt(lib), b = std::sqrt(obs);
+            cdot += a * b; cnl += a * a; cno += b * b;
+          }
+        }
+        const double cc = (cnl > 0 && cno > 0) ? std::min(1.0, cdot / std::sqrt(cnl * cno)) : 0.0;
+        feat[kCappedAngle] = static_cast<float>(1.0 - 2.0 * std::acos(cc) / 3.14159265358979);
+      }
       double tot_area = 0;
       for (int t = 0; t < W; ++t) tot_area += total[t];
       const double edge = 0.5 * (total[0] + total[W - 1]) + 1.0;

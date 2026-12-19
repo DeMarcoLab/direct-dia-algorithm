@@ -1,4 +1,5 @@
 #include "fastdia/fdr.hpp"
+#include "fastdia/gbt.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -330,7 +331,28 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       for (int64_t k : neg) { zrow(k, &Xs[fold][row++ * KA]); ys[fold].push_back(0); }
     }
     if (!ok) break;
-      // 3 folds x nn_ensemble networks, trained in parallel (each with its own seed, so the
+      if (const char* e = std::getenv("FASTDIA_S1_GBT"); e && std::atoi(e) > 0) {
+      // Experiment (Alex, 2026-12-19): boosted trees instead of the network in stage 1b, one model per
+      // fold, FASTDIA_S1_GBT = trees (leaves from FASTDIA_S1_LEAVES, default 15). Restored after PR 7
+      // for the test on top of the four positive experiments.
+      GbtParams gp; gp.trees = std::atoi(e); gp.max_leaves = 15; gp.learning_rate = 0.1;
+      if (const char* l = std::getenv("FASTDIA_S1_LEAVES")) gp.max_leaves = std::atoi(l);
+      std::vector<Gbt> g(3);
+      for (int fold = 0; fold < 3; ++fold)  // each fit uses every thread
+        g[fold].fit(Xs[fold], ys[fold], static_cast<int64_t>(ys[fold].size()), KA, gp);
+      std::vector<float> next(n, 0.f);
+#pragma omp parallel
+      {
+        std::vector<float> x(KA);
+#pragma omp for schedule(static)
+        for (int64_t k = 0; k < n; ++k) { zrow(k, x.data()); next[k] = static_cast<float>(g[fold_of(c.query[k])].predict(x.data())); }
+      }
+      r.cand_score.swap(next);
+      pick_best();
+      best_q();
+      continue;
+    }
+    // 3 folds x nn_ensemble networks, trained in parallel (each with its own seed, so the
     // result does not depend on the number of threads)
     const int E = std::max(1, p.nn_ensemble), J = 3 * E;
     std::vector<Mlp> nets(J);
