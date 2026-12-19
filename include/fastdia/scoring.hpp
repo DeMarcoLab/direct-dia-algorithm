@@ -91,6 +91,12 @@ enum Feature : int {
   kLadderPairs,      // fragments with signal whose next ion of the same series and charge also has signal
   kLadderFrac,       // the same / the number of such adjacent pairs among the library fragments scored
   kLadderRun,        // longest run of consecutive ions with signal in one series
+  // --- core window and robust mass (Alex, 2026-12-19; experiment, FASTDIA_CORE=1): core_features() ---
+  kCoreCorrMean,     // mean r of the top-6 fragments vs the best fragment's trace over apex +-2 cycles
+  kCoreCorrCount,    // fragments with r > 0.6 vs that reference trace (apex +-2)
+  kMassErrMed,       // median |ppm| over fragments with signal at apex +-1
+  kMassErrLib,       // library-intensity-weighted mean |ppm| over the same fragments
+  kJointCount,       // fragments with r > 0.6 vs the reference AND |ppm| <= tolerance / 3
   kNumFeatures
 };
 
@@ -131,6 +137,8 @@ void matched_filter_features(const RunIndex& run, const RunIndex* ms1, const Que
 
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p);
+// FASTDIA_CORE experiment: fills kCoreCorrMean..kJointCount.
+void core_features(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p, Scores& out);
 
 // Per-scan local deconvolution of the given candidates (stage-2 peaks): each scan of the scoring window
 // is fitted as a non-negative mix of the candidate's and its neighbours' library spectra, the neighbours'

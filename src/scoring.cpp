@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "claimed_sig", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "claimed_sig", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "core_corr_mean", "core_corr_count", "mass_err_med", "mass_err_lib", "joint_count"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -31,6 +31,8 @@ bool is_classifier_feature(int f) {
   if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
   static const bool lad = [] { const char* e = std::getenv("FASTDIA_LADDER"); return e && std::atoi(e) != 0; }();
   if (f >= kLadderPairs && f <= kLadderRun && !lad) return false;
+  static const bool core = [] { const char* e = std::getenv("FASTDIA_CORE"); return e && std::atoi(e) != 0; }();
+  if (f >= kCoreCorrMean && f <= kJointCount && !core) return false;
   return f != kMassErrSigned && f != kMs1PpmSigned && f != kDcCorr && f != kDcCount && f != kDcMatched &&
          f != kDcAngle;
 }
@@ -698,6 +700,67 @@ void matched_filter_features(const RunIndex& run, const RunIndex* ms1, const Que
       feat[kMfTotal] = static_cast<float>(std::sqrt(std::max(0.0, best_tot)));
       feat[kMfCoherence] = static_cast<float>(best_coh);
       feat[kMfRatio] = static_cast<float>(std::log((std::max(0.0, best_a1) + 1.0) / (std::max(0.0, best_a2) + 1.0)));
+    }
+  }
+}
+
+
+// Core-window and robust mass features (Alex, 2026-12-19). Peaks are 2-3 scans wide, so correlations
+// over apex +-3 pick up interference from neighbouring cycles: these use apex +-2 against the trace of the
+// cleanest fragment (highest summed correlation with the others), and mass errors that one bright
+// interfering fragment cannot dominate.
+void core_features(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p, Scores& out) {
+  const double tol = p.ppm * 1e-6, off = p.ppm_offset * 1e-6;
+  const int H = 2, W = 2 * H + 1;
+#pragma omp parallel
+  {
+    std::vector<float> x, acc;
+    std::vector<double> ppm, r;
+#pragma omp for schedule(dynamic, 256)
+    for (int64_t k = 0; k < out.n; ++k) {
+      const int64_t i = c.query[k];
+      float* feat = &out.features[k * kNumFeatures];
+      const int64_t fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(p.top_f, q.frag_stop[i] - fs));
+      if (F <= 0) continue;
+      x.assign(static_cast<size_t>(F) * W, 0.f); acc.assign(static_cast<size_t>(F) * W, 0.f);
+      const int c0 = c.apex[k] - H;
+      for (int f = 0; f < F; ++f) {
+        const double mzc = q.frag_mz[fs + f] * (1.0 + off);
+        run.xic(q.window[i], mzc * (1 - tol), mzc * (1 + tol), c0, c0 + W, &x[f * W], &acc[f * W], mzc);
+      }
+      // reference = fragment with the highest summed correlation with the others
+      int ref = -1; double bestsum = -1e9;
+      for (int a = 0; a < F; ++a) {
+        double s = 0;
+        for (int b = 0; b < F; ++b) if (b != a) s += pearson(&x[a * W], &x[b * W], W);
+        if (s > bestsum) { bestsum = s; ref = a; }
+      }
+      r.assign(F, 0.0);
+      for (int f = 0; f < F; ++f) r[f] = (f == ref) ? 1.0 : pearson(&x[f * W], &x[ref * W], W);
+      double rs = 0; int rn = 0, good = 0;
+      for (int f = 0; f < std::min(F, 6); ++f) if (f != ref) { rs += r[f]; ++rn; }
+      // per-fragment ppm at apex +-1
+      ppm.clear();
+      double lw = 0, lsum = 0; int joint = 0;
+      for (int f = 0; f < F; ++f) {
+        double in = 0, a = 0;
+        for (int t = H - 1; t <= H + 1; ++t) { in += x[f * W + t]; a += acc[f * W + t]; }
+        const bool sig = in > 0;
+        if (r[f] > 0.6 && sig) ++good;
+        if (!sig) continue;
+        const double e = std::abs(a / in);
+        ppm.push_back(e);
+        lw += q.frag_int[fs + f]; lsum += q.frag_int[fs + f] * e;
+        if (r[f] > 0.6 && e <= p.ppm / 3.0) ++joint;
+      }
+      double med = p.ppm;
+      if (!ppm.empty()) { std::nth_element(ppm.begin(), ppm.begin() + ppm.size() / 2, ppm.end()); med = ppm[ppm.size() / 2]; }
+      feat[kCoreCorrMean] = static_cast<float>(rn ? rs / rn : 0.0);
+      feat[kCoreCorrCount] = static_cast<float>(good);
+      feat[kMassErrMed] = static_cast<float>(med);
+      feat[kMassErrLib] = static_cast<float>(lw > 0 ? lsum / lw : p.ppm);
+      feat[kJointCount] = static_cast<float>(joint);
     }
   }
 }

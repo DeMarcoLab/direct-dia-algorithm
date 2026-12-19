@@ -292,6 +292,11 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       x[kLadderRun] = static_cast<float>(run);
     }
   }
+  if (const char* e = std::getenv("FASTDIA_CORE"); e && std::atoi(e) != 0) {  // experiment (Alex, 2026-12-19)
+    const auto tm = std::chrono::steady_clock::now();
+    core_features(run.ms2, q, r.candidates, sc, r.scores);
+    if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  core features %.1f s\n", seconds_since(tm));
+  }
   if (const char* e = std::getenv("FASTDIA_MATCHED"); e && std::atoi(e) != 0) {  // experiment (Alex, 2026-12-18)
     const auto tm = std::chrono::steady_clock::now();
     matched_filter_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, r.scores);

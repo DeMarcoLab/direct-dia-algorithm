@@ -310,7 +310,15 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       if (pos.size() < 50 || neg.size() < 50) { ok = false; break; }
       std::mt19937_64 rng(p.seed + 1000 * round + fold);
       const size_t want = std::min(neg.size(), static_cast<size_t>(5 * pos.size() + p.nn_neg_extra));
-      for (size_t k = 0; k < want; ++k) std::swap(neg[k], neg[k + rng() % (neg.size() - k)]);
+      size_t k0 = 0;
+      if (const char* e = std::getenv("FASTDIA_HARD_NEG"); e && std::atoi(e) != 0) {
+        // Experiment (Alex, 2026-12-19): half of the negatives are the top-scoring decoys, the rest random
+        const size_t hard = want / 2;
+        std::partial_sort(neg.begin(), neg.begin() + hard, neg.end(),
+                          [&](int64_t a, int64_t b) { return r.cand_score[a] > r.cand_score[b]; });
+        k0 = hard;
+      }
+      for (size_t k = k0; k < want; ++k) std::swap(neg[k], neg[k + rng() % (neg.size() - k)]);
       neg.resize(want);
       Xs[fold].resize((pos.size() + neg.size()) * KA);
       size_t row = 0;
