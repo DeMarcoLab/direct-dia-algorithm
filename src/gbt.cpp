@@ -97,6 +97,7 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     // locals for the clauses (MSVC's OpenMP cannot read lambda captures there)
     const int nth = nthreads;
     const bool par = nth > 1 && m * d >= kParallelCells;
+    (void)par;  // used only with OpenMP
 #pragma omp parallel num_threads(nth) if (par)
     {
       double hg[kBins], hh[kBins];
