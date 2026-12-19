@@ -209,6 +209,22 @@ void write_library_table(const std::string& path, const Library& lib) {
   }
 }
 
+void write_precursor_table(const std::string& path, const Library& lib) {
+  std::ofstream o(path);
+  if (!o) throw std::runtime_error("cannot write " + path);
+  o.precision(9);
+  o << "Modified.Sequence\tStripped.Sequence\tPrecursor.Charge\tPrecursor.Mz\tProtein.Ids\n";
+  for (int64_t i = 0; i < lib.size(); ++i) {
+    if (lib.decoy[i]) continue;
+    std::string stripped = lib.sequence[i], prots;
+    for (char& c : stripped) if (c == 'm') c = 'M';
+    for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
+      prots += (k > lib.prot_start[i] ? ";" : "") + lib.protein_names[lib.prot_ids[k]];
+    o << diann_style(lib.sequence[i]) << '\t' << stripped << '\t' << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t'
+      << prots << '\n';
+  }
+}
+
 // ---------------------------------------------------------------- binary cache
 namespace {
 

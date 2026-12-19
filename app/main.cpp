@@ -29,7 +29,8 @@ const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
 
 usage:
   fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
-  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [filters]
+  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [--predictor TEXT] [filters]
+  fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
   fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
@@ -51,6 +52,9 @@ library:
   --save-lib FILE       search: also save the library built in steps 1-4 as an .fdlib, so the next
                         search with the same FASTA/library and settings starts from it (--lib FILE)
   --label NAME          a name stored in the .fdlib (e.g. "HeLa"); shown by lib-info
+  --predictor TEXT      import-lib: which predictor made the table (stored in the .fdlib, e.g.
+                        "AlphaPeptDeep 1.5.1 pretrained, nce 28, QE"); default "imported table"
+  --out FILE            digest: the precursor table to write
 
   An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
   made. It does not depend on the gradient: retention times are relative and are calibrated per
@@ -100,9 +104,8 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib", "second-pass",
-      "no-deconvolve", "no-protein-evidence",
-      "no-stage2", "no-detection-features", "no-ext-features"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
+      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -285,7 +288,7 @@ Library library_from_file(const std::string& path, const Args& a) {
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);
-  stamp_library(lib, a, path, "imported table");
+  stamp_library(lib, a, path, get(a, "predictor", "imported table"));
   std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
   return lib;
 }
@@ -305,6 +308,18 @@ int import_cmd(const Args& a) {
   if (a.count("label")) lib.set_info("label", get(a, "label", ""));
   save_library(get(a, "out-lib", ""), lib);
   std::cerr << "wrote " << get(a, "out-lib", "") << "\n";
+  return 0;
+}
+
+// Step 1 only: the target precursors fastdia would search, for a predictor outside the binary
+// (tools/alphapeptdeep_library.py). Steps 3-4 then run in import-lib as for any other library.
+int digest_cmd(const Args& a) {
+  if (!a.count("fasta") || !a.count("out")) throw std::runtime_error("digest needs --fasta and --out");
+  const auto t0 = Clock::now();
+  const Library lib = digest(read_fasta(get(a, "fasta", "")), digest_params(a));
+  write_precursor_table(get(a, "out", ""), lib);
+  std::cerr << "digest: " << lib.n_targets() << " target precursors from " << lib.protein_names.size()
+            << " proteins -> " << get(a, "out", "") << " (" << secs(t0) << " s)\n";
   return 0;
 }
 
@@ -482,6 +497,7 @@ int main(int argc, char** argv) {
     if (cmd == "bench") return bench(a);
     if (cmd == "simulate") return simulate_cmd(a);
     if (cmd == "import-lib") return import_cmd(a);
+    if (cmd == "digest") return digest_cmd(a);
     std::cerr << kUsage;
     return 2;
   } catch (const std::exception& e) {

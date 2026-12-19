@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Find, generate or import the predicted spectral library that fastdia searches with.
 
-fastdia does not predict spectra itself: it uses a library predicted once by DIA-NN's built-in
-deep-learning predictor (or any library in DIA-NN's table format). This module keeps those
-libraries in one place, keyed by FASTA + digest settings, so the prediction runs only once.
+fastdia does not predict spectra itself (step 2): it uses a library predicted once by a pre-trained
+predictor, chosen with --predictor:
+  diann          DIA-NN's built-in predictor (default): DIA-NN digests the FASTA and predicts
+  alphapeptdeep  AlphaPeptDeep's pre-trained models: fastdia digests the FASTA (fastdia digest),
+                 tools/alphapeptdeep_library.py predicts, in its own environment
+                 (environment-alphapeptdeep.yml)
+Any library in DIA-NN's table format can also be imported. This module keeps the libraries in one
+place, keyed by FASTA + digest settings (+ predictor), so the prediction runs only once.
 
 Default location:  $FASTDIA_LIB_DIR, else ~/.fastdia/libraries
 File names:        <fasta name>.<settings key>.<ext>, where ext is
@@ -21,9 +26,12 @@ relative and calibrated per run. Give one a name with --label (e.g. HeLa) and re
 
 Run as a script to prepare a library without searching:
   python3 tools/diann_library.py --fasta human.fasta [--diann /path/to/diann] [--library FILE] [--label NAME] [--yes]
+  python3 tools/diann_library.py --fasta human.fasta --predictor alphapeptdeep --generate \
+      [--apd-instrument Exploris480 --apd-nce 28] [--apd-python ~/miniforge3/envs/fastdia-apd/bin/python]
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -37,6 +45,8 @@ from _deps import require  # noqa: E402
 DEFAULTS = dict(missed_cleavages=1, min_length=7, max_length=30, min_charge=2, max_charge=3,
                 min_mz=400.0, max_mz=1200.0, var_mods=1)
 LIB_COLUMNS = ("Product.Mz", "ProductMz", "FragmentMz")  # a table with one of these is a library
+PREDICTORS = ("diann", "alphapeptdeep")
+APD_ENV = "fastdia-apd"  # conda env from environment-alphapeptdeep.yml
 
 
 def add_settings_args(ap):
@@ -57,7 +67,16 @@ def add_library_args(ap):
     ap.add_argument("--label", help="name to store with a newly made library (e.g. HeLa), to select it later "
                                     "with --library NAME")
     ap.add_argument("--lib-dir", help="library folder (default $FASTDIA_LIB_DIR or ~/.fastdia/libraries)")
-    ap.add_argument("--generate", action="store_true", help="generate with DIA-NN without asking if none is found")
+    ap.add_argument("--generate", action="store_true",
+                    help="generate with the chosen --predictor without asking if none is found")
+    ap.add_argument("--predictor", choices=PREDICTORS, default="diann",
+                    help="step 2 predictor for a new library: diann (default) or alphapeptdeep")
+    ap.add_argument("--apd-python", help="python of the AlphaPeptDeep environment (default $FASTDIA_APD_PYTHON, "
+                                         "this python if it has peptdeep, else 'conda run -n fastdia-apd python')")
+    ap.add_argument("--apd-instrument", default="Lumos",
+                    help="AlphaPeptDeep MS2 model instrument: Lumos, QE, Exploris480, Astral, timsTOF, ... (default Lumos)")
+    ap.add_argument("--apd-nce", type=float, default=30.0, help="AlphaPeptDeep collision energy (default 30)")
+    ap.add_argument("--apd-device", default="cpu", help="AlphaPeptDeep device: cpu, gpu or mps (default cpu)")
     ap.add_argument("--yes", action="store_true", help="never ask; fail if no library can be found or made")
     ap.add_argument("--decoys", choices=["predicted", "mutated"], default="predicted",
                     help="fastdia only. predicted (default): DIA-NN also predicts a shuffled copy of the FASTA, used as decoys; "
@@ -67,6 +86,18 @@ def add_library_args(ap):
 
 def settings_of(a):
     return {k: getattr(a, k) for k in DEFAULTS}
+
+
+def key_settings(a, settings):
+    """What the library name depends on. DIA-NN keeps the original key (existing libraries stay found);
+    AlphaPeptDeep adds the predictor and its instrument/NCE, so both libraries can live side by side."""
+    if getattr(a, "predictor", "diann") == "alphapeptdeep":
+        return dict(settings, predictor="alphapeptdeep", instrument=a.apd_instrument, nce=a.apd_nce)
+    return settings
+
+
+def apd_description(a):
+    return f"AlphaPeptDeep pretrained (instrument {a.apd_instrument}, nce {a.apd_nce:g})"
 
 
 def settings_flags(s):
@@ -212,20 +243,29 @@ def decoy_fasta(fasta, out):
     return out
 
 
-def decoy_table(a, d, name, settings, log):
-    """DIA-NN-predicted decoys for a.fasta as a TSV table, made once and kept next to the library."""
+def decoy_table(fastdia, a, d, name, settings, log):
+    """Decoys for a.fasta as a TSV table: its shuffled copy predicted by the same predictor as the targets,
+    made once and kept next to the library."""
     tsv = os.path.join(d, name + ".decoys.tsv")
     if os.path.exists(tsv):
         return tsv
-    if not getattr(a, "diann", None):
+    apd = getattr(a, "predictor", "diann") == "alphapeptdeep"
+    if not apd and not getattr(a, "diann", None):
         sys.exit("--decoys predicted needs --diann (DIA-NN predicts the shuffled decoy FASTA once per library); "
                  "or use --decoys mutated")
     fa = decoy_fasta(a.fasta, os.path.join(d, name + ".decoys.fasta"))
-    print(f"predicting decoys from {fa} with DIA-NN (once per FASTA + settings)", file=sys.stderr)
-    spec = generate_with_diann(a.diann, fa, settings, d, name + ".decoys", getattr(a, "threads", 0), log)
-    pq = speclib_to_parquet(a.diann, spec, d, name + ".decoys", getattr(a, "threads", 0), log)
-    parquet_to_tsv(pq, tsv)
-    for p in (spec, pq, fa):
+    print(f"predicting decoys from {fa} with {'AlphaPeptDeep' if apd else 'DIA-NN'} (once per FASTA + settings)",
+          file=sys.stderr)
+    if apd:
+        out = generate_with_alphapeptdeep(fastdia, fa, settings, d, name + ".decoys", a, log)
+        os.replace(out, tsv)
+        tmp = [fa]
+    else:
+        spec = generate_with_diann(a.diann, fa, settings, d, name + ".decoys", getattr(a, "threads", 0), log)
+        pq = speclib_to_parquet(a.diann, spec, d, name + ".decoys", getattr(a, "threads", 0), log)
+        parquet_to_tsv(pq, tsv)
+        tmp = [spec, pq, fa]
+    for p in tmp:
         if os.path.exists(p):
             os.remove(p)
     return tsv
@@ -233,6 +273,46 @@ def decoy_table(a, d, name, settings, log):
 
 def fdlib_name(name, a):
     return name + (".pdecoy" if getattr(a, "decoys", "mutated") == "predicted" else "")
+
+
+def apd_python(a):
+    """Command prefix that runs python in the AlphaPeptDeep environment."""
+    exe = a.apd_python or os.environ.get("FASTDIA_APD_PYTHON")
+    if exe:
+        return [exe]
+    if importlib.util.find_spec("peptdeep") is not None:  # this python already has it
+        return [sys.executable]
+    conda = shutil.which("conda") or shutil.which("mamba") or shutil.which("micromamba")
+    if conda:
+        return [conda, "run", "-n", APD_ENV, "python"]
+    sys.exit("AlphaPeptDeep needs its own environment: conda env create -f environment-alphapeptdeep.yml, "
+             "then pass --apd-python <that env>/bin/python (or set FASTDIA_APD_PYTHON). See docs/usage.md section 4.")
+
+
+def generate_with_alphapeptdeep(fastdia, fasta, settings, d, name, a, log):
+    """Step 1 in fastdia (fastdia digest), step 2 with AlphaPeptDeep; returns the library table."""
+    prec = os.path.join(d, name + ".precursors.tsv")
+    out = os.path.join(d, name + ".tsv")
+    t0 = time.time()
+    run([fastdia, "digest", "--fasta", fasta, "--out", prec] + settings_flags(settings), log)
+    cmd = apd_python(a) + [os.path.join(os.path.dirname(os.path.abspath(__file__)), "alphapeptdeep_library.py"),
+                           "--precursors", prec, "--out", out, "--instrument", a.apd_instrument,
+                           "--nce", str(a.apd_nce), "--device", a.apd_device]
+    threads = getattr(a, "threads", 0) or os.cpu_count() or 1
+    if a.apd_device == "cpu" and threads > 1:
+        cmd += ["--processes", str(threads), "--threads", "1"]  # ~1.5x faster than one process with N threads
+    else:
+        cmd += ["--threads", str(threads)]
+    run(cmd, log)
+    os.remove(prec)
+    print(f"AlphaPeptDeep library: {out} ({time.time() - t0:.0f} s)", file=sys.stderr)
+    return out
+
+
+def generate(fastdia, a, settings, d, name, log):
+    if a.predictor == "alphapeptdeep":
+        return generate_with_alphapeptdeep(fastdia, a.fasta, settings, d, name, a, log)
+    return generate_with_diann(a.diann, a.fasta, settings, d, name, getattr(a, "threads", 0), log)
 
 
 def to_fdlib(fastdia, source, d, name, settings, a, log):
@@ -255,17 +335,20 @@ def to_fdlib(fastdia, source, d, name, settings, a, log):
     decoys = []
     if getattr(a, "decoys", "mutated") == "predicted":
         if getattr(a, "fasta", None):
-            decoys = ["--decoy-lib", decoy_table(a, d, name, settings, log)]
+            decoys = ["--decoy-lib", decoy_table(fastdia, a, d, name, settings, log)]
         else:
             sys.exit("--decoys predicted needs --fasta (the decoys are predicted from its shuffled copy); "
                      "or use --decoys mutated")
-    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd] + settings_flags(settings) + decoys
-        + (["--label", label] if label else [])
+    made_by_apd = getattr(a, "predictor", "diann") == "alphapeptdeep" and not getattr(a, "library", None)
+    predictor = apd_description(a) if made_by_apd else ("DIA-NN built-in predictor" if not getattr(a, "library", None)
+                                                         else "imported table")
+    run([fastdia, "import-lib", "--lib", src, "--out-lib", fd, "--predictor", predictor] + settings_flags(settings)
+        + decoys + (["--label", label] if label else [])
         + (["--fasta", a.fasta] if getattr(a, "fasta", None) else []), log)  # gene names for gene-level FDR
     with open(os.path.join(d, fdn + ".json"), "w") as f:
         json.dump(dict(source=os.path.abspath(source), fasta=os.path.abspath(a.fasta) if a.fasta else "",
-                       label=label or "", settings=settings, decoys=getattr(a, "decoys", "mutated"),
-                       created=time.ctime()), f, indent=2)
+                       label=label or "", predictor=predictor, settings=settings,
+                       decoys=getattr(a, "decoys", "mutated"), created=time.ctime()), f, indent=2)
     return fd
 
 
@@ -286,7 +369,7 @@ def list_libraries(d):
         if f.endswith(".fdlib"):
             p = os.path.join(d, f)
             m = read_meta(p)
-            out.append(dict(path=p, name=f[: -len(".fdlib")], label=m.get("label", ""),
+            out.append(dict(path=p, name=f[: -len(".fdlib")], label=m.get("label", ""), predictor=m.get("predictor", ""),
                             fasta=m.get("fasta", ""), source=m.get("source", ""), created=m.get("created", ""),
                             settings=m.get("settings", {}), mb=os.path.getsize(p) / 1e6))
     return out
@@ -304,8 +387,9 @@ def find_by_name(d, ref):
     return hits[0]["path"] if hits else None
 
 
-def find_existing(d, name, fasta, fdn=None):
-    """Libraries already in the default folder for this key, then candidates next to the FASTA."""
+def find_existing(d, name, fasta, fdn=None, predictor="diann"):
+    """Libraries already in the default folder for this key, then candidates next to the FASTA
+    (DIA-NN only: a library found next to the FASTA says nothing about which predictor made it)."""
     p = os.path.join(d, (fdn or name) + ".fdlib")
     if os.path.exists(p):
         return p, []
@@ -313,6 +397,8 @@ def find_existing(d, name, fasta, fdn=None):
         p = os.path.join(d, name + ext)
         if os.path.exists(p):
             return p, []
+    if predictor != "diann":
+        return None, []
     stem = name.split(".")[0]
     here = os.path.dirname(os.path.abspath(fasta))
     cands = []
@@ -345,36 +431,41 @@ def resolve_library(a, fastdia):
         return a.library  # ready to search: used in place, settings stored inside it
     if not a.fasta:
         sys.exit("give --fasta (to find or make its library) or --library (a ready .fdlib or its label)")
-    name = library_key(a.fasta, settings)
+    name = library_key(a.fasta, key_settings(a, settings))
     log = os.path.join(d, name + ".log")
     if a.library:
         return to_fdlib(fastdia, a.library, d, name, settings, a, log)
-    found, cands = find_existing(d, name, a.fasta, fdlib_name(name, a))
+    found, cands = find_existing(d, name, a.fasta, fdlib_name(name, a), getattr(a, "predictor", "diann"))
     if found:
         print(f"library: {found}", file=sys.stderr)
         return found if found.endswith(".fdlib") else to_fdlib(fastdia, found, d, name, settings, a, log)
-    print(f"No predicted library for {os.path.basename(a.fasta)} with these settings in {d}", file=sys.stderr)
+    who = "AlphaPeptDeep" if a.predictor == "alphapeptdeep" else "DIA-NN"
+    print(f"No {who}-predicted library for {os.path.basename(a.fasta)} with these settings in {d}", file=sys.stderr)
     if a.generate:
-        return to_fdlib(fastdia, generate_with_diann(a.diann, a.fasta, settings, d, name, getattr(a, "threads", 0), log),
-                        d, name, settings, a, log)
+        return to_fdlib(fastdia, generate(fastdia, a, settings, d, name, log), d, name, settings, a, log)
     if a.yes or not sys.stdin.isatty():
-        sys.exit("give --library FILE to import one, or --generate --diann PATH to predict it with DIA-NN")
+        sys.exit("give --library FILE to import one, or --generate to predict it (--diann PATH for DIA-NN, "
+                 "or --predictor alphapeptdeep)")
     print("Options:", file=sys.stderr)
     opts = {}
     for i, c in enumerate(cands, 1):
         print(f"  [{i}] import {c}", file=sys.stderr)
         opts[str(i)] = c
     print("  [g] generate it now with DIA-NN" + ("" if a.diann else " (needs --diann)"), file=sys.stderr)
+    print("  [a] generate it now with AlphaPeptDeep (pre-trained; its own conda environment)", file=sys.stderr)
     print("  [p] give the path of a library to import", file=sys.stderr)
     print("  [q] quit", file=sys.stderr)
-    r = ask("> ", set(opts) | {"g", "p", "q"})
+    r = ask("> ", set(opts) | {"g", "a", "p", "q"})
     if r == "q":
         sys.exit(1)
-    if r == "g":
-        if not a.diann:
+    if r in ("g", "a"):
+        if r == "g" and not a.diann:
             a.diann = input("path to the DIA-NN executable: ").strip()
-        return to_fdlib(fastdia, generate_with_diann(a.diann, a.fasta, settings, d, name, getattr(a, "threads", 0), log),
-                        d, name, settings, a, log)
+        if (r == "a") != (a.predictor == "alphapeptdeep"):  # the library name depends on the predictor
+            a.predictor = "alphapeptdeep" if r == "a" else "diann"
+            name = library_key(a.fasta, key_settings(a, settings))
+            log = os.path.join(d, name + ".log")
+        return to_fdlib(fastdia, generate(fastdia, a, settings, d, name, log), d, name, settings, a, log)
     path = opts[r] if r in opts else input("library file: ").strip()
     return to_fdlib(fastdia, path, d, name, settings, a, log)
 
@@ -403,7 +494,8 @@ def print_libraries(d):
               f"z {s.get('min_charge')}-{s.get('max_charge')}, m/z {s.get('min_mz')}-{s.get('max_mz')}, "
               f"var mods {s.get('var_mods')}") if s else "settings: see fastdia lib-info"
         print(f"  {x['label'] or '-':<12} {x['name']}  ({x['mb']:.0f} MB, {x['created'] or '?'})\n"
-              f"               FASTA {x['fasta'] or '?'}; {st}")
+              f"               FASTA {x['fasta'] or '?'}; {st}\n"
+              f"               predictor: {x['predictor'] or 'see fastdia lib-info'}")
 
 
 def main():
