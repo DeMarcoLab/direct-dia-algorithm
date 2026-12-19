@@ -2,6 +2,17 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-19 (PR 5 + PR 6 merged, multithreading and cleanup)
+
+Result: **one rule reworded (R18), the rest hold.**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| **R18 decoys** | **Reworded** | R18 said decoys are predicted "by DIA-NN (DIA-NN stays the only predictor)", which PR 6 (R7, AlphaPeptDeep) contradicts. Now: predicted by the same predictor as the targets. Only DIA-NN-predicted decoys have been entrapment-tested (R12). |
+| G1 speed | OK | Synthetic 2,000-protein run, 4 threads: search 120 s -> 81 s, mzML read 8.0 s -> 3.3 s; report bit-identical. |
+| G2 / R12 FDR | OK | No change to any result: default report, kept experiments and trace dump are byte-identical before and after. |
+| R1, R2 | OK | Still one C++17 binary, no new dependency; builds without OpenMP with warnings as errors. |
+
 ## 2026-12-17 (PR 5 before merge: DIA-NN scout + fastdia scoring work)
 
 Result: **no open deviation; one wording to confirm (R7).**

@@ -465,12 +465,24 @@ These environment variables are for experiments only and are not part of the int
 | `FASTDIA_RT_TOL_FACTOR` | Scales the second-pass RT window. |
 | `FASTDIA_CAL_FRACTION`, `FASTDIA_SECOND_PASS` | Override the final-fit fraction and the second pass. |
 | `FASTDIA_HALF_WIDTH`, `FASTDIA_MIN_PPM` | Override the scoring half-window (cycles) and the minimum MS2/MS1 tolerance. |
-| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DC_PROFILES`, `FASTDIA_DETECTION` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); whole-peak deconvolution of the stage-2 peaks; one-scan-peak scores. |
+| `FASTDIA_PROT_EVIDENCE`, `FASTDIA_NN_TRAIN_Q`, `FASTDIA_STAGE2_Q`, `FASTDIA_DETECTION` | Protein-evidence pass on/off; q-value of the network's positives; stage-2 q (0 = off); one-scan-peak scores. |
 | `FASTDIA_DECONVOLVE=0`, `FASTDIA_N_CAND` | Turn the deconvolution off; candidates per precursor. |
-| `FASTDIA_NO_MS1=1`, `FASTDIA_DUMP_RAW=1` | Ignore the MS1 scans (ablation); add the raw 12 x 11 XIC and library intensities to the `FASTDIA_DUMP_EXT` dump. |
-| `FASTDIA_EXT` (0 off, 1 all, 2 scalar), `FASTDIA_DUMP_EXT=file.tsv`, `FASTDIA_ST2_PEAK=1` | Extended scores in stage 2; dump best peaks with them; let stage 2 pick the peak. |
+| `FASTDIA_NO_MS1=1` | Ignore the MS1 scans (ablation). |
+| `FASTDIA_EXT` (0 off, 1 all, 2 scalar), `FASTDIA_DUMP_EXT=file.tsv` | Extended scores in stage 2; dump best peaks with them. |
 | `FASTDIA_RT_CORR`, `FASTDIA_RT_TOL_RAW` | Per-run RT composition correction on/off; window from uncorrected residuals. |
-| `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, and each RT fit (IDs, knots, residuals). |
+| `FASTDIA_TIMING=1` | Prints the deconvolution times and counts, each RT fit (IDs, knots, residuals), the classification and stage-2 tree times. |
+| `FASTDIA_SCORE_CACHE=prefix`, `FASTDIA_DUMP_TRACE=file.tsv` | Save/reuse candidates and scores per library size; write where each precursor drops out. |
+| `FASTDIA_PROT_EXPECT=1`, `FASTDIA_MATCHED=1`, `FASTDIA_LADDER=1` | The three opt-in score experiments still in the code (each +1.4-1.8%, within seed noise). |
+
+The experiment and dump code lives in `src/experiments.cpp`, so `search()` in `src/pipeline.cpp` holds only
+the default path.
+
+**Removed on 2026-12-19** (no gain in the tests above; the code is in git at commit `f54985f`):
+`FASTDIA_SUBTRACT`, `FASTDIA_CLAIMED` and `FASTDIA_DUMP_CLAIMED`, `FASTDIA_CORE`, `FASTDIA_HARD_NEG`,
+`FASTDIA_S1_GBT`/`FASTDIA_S1_LEAVES`, `FASTDIA_DC_PROFILES` (`SearchParams::dc_profiles`, the `dc_*` scores),
+`FASTDIA_ST2_PEAK` (`SearchParams::stage2_pick_peak`), `FASTDIA_DUMP_RICH` (with `tools/diagnostics/rich_net.py`)
+and `FASTDIA_DUMP_RAW`. Their results stay in the sections above. Default output is bit-identical before and
+after (synthetic 2,000-protein run, and the three kept experiments with `FASTDIA_DUMP_TRACE`).
 
 ## Status and next (2026-12-17)
 

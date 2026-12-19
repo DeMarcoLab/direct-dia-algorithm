@@ -36,6 +36,7 @@ add_library(fastdia_core STATIC
   src/gbt.cpp
   src/protein_fdr.cpp
   src/pipeline.cpp
+  src/experiments.cpp
   src/synthetic.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)

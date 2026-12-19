@@ -13,9 +13,6 @@ namespace fastdia {
 int ext_feature_count();
 
 // Developer aid: raw 12 x 11 fragment XIC around the apex + 12 library intensities per candidate.
-int raw_matrix_width();
-void raw_matrix(const RunIndex& ms2, const Queries& q, const Candidates& c, const ScoringParams& p,
-                const std::vector<int64_t>& cands, std::vector<float>& out);
 std::string ext_feature_name(int f);
 // Fills out (cands.size() x ext_feature_count(), row-major) for the candidates `cands`.
 // `sequence` is the library's modified sequence per query row.

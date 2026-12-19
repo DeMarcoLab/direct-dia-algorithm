@@ -78,9 +78,7 @@ struct SearchParams {
   CalibrationParams calibration;
   double report_fdr = 0.01;
   double stage2_q = 0.3;         // boosted-tree rescoring of best peaks to this q (0 = off)
-  bool stage2_pick_peak = false; // stage 2 scores all candidates and picks the peak
   bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
-  bool dc_profiles = false;      // deconvolve every scan of the stage-2 peaks (dc_* scores)
   bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence);
                                  // +6% at a real 1% FDR on in-protein entrapment (docs/scores.md)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)

@@ -5,7 +5,9 @@
 // DIA-NN paper, Spectronaut's documentation and AlphaDIA's MS1 block.
 // Tried and dropped on 2026-12-16 (no gain on HeLa entrapment, see docs/scores.md): per-fragment
 // correlations vs a best-fragment profile, tight-tolerance re-extraction, apex coincidence,
-// fragment M-1/M+1. They are in git history (commit f4faf94).
+// fragment M-1/M+1. They are in git history (commit f4faf94). Dropped on 2026-12-19 for the same
+// reason: per-scan profile deconvolution (dc_*), claimed signal, core-window/robust-mass scores
+// (commit f54985f has them).
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -62,10 +64,6 @@ enum Feature : int {
   kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
   kDecResid,         // |residual| / |observed| over all channels of the fit
   kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/scores.md
-  kDcCorr,           // after per-scan deconvolution (stage-2 peaks only, else = raw): mean top-6 fragment correlation
-  kDcCount,          //   fragments correlating > 0.6 with the cleaned profile
-  kDcMatched,        //   fragments with signal left near the apex
-  kDcAngle,          //   spectral angle of the cleaned fragment areas
   // --- evidence for one-scan peaks (2026-12-17; ideas from alphadia-search-rs 51627d7, Apache-2.0:
   // detection/faint.rs, scan_context, window_share; reimplemented, see src/detection.cpp) ---
   kDetFaintHits,     // hit terms of the seen/missed fragment likelihood ratio at the apex scan, best abundance
@@ -78,9 +76,6 @@ enum Feature : int {
   // --- expected protein evidence (Alex, 2026-12-18; experiment, FASTDIA_PROT_EXPECT=1): set by search() ---
   kProtAbundDev,     // log_area minus the area expected from the protein's confident precursors (+ peptide terms)
   kProtGraded,       // log(1 + other target precursors of the protein at q <= 5%, weighted 1 - q/0.05)
-  // --- claimed signal (Alex, 2026-12-18; experiment, FASTDIA_CLAIMED=1): set by search() ---
-  kClaimedSig,       // share (library-weighted) of the fragments with signal that are top fragments of a confident
-                     // target of another precursor pair in the same window, apex within 2 cycles
   // --- MS1 + MS2 matched filter (Alex, 2026-12-18; experiment, FASTDIA_MATCHED=1): matched_filter_features() ---
   kMfMs2,            // signed sqrt of the matched-filter statistic of the fragment channels (one Gaussian profile)
   kMfMs1,            // same for the three MS1 isotope channels (averagine ratios)
@@ -91,17 +86,12 @@ enum Feature : int {
   kLadderPairs,      // fragments with signal whose next ion of the same series and charge also has signal
   kLadderFrac,       // the same / the number of such adjacent pairs among the library fragments scored
   kLadderRun,        // longest run of consecutive ions with signal in one series
-  // --- core window and robust mass (Alex, 2026-12-19; experiment, FASTDIA_CORE=1): core_features() ---
-  kCoreCorrMean,     // mean r of the top-6 fragments vs the best fragment's trace over apex +-2 cycles
-  kCoreCorrCount,    // fragments with r > 0.6 vs that reference trace (apex +-2)
-  kMassErrMed,       // median |ppm| over fragments with signal at apex +-1
-  kMassErrLib,       // library-intensity-weighted mean |ppm| over the same fragments
-  kJointCount,       // fragments with r > 0.6 vs the reference AND |ppm| <= tolerance / 3
   kNumFeatures
 };
 
 const char* feature_name(int f);
-// False for features that only carry calibration data (signed mass errors).
+// False for features that only carry calibration data (signed mass errors) and for experiment
+// features whose switch is off.
 bool is_classifier_feature(int f);
 
 struct Scores;
@@ -126,7 +116,6 @@ struct Scores {
   std::vector<float> features;     // n x kNumFeatures, row-major
   std::vector<float> frag_area;    // n x top_f areas (0 for missing fragments), for step 10
   std::vector<float> apex3;        // n x top_f signal at the apex +- 1 (scratch for the deconvolution)
-  int64_t n_deconvolved = 0;       // peaks deconvolve_profiles fitted (had neighbours)
   float at(int64_t i, int f) const { return features[i * kNumFeatures + f]; }
 };
 
@@ -137,15 +126,6 @@ void matched_filter_features(const RunIndex& run, const RunIndex* ms1, const Que
 
 Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries& q, const Candidates& c,
                         const ScoringParams& p);
-// FASTDIA_CORE experiment: fills kCoreCorrMean..kJointCount.
-void core_features(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p, Scores& out);
-
-// Per-scan local deconvolution of the given candidates (stage-2 peaks): each scan of the scoring window
-// is fitted as a non-negative mix of the candidate's and its neighbours' library spectra, the neighbours'
-// share is subtracted from the candidate's fragment traces, and kDc* are computed on what is left.
-void deconvolve_profiles(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
-                         const std::vector<int64_t>& cands, Scores& out);
-
 // Fills the kDec* features of `out` (called by score_candidates when p.deconvolve).
 void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
                            Scores& out);
