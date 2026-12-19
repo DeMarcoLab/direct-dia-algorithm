@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <random>
+#include <cstdlib>
+#include <string>
 #include <stdexcept>
 
 namespace fastdia {
@@ -28,8 +31,6 @@ std::vector<float> qvalues(const std::vector<float>& score, const std::vector<ui
 
 namespace {
 
-// Features fed to the discriminant (kMassErrSigned depends on the calibration offset only).
-bool used(int f) { return f != kMassErrSigned; }
 
 // Solve A x = b for symmetric positive definite A (Cholesky), A is n x n row-major.
 std::vector<double> solve_spd(std::vector<double> A, std::vector<double> b, int n) {
@@ -57,8 +58,127 @@ std::vector<double> solve_spd(std::vector<double> A, std::vector<double> b, int 
 
 }  // namespace
 
+std::vector<int> linear_feature_default() {
+  std::vector<int> v;
+  for (int f = 0; f < kNumFeatures; ++f)
+    if (is_classifier_feature(f)) v.push_back(f);
+  return v;
+}
+
+namespace {
+
+// ---- stage 2: a small MLP (K -> h1 -> h2 -> 1, ReLU, logistic loss, Adam) -----------------
+struct Mlp {
+  int K = 0, H1 = 0, H2 = 0;
+  std::vector<float> w1, b1, w2, b2, w3;
+  float b3 = 0;
+
+  void init(int k, int h1, int h2, std::mt19937_64& rng) {
+    K = k; H1 = h1; H2 = h2;
+    // He initialisation from our own uniform draws (identical on every platform)
+    auto uni = [&](double scale) { return static_cast<float>(scale * (2.0 * ((rng() >> 11) * 0x1.0p-53) - 1.0)); };
+    w1.resize(static_cast<size_t>(H1) * K); b1.assign(H1, 0.f);
+    w2.resize(static_cast<size_t>(H2) * H1); b2.assign(H2, 0.f);
+    w3.resize(H2); b3 = 0.f;
+    // drawn output unit by output unit (the original order), stored input-major (see forward)
+    for (int j = 0; j < H1; ++j)
+      for (int i = 0; i < K; ++i) w1[static_cast<size_t>(i) * H1 + j] = uni(std::sqrt(6.0 / K));
+    for (int j = 0; j < H2; ++j)
+      for (int i = 0; i < H1; ++i) w2[static_cast<size_t>(i) * H2 + j] = uni(std::sqrt(6.0 / H1));
+    for (auto& v : w3) v = uni(std::sqrt(6.0 / H2));
+  }
+  // returns the logit; a1/a2 receive the hidden activations
+  // Weights are stored input-major (w1[i * H1 + j]), so the inner loops run over the output units
+  // and vectorise; each unit still sums its inputs in order 0..K-1, as a plain dot product would.
+  float forward(const float* x, float* a1, float* a2) const {
+    std::copy(b1.begin(), b1.end(), a1);
+    for (int i = 0; i < K; ++i) {
+      const float xi = x[i];
+      const float* w = &w1[static_cast<size_t>(i) * H1];
+      for (int j = 0; j < H1; ++j) a1[j] += w[j] * xi;
+    }
+    for (int j = 0; j < H1; ++j) a1[j] = a1[j] > 0 ? a1[j] : 0.f;
+    std::copy(b2.begin(), b2.end(), a2);
+    for (int i = 0; i < H1; ++i) {
+      const float ai = a1[i];
+      const float* w = &w2[static_cast<size_t>(i) * H2];
+      for (int j = 0; j < H2; ++j) a2[j] += w[j] * ai;
+    }
+    for (int j = 0; j < H2; ++j) a2[j] = a2[j] > 0 ? a2[j] : 0.f;
+    float o = b3;
+    for (int i = 0; i < H2; ++i) o += w3[i] * a2[i];
+    return o;
+  }
+};
+
+// Trains on rows (z-scored features X, row-major n x K) with labels y (1 target, 0 decoy).
+Mlp train_mlp(const std::vector<float>& X, const std::vector<uint8_t>& y, int K, const FdrParams& p, uint64_t seed) {
+  std::mt19937_64 rng(seed);
+  Mlp m;
+  m.init(K, p.nn_hidden1, p.nn_hidden2, rng);
+  const size_t n = y.size();
+  // class weights: balance targets and decoys
+  double npos = 0;
+  for (uint8_t v : y) npos += v;
+  const double wpos = 0.5 * n / std::max(1.0, npos), wneg = 0.5 * n / std::max(1.0, n - npos);
+  std::vector<float*> params = {m.w1.data(), m.b1.data(), m.w2.data(), m.b2.data(), m.w3.data(), &m.b3};
+  std::vector<size_t> sizes = {m.w1.size(), m.b1.size(), m.w2.size(), m.b2.size(), m.w3.size(), 1};
+  std::vector<std::vector<float>> g(6), mom(6), var(6);
+  for (int t = 0; t < 6; ++t) { g[t].assign(sizes[t], 0.f); mom[t].assign(sizes[t], 0.f); var[t].assign(sizes[t], 0.f); }
+  std::vector<size_t> order(n);
+  std::iota(order.begin(), order.end(), 0);
+  std::vector<float> a1(m.H1), a2(m.H2), d1(m.H1), d2(m.H2);
+  const double b1c = 0.9, b2c = 0.999, eps = 1e-8;
+  int64_t step = 0;
+  for (int ep = 0; ep < p.nn_epochs; ++ep) {
+    for (size_t k = n; k > 1; --k) std::swap(order[k - 1], order[rng() % k]);
+    for (size_t s0 = 0; s0 < n; s0 += p.nn_batch) {
+      const size_t s1 = std::min(n, s0 + static_cast<size_t>(p.nn_batch));
+      for (auto& v : g) std::fill(v.begin(), v.end(), 0.f);
+      for (size_t s = s0; s < s1; ++s) {
+        const size_t r = order[s];
+        const float* x = &X[r * K];
+        const float o = m.forward(x, a1.data(), a2.data());
+        const double prob = 1.0 / (1.0 + std::exp(-static_cast<double>(o)));
+        const float d = static_cast<float>((prob - y[r]) * (y[r] ? wpos : wneg));
+        for (int i = 0; i < m.H2; ++i) { g[4][i] += d * a2[i]; d2[i] = a2[i] > 0 ? d * m.w3[i] : 0.f; }
+        g[5][0] += d;
+        for (int i = 0; i < m.H1; ++i) {  // d1[i] sums over j in order, as before
+          float* gw = &g[2][static_cast<size_t>(i) * m.H2];
+          const float* w = &m.w2[static_cast<size_t>(i) * m.H2];
+          float acc = 0.f;
+          for (int j = 0; j < m.H2; ++j) { gw[j] += d2[j] * a1[i]; acc += d2[j] * w[j]; }
+          d1[i] = acc;
+        }
+        for (int j = 0; j < m.H2; ++j) g[3][j] += d2[j];
+        for (int j = 0; j < m.H1; ++j)
+          if (a1[j] <= 0) d1[j] = 0.f;  // ReLU gate: those units pass no gradient
+        for (int i = 0; i < K; ++i) {
+          const float xi = x[i];
+          float* gw = &g[0][static_cast<size_t>(i) * m.H1];
+          for (int j = 0; j < m.H1; ++j) gw[j] += d1[j] * xi;
+        }
+        for (int j = 0; j < m.H1; ++j) g[1][j] += d1[j];
+      }
+      ++step;
+      const double inv = 1.0 / static_cast<double>(s1 - s0);
+      const double lr = p.nn_lr * std::sqrt(1 - std::pow(b2c, step)) / (1 - std::pow(b1c, step));
+      for (int t = 0; t < 6; ++t)
+        for (size_t i = 0; i < sizes[t]; ++i) {
+          const double gi = g[t][i] * inv + (t % 2 == 0 && t < 5 ? 1e-4 * params[t][i] : 0.0);  // small L2 on weights
+          mom[t][i] = static_cast<float>(b1c * mom[t][i] + (1 - b1c) * gi);
+          var[t][i] = static_cast<float>(b2c * var[t][i] + (1 - b2c) * gi * gi);
+          params[t][i] -= static_cast<float>(lr * mom[t][i] / (std::sqrt(var[t][i]) + eps));
+        }
+    }
+  }
+  return m;
+}
+
+}  // namespace
+
 FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, const uint8_t* query_is_decoy,
-                   const FdrParams& p) {
+                   const FdrParams& p, const int64_t* pair) {
   const int64_t n = s.n;
   const int K = kNumFeatures;
   FdrResult r;
@@ -113,9 +233,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   pick_best();
   best_q();
 
-  std::vector<int> fi;
-  for (int f = 0; f < K; ++f)
-    if (used(f)) fi.push_back(f);
+  const std::vector<int> fi = p.linear_features.empty() ? linear_feature_default() : p.linear_features;
   const int m = static_cast<int>(fi.size());
   for (int it = 0; it < p.iterations; ++it) {
     std::vector<double> mu_t(m, 0), mu_d(m, 0), S(m * m, 0);
@@ -130,10 +248,13 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     for (int64_t k : pos) { for (int a = 0; a < m; ++a) mu_t[a] += z(k, fi[a]); ++nt; }
     for (int64_t k : neg) { for (int a = 0; a < m; ++a) mu_d[a] += z(k, fi[a]); ++nd; }
     for (int a = 0; a < m; ++a) { mu_t[a] /= nt; mu_d[a] /= nd; }
+    std::vector<double> cen(m);
     auto acc = [&](const std::vector<int64_t>& set, const std::vector<double>& mu) {
-      for (int64_t k : set)
+      for (int64_t k : set) {
+        for (int a = 0; a < m; ++a) cen[a] = z(k, fi[a]) - mu[a];
         for (int a = 0; a < m; ++a)
-          for (int b = 0; b <= a; ++b) S[a * m + b] += (z(k, fi[a]) - mu[a]) * (z(k, fi[b]) - mu[b]);
+          for (int b = 0; b <= a; ++b) S[a * m + b] += cen[a] * cen[b];
+      }
     };
     acc(pos, mu_t);
     acc(neg, mu_d);
@@ -146,6 +267,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     std::vector<double> diff(m);
     for (int a = 0; a < m; ++a) diff[a] = mu_t[a] - mu_d[a];
     const auto w = solve_spd(S, diff, m);
+#pragma omp parallel for schedule(static)
     for (int64_t k = 0; k < n; ++k) {
       double v = 0;
       for (int a = 0; a < m; ++a) v += w[a] * z(k, fi[a]);
@@ -156,6 +278,84 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     pick_best();
     best_q();
   }
+
+  // ---- stage 2: MLP with 3-fold cross-validation
+  if (!p.nonlinear) return r;
+  std::vector<int> all;
+  // Features the network does not see (FdrParams::nn_exclude, by name). The developer aid
+  // FASTDIA_NN_DROP=prefix1,prefix2 replaces the list (names starting with a prefix).
+  std::vector<std::string> drop = p.nn_exclude;
+  if (const char* e = std::getenv("FASTDIA_NN_DROP")) {
+    drop.clear();
+    std::string v = e;
+    for (size_t a = 0; a <= v.size();) {
+      const size_t b = std::min(v.find(',', a), v.size());
+      if (b > a) drop.push_back(v.substr(a, b - a));
+      a = b + 1;
+    }
+  }
+  for (int f = 0; f < K; ++f) {
+    bool dropped = false;
+    for (const auto& d : drop) dropped = dropped || (!d.empty() && std::string(feature_name(f)).rfind(d, 0) == 0);
+    if (is_classifier_feature(f) && !dropped) all.push_back(f);
+  }
+  const int KA = static_cast<int>(all.size());
+  auto fold_of = [&](int64_t i) {
+    const int64_t key = (pair && pair[i] >= 0) ? std::min(i, pair[i]) : i;
+    return static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 3);
+  };
+  auto zrow = [&](int64_t k, float* out) {
+    for (int a = 0; a < KA; ++a) out[a] = static_cast<float>(std::clamp(z(k, all[a]), -8.0, 8.0));
+  };
+  for (int round = 0; round < p.nn_rounds; ++round) {
+    // training sets of the 3 folds
+    std::vector<std::vector<float>> Xs(3);
+    std::vector<std::vector<uint8_t>> ys(3);
+    bool ok = true;
+    for (int fold = 0; fold < 3 && ok; ++fold) {
+      std::vector<int64_t> pos, neg;
+      for (int64_t i = 0; i < n_queries; ++i) {
+        if (r.best[i] < 0 || fold_of(i) == fold) continue;
+        if (query_is_decoy[i]) neg.push_back(r.best[i]);
+        else if (r.qvalue[i] <= p.nn_train_q) pos.push_back(r.best[i]);
+      }
+      if (pos.size() < 50 || neg.size() < 50) { ok = false; break; }
+      std::mt19937_64 rng(p.seed + 1000 * round + fold);
+      const size_t want = std::min(neg.size(), static_cast<size_t>(5 * pos.size() + p.nn_neg_extra));
+      for (size_t k = 0; k < want; ++k) std::swap(neg[k], neg[k + rng() % (neg.size() - k)]);
+      neg.resize(want);
+      Xs[fold].resize((pos.size() + neg.size()) * KA);
+      size_t row = 0;
+      for (int64_t k : pos) { zrow(k, &Xs[fold][row++ * KA]); ys[fold].push_back(1); }
+      for (int64_t k : neg) { zrow(k, &Xs[fold][row++ * KA]); ys[fold].push_back(0); }
+    }
+    if (!ok) break;
+      // 3 folds x nn_ensemble networks, trained in parallel (each with its own seed, so the
+    // result does not depend on the number of threads)
+    const int E = std::max(1, p.nn_ensemble), J = 3 * E;
+    std::vector<Mlp> nets(J);
+#pragma omp parallel for schedule(dynamic, 1)
+    for (int jb = 0; jb < J; ++jb) {
+      const int fold = jb / E, e = jb % E;
+      nets[jb] = train_mlp(Xs[fold], ys[fold], KA, p, p.seed + 7919 * (1000 * round + 10 * fold + e) + 1);
+    }
+      std::vector<float> next(n, 0.f);
+#pragma omp parallel
+    {
+      std::vector<float> x(KA), a1(p.nn_hidden1), a2(p.nn_hidden2);
+#pragma omp for schedule(static)
+      for (int64_t k = 0; k < n; ++k) {
+        const int fold = fold_of(c.query[k]);
+        zrow(k, x.data());
+        float sum = 0;
+        for (int e = 0; e < E; ++e) sum += nets[fold * E + e].forward(x.data(), a1.data(), a2.data());
+        next[k] = sum / E;
+      }
+    }
+    r.cand_score.swap(next);
+    pick_best();
+    best_q();
+    }
   return r;
 }
 

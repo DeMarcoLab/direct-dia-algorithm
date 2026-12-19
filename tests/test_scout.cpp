@@ -15,6 +15,24 @@ TEST(detectability_rules) {
   CHECK(detectability("LVNELTEFAK") > detectability("LVNELTEFAKLVNELTEFAKLVNELTEFAK"));
 }
 
+// tools/diann_scout.py ports detectability() and scout_rows() to drive DIA-NN; its self-test
+// checks the same FASTA against the same list, so the two cannot drift apart.
+TEST(scout_rows_golden_list_shared_with_python) {
+  const auto prot = parse_fasta(
+      ">sp|A1|A1_HUMAN\nMAGLLEDSTVKVLPEAGSFAEKAQETLNVRSAGDLFTIHERWQLPLDGSSNIAPSK\n"
+      ">sp|A2|A2_HUMAN\nTTAVLGNEDKLAPYTESGLVNASRFIVGDHQPSAEKLLSGWTIDNPAAAPEFLK\n"
+      ">sp|B1|B1_HUMAN\nQWERTYIPASDFGHKLCVNSTEAPLLDGRVVESIGDPTAAWNNLLYKMMPQSTR\n"
+      ">sp|D1|D1_HUMAN\nGGYTPLSDAVIEKNNPLQDTWSAEFRYLLGHVESPTAMDKSPLVTAGHEDILR\n");
+  Library lib = digest(prot, DigestParams{});
+  add_decoys(lib, FragmentParams{});
+  std::set<std::string> got;
+  for (int64_t r : scout_rows(lib, 2))
+    if (!lib.decoy[r]) got.insert(unmodified(lib.sequence[r]));
+  const std::set<std::string> want{"FIVGDHQPSAEK", "GGYTPLSDAVIEK", "LAPYTESGLVNASR", "LCVNSTEAPLLDGR",
+                                   "SAGDLFTIHER",  "SPLVTAGHEDILR", "TYIPASDFGHK",    "VLPEAGSFAEK"};
+  CHECK(got == want);
+}
+
 TEST(scout_rows_top_n_per_protein) {
   DigestParams dp;
   FragmentParams fp;

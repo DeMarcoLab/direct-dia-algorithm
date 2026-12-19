@@ -40,6 +40,8 @@ struct RunIndex {
   void xic(int window, double mz_lo, double mz_hi, int c0, int c1, float* out,
            float* mz_acc = nullptr, double mz_ref = 0.0) const;
 
+  // Index (into this window's arrays) of the peak in [mz_lo, mz_hi] at `cyc` closest to mz_ref, or -1.
+  int64_t closest_peak(int window, double mz_lo, double mz_hi, int cyc, double mz_ref) const;
   int64_t n_peaks() const;
 };
 

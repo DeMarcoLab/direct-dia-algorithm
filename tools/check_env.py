@@ -12,6 +12,7 @@ import argparse
 import ast
 import glob
 import importlib
+import importlib.util
 import os
 import shutil
 import sys
@@ -23,16 +24,35 @@ LIBS = [("pandas", "parquet libraries and reports"), ("pyarrow", "parquet librar
 
 # import name -> conda package name in environment.yml
 CONDA_NAME = {"sklearn": "scikit-learn"}
-LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow"}
+LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow",
+         "alphapeptdeep_library", "diann_scout", "mzml_index"}
+# helpers that run in an optional environment of their own instead of environment.yml
+OWN_ENV = {"alphapeptdeep_library.py": "environment-alphapeptdeep.yml",
+           "score_predictors.py": "environment-alphapeptdeep.yml"}
+
+
+def declared_in(path):
+    """Package names listed in a conda environment file, pip entries included."""
+    names = set()
+    with open(path) as f:
+        for ln in f:
+            ln = ln.split("#")[0].strip()
+            if ln.startswith("- ") and not ln.endswith(":"):
+                spec = ln[2:].strip()
+                for sep in ("==", ">=", "<=", "=", "<", ">", " "):
+                    spec = spec.split(sep)[0]
+                names.add(spec.strip())
+    return names
 
 
 def check_imports(root):
     """Every third-party module imported in tools/ and feasibility/ must be listed in environment.yml."""
-    with open(os.path.join(root, "environment.yml")) as f:
-        declared = {ln.strip()[2:].split("=")[0].split()[0] for ln in f if ln.strip().startswith("- ")}
+    main_env = declared_in(os.path.join(root, "environment.yml"))
     std = set(sys.stdlib_module_names)
     missing = []
     for path in sorted(glob.glob(os.path.join(root, "tools", "*.py")) + glob.glob(os.path.join(root, "feasibility", "*.py"))):
+        env_file = OWN_ENV.get(os.path.basename(path), "environment.yml")
+        declared = main_env if env_file == "environment.yml" else declared_in(os.path.join(root, env_file))
         with open(path) as f:
             tree = ast.parse(f.read(), path)
         for node in ast.walk(tree):
@@ -46,11 +66,12 @@ def check_imports(root):
                 if top in std or top in LOCAL:
                     continue
                 if CONDA_NAME.get(top, top) not in declared:
-                    missing.append(f"{os.path.relpath(path, root)}:{node.lineno}: '{top}' is not in environment.yml")
+                    missing.append(f"{os.path.relpath(path, root)}:{node.lineno}: '{top}' is not in {env_file}")
     for m in missing:
         print(m)
     if not missing:
-        print("all third-party imports are declared in environment.yml")
+        print("all third-party imports are declared in environment.yml "
+              f"(and {', '.join(sorted(set(OWN_ENV.values())))} for the helpers that use it)")
     return 1 if missing else 0
 
 
@@ -85,6 +106,10 @@ def main():
     print(f"{'ok  ' if fd else 'MISSING'} fastdia    {fd or 'not built yet: see docs/usage.md section 2'}")
     dn = a.diann or os.environ.get("DIANN") or shutil.which("diann") or shutil.which("diann-linux")
     print(f"{'ok  ' if dn else 'missing'} DIA-NN     {dn or '(needed once per FASTA to make the library; set $DIANN)'}")
+    apd = os.environ.get("FASTDIA_APD_PYTHON")
+    if not apd and importlib.util.find_spec("peptdeep") is not None:
+        apd = sys.executable
+    print(f"{'ok  ' if apd else 'missing'} AlphaPeptDeep {apd or '(optional step 2 predictor: environment-alphapeptdeep.yml, docs/usage.md section 4)'}")
     raw = shutil.which("ThermoRawFileParser") or shutil.which("thermorawfileparser") or shutil.which("msconvert")
     print(f"{'ok  ' if raw else 'missing'} raw->mzML  {raw or '(optional: environment-raw.yml, see docs/usage.md section 3)'}")
     print("library folder: " + (os.environ.get("FASTDIA_LIB_DIR") or os.path.join(os.path.expanduser("~"), ".fastdia", "libraries")))

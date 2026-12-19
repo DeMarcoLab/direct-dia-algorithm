@@ -14,6 +14,9 @@ struct Queries {
   const int64_t* frag_stop = nullptr;  //   sorted by library intensity, highest first
   const float* frag_mz = nullptr;
   const float* frag_int = nullptr;
+  const uint8_t* frag_charge = nullptr; // may be null (then 1)
+  const double* prec_mz = nullptr;      // may be null (then no MS1 features)
+  const int8_t* charge = nullptr;
 };
 
 }  // namespace fastdia

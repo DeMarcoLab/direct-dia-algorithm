@@ -1,12 +1,16 @@
 name: build
 
-# Run once per change: on pushes to main and on pull requests (not on both for the
-# same commit), and cancel a run when a newer commit arrives. macOS runners are scarce,
-# and duplicate runs left macOS jobs waiting until GitHub gave up on them.
+# Alex (2026-12-16): don't test every push, only what goes into main. So CI runs:
+#  - on a pull request into main when it is opened, reopened or marked ready for review
+#    (not on every later push to it; before merging, start it by hand with "Run workflow"),
+#  - on pushes to main (the merge itself),
+#  - by hand (workflow_dispatch, "Run workflow" in the Actions tab, any branch).
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -47,6 +51,8 @@ jobs:
         run: |
           python tools/compare_with_diann.py --self-test
           python tools/entrapment.py self-test
+          python tools/diann_scout.py --self-test
+          python tools/mzml_index.py --self-test
       - name: Library workflow test (fake DIA-NN)
         shell: bash
         run: |
@@ -124,7 +130,56 @@ jobs:
         run: python tools/compare_with_diann.py --self-test
       - name: Entrapment self-test
         run: python tools/entrapment.py self-test
+      - name: DIA-NN-only scout self-test (fake DIA-NN)
+        run: python tools/diann_scout.py --self-test
+      - name: mzML index self-test
+        run: python tools/mzml_index.py --self-test
       - name: Library workflow test (fake DIA-NN)
         run: python tools/test_workflow.py build/fastdia
       - name: Feasibility script imports
         run: python feasibility/scout_recall.py --help
+
+  # Optional step 2 predictor (docs/usage.md section 4): AlphaPeptDeep in its own environment
+  # (environment-alphapeptdeep.yml). Runs the predictor's self-test and the library workflow with
+  # --predictor alphapeptdeep (fastdia digest -> AlphaPeptDeep -> fastdia import-lib -> search).
+  alphapeptdeep:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: bash -el {0}
+            init: bash
+            apd: $MAMBA_ROOT_PREFIX/envs/fastdia-apd/bin/python
+          - os: macos-latest
+            shell: bash -el {0}
+            init: bash
+            apd: $MAMBA_ROOT_PREFIX/envs/fastdia-apd/bin/python
+          - os: windows-latest
+            shell: cmd /C CALL {0}
+            init: cmd.exe
+            apd: '%MAMBA_ROOT_PREFIX%\envs\fastdia-apd\python.exe'
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: environment.yml
+          init-shell: ${{ matrix.init }}
+          cache-environment: true
+      - name: Create the AlphaPeptDeep environment
+        run: micromamba create -y -f environment-alphapeptdeep.yml
+      - name: Every Python import is declared (both environments)
+        run: python tools/check_env.py --imports
+      - name: Configure (Ninja, conda compiler)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: AlphaPeptDeep self-test (downloads the pretrained models, ~30 MB)
+        run: ${{ matrix.apd }} tools/alphapeptdeep_library.py --self-test
+      # explicit env: on Windows (cmd) creating a second env left "python" without the main env's pandas
+      - name: Library workflow with --predictor alphapeptdeep
+        run: micromamba run -n fastdia python tools/test_workflow.py build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }} --apd-python ${{ matrix.apd }}

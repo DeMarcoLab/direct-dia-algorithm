@@ -19,11 +19,21 @@ struct RtModel {
   double predict(double lib_rt) const;
 };
 
+// Per-run RT correction from sequence composition (20 residue counts, length, Met-ox, D/E/K/R/H/P
+// near each terminus): a ridge fit of the residuals of the RT curve on the run's IDs. DIA-NN also
+// refines library RTs on each run (its report's Predicted.iRT differs from the library iRT).
+constexpr int kRtCorrFeatures = 35;
+void rt_corr_features(const std::string& seq, double* out);  // kRtCorrFeatures values, last = 1
+
 struct Calibration {
   RtModel rt;
+  std::vector<double> rt_corr;  // kRtCorrFeatures ridge weights; empty = no correction
+  double predict_rt(double lib_rt, const std::string& seq) const;
   double rt_tol = 1e9;      // minutes; huge = search the whole gradient
   double ppm_offset = 0.0;  // observed - theoretical, MS2
   double ppm_tol = 20.0;
+  double ms1_ppm_offset = 0.0;  // observed - theoretical, MS1
+  double ms1_ppm_tol = 20.0;
   int64_t n_ids = 0;        // IDs the last fit used
   int rounds = 0;
   static Calibration initial(const DiaRun& run, double ppm);
@@ -40,6 +50,11 @@ struct CalibrationParams {
   double tol_factor = 1.5;
   double min_rt_tol = 0.2;     // minutes
   double min_ppm_tol = 4.0;
+  int max_knots = 20;          // RT model knots
+  double final_fraction = 0.1; // > 0: final fit on this random fraction of the library, scored like the main search
+  int final_knots = 50;
+  bool rt_correction = false;  // per-run composition correction of library RTs (RT error 0.28 -> 0.22 min, no ID gain; docs/scores.md)
+  int64_t rt_corr_min_ids = 300;
   uint64_t seed = 1;
 };
 
@@ -62,6 +77,12 @@ struct SearchParams {
   CompetitionParams competition;
   CalibrationParams calibration;
   double report_fdr = 0.01;
+  double stage2_q = 0.3;         // boosted-tree rescoring of best peaks to this q (0 = off)
+  bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
+  bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence);
+                                 // +6% at a real 1% FDR on in-protein entrapment (docs/scores.md)
+  bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
+  int second_pass_knots = 50;
 };
 
 // ---- Queries for a library on a run, given a calibration ------------------------

@@ -30,15 +30,21 @@ add_library(fastdia_core STATIC
   src/run_index.cpp
   src/selection.cpp
   src/scoring.cpp
+  src/detection.cpp
+  src/ext_features.cpp
   src/fdr.cpp
+  src/gbt.cpp
+  src/protein_fdr.cpp
   src/pipeline.cpp
+  src/experiments.cpp
   src/synthetic.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
 
 if(MSVC)
   target_compile_options(fastdia_core PRIVATE /W4 /permissive- /EHsc)
-  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX)
+  # _CRT_SECURE_NO_WARNINGS: getenv/fopen are used as in standard C++ (developer switches, dumps)
+  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
   # -Wno-unknown-pragmas: OpenMP pragmas are expected to be ignored in builds without OpenMP
   target_compile_options(fastdia_core PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
@@ -83,7 +89,9 @@ target_link_libraries(fastdia PRIVATE fastdia_core)
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
-                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp)
+                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
+                               tests/test_protein_fdr.cpp
+                               tests/test_ms1_mlp.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()
