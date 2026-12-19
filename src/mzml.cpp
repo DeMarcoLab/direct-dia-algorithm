@@ -175,8 +175,10 @@ ParsedSpectrum parse_spectrum(const std::string& s, size_t a, size_t b) {
   }
   if (mzs.size() != ints.size()) throw std::runtime_error("mzML: m/z and intensity arrays differ in length");
   // mzML stores 64-bit values; the index keeps 32-bit floats (enough for ppm-level m/z).
-  sp.mz.assign(mzs.begin(), mzs.end());
-  sp.in.assign(ints.begin(), ints.end());
+  sp.mz.resize(mzs.size());
+  sp.in.resize(ints.size());
+  for (size_t i = 0; i < mzs.size(); ++i) sp.mz[i] = static_cast<float>(mzs[i]);
+  for (size_t i = 0; i < ints.size(); ++i) sp.in[i] = static_cast<float>(ints[i]);
   sp.level = level;
   return sp;
 }

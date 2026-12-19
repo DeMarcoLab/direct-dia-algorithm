@@ -43,7 +43,8 @@ target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
 
 if(MSVC)
   target_compile_options(fastdia_core PRIVATE /W4 /permissive- /EHsc)
-  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX)
+  # _CRT_SECURE_NO_WARNINGS: getenv/fopen are used as in standard C++ (developer switches, dumps)
+  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
   # -Wno-unknown-pragmas: OpenMP pragmas are expected to be ignored in builds without OpenMP
   target_compile_options(fastdia_core PRIVATE -Wall -Wextra -Wno-unknown-pragmas)

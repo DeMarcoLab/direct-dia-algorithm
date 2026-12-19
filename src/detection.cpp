@@ -99,7 +99,7 @@ Background make_background(const std::vector<float>& log2v) {
   Background bg;
   std::vector<double> cnt(kNumBins, 0.0);
   for (float v : log2v) cnt[std::clamp(static_cast<int>(std::floor(v / kBinLog2)), 0, kNumBins - 1)] += 1;
-  const double total = std::max<double>(1, log2v.size());
+  const double total = std::max(1.0, static_cast<double>(log2v.size()));
   bg.dens.assign(kNumBins, 0.0);
   double ks = 0;
   for (int d = -6; d <= 6; ++d) ks += std::exp(-0.5 * (d / 2.0) * (d / 2.0));

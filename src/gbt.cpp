@@ -94,7 +94,10 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     L.best = Split{};
     if (m < 2 * p.min_leaf) return;
     const double parent = L.G * L.G / (L.H + p.l2);
-#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && m * d >= kParallelCells)
+    // locals for the clauses (MSVC's OpenMP cannot read lambda captures there)
+    const int nth = nthreads;
+    const bool par = nth > 1 && m * d >= kParallelCells;
+#pragma omp parallel num_threads(nth) if (par)
     {
       double hg[kBins], hh[kBins];
       int hc[kBins];
