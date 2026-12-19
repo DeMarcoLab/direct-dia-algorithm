@@ -332,7 +332,10 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     }
     return f;
   };
+  auto tc = std::chrono::steady_clock::now();
   FdrResult f = classify_and_compete();
+  if (std::getenv("FASTDIA_TIMING"))
+    std::fprintf(stderr, "  classification %.1f s (%lld candidates)\n", seconds_since(tc), (long long)r.scores.n);
   bool prot_ev = p.protein_evidence;
   if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;  // developer aid
   if (prot_ev) {
@@ -629,7 +632,10 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 5);
     }
     if (npos >= 200 && static_cast<int64_t>(rows.size()) - npos >= 50) {
+      const auto tg = std::chrono::steady_clock::now();
       const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{}, &train);
+      if (std::getenv("FASTDIA_TIMING"))
+        std::fprintf(stderr, "  stage 2 trees %.1f s (%zu rows x %d)\n", seconds_since(tg), rows.size(), D);
       float lo = std::numeric_limits<float>::infinity(), hi = -lo;
       for (size_t k = 0; k < rows.size(); ++k) { lo = std::min(lo, static_cast<float>(pred[k])); }
       for (int64_t i = 0; i < lib.size(); ++i) if (f.best[i] >= 0) hi = std::max(hi, f.cand_score[f.best[i]]);

@@ -1,7 +1,7 @@
 // Gradient-boosted decision trees for binary classification (logistic loss), histogram based.
 // Written fresh for fastdia (no library): used as a final rescoring stage on the borderline
-// peaks (docs/scores.md, "Accept low scores first"). Small data (tens of thousands of rows), so
-// a plain single-threaded implementation is enough.
+// peaks (docs/scores.md, "Accept low scores first"). Histograms are built on all threads (split
+// by feature), with the same result for any thread count.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -16,6 +16,7 @@ struct GbtParams {
   double l2 = 1.0;
   int bins = 255;
   bool balanced = true;  // weight classes to equal total weight
+  int threads = 0;       // threads for one fit (0 = all); does not change the result
 };
 
 class Gbt {
