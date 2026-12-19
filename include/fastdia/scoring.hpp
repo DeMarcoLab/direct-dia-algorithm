@@ -87,6 +87,10 @@ enum Feature : int {
   kMfTotal,          // sqrt of both together (each group has its own amplitude)
   kMfCoherence,      // share of the fragment channels' weighted energy the profile explains
   kMfRatio,          // log of fitted MS1 amplitude / fitted MS2 amplitude
+  // --- b/y ladder continuity (Alex, 2026-12-19; experiment, FASTDIA_LADDER=1): set by search() ---
+  kLadderPairs,      // fragments with signal whose next ion of the same series and charge also has signal
+  kLadderFrac,       // the same / the number of such adjacent pairs among the library fragments scored
+  kLadderRun,        // longest run of consecutive ions with signal in one series
   kNumFeatures
 };
 

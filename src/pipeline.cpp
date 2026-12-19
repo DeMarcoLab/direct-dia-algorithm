@@ -190,6 +190,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
 
   SelectionParams sp = p.selection;
   if (const char* e = std::getenv("FASTDIA_N_CAND")) sp.n_candidates = std::atoi(e);  // developer aid
+  if (const char* e = std::getenv("FASTDIA_TOPF")) sp.top_f = std::atoi(e);  // developer aid (library must hold that many)
   sp.ppm = cal.ppm_tol;
   sp.ppm_offset = cal.ppm_offset;
   ScoringParams sc = p.scoring;
@@ -255,6 +256,42 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
       }
     }
   } else if (times) times->scoring += seconds_since(t);
+  if (const char* e = std::getenv("FASTDIA_LADDER"); e && std::atoi(e) != 0) {  // experiment (Alex, 2026-12-19)
+    // b/y ladder continuity: a real peptide tends to show consecutive ions of a series, a chance match
+    // scattered ones. Counted over the scored library fragments with signal (area > 0 in the window).
+    const int tf = sc.top_f;
+#pragma omp parallel for schedule(dynamic, 1024)
+    for (int64_t k = 0; k < r.scores.n; ++k) {
+      const int64_t i = r.candidates.query[k], fs = q.frag_start[i];
+      const int F = static_cast<int>(std::min<int64_t>(tf, q.frag_stop[i] - fs));
+      // key = type * 1024 + charge * 64 + number
+      int keys[64], nk = 0; bool sig[64];
+      for (int j = 0; j < F && j < 64; ++j) {
+        keys[nk] = lib.frag_type[fs + j] * 1024 + lib.frag_charge[fs + j] * 64 + lib.frag_num[fs + j];
+        sig[nk++] = r.scores.frag_area[k * tf + j] > 0;
+      }
+      int pobs = 0, plib = 0, run = 0;
+      for (int a = 0; a < nk; ++a)
+        for (int b = 0; b < nk; ++b)
+          if (keys[b] == keys[a] + 1) { ++plib; if (sig[a] && sig[b]) ++pobs; }
+      for (int a = 0; a < nk; ++a) {
+        if (!sig[a]) continue;
+        bool start = true;
+        for (int b = 0; b < nk; ++b) if (keys[b] == keys[a] - 1 && sig[b]) start = false;
+        if (!start) continue;
+        int len = 1, cur = keys[a];
+        for (bool more = true; more;) {
+          more = false;
+          for (int b = 0; b < nk; ++b) if (keys[b] == cur + 1 && sig[b]) { ++len; cur = keys[b]; more = true; break; }
+        }
+        run = std::max(run, len);
+      }
+      float* x = &r.scores.features[k * kNumFeatures];
+      x[kLadderPairs] = static_cast<float>(pobs);
+      x[kLadderFrac] = plib > 0 ? static_cast<float>(pobs) / plib : 0.f;
+      x[kLadderRun] = static_cast<float>(run);
+    }
+  }
   if (const char* e = std::getenv("FASTDIA_MATCHED"); e && std::atoi(e) != 0) {  // experiment (Alex, 2026-12-18)
     const auto tm = std::chrono::steady_clock::now();
     matched_filter_features(run.ms2, run.has_ms1() ? &run.ms1 : nullptr, q, r.candidates, sc, r.scores);

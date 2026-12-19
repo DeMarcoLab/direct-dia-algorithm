@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence", "dc_corr", "dc_count", "dc_matched", "dc_angle",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "claimed_sig", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "claimed_sig", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -29,6 +29,8 @@ bool is_classifier_feature(int f) {
   if (f == kClaimedSig && !clm) return false;
   static const bool mf = [] { const char* e = std::getenv("FASTDIA_MATCHED"); return e && std::atoi(e) != 0; }();
   if (f >= kMfMs2 && f <= kMfRatio && !mf) return false;
+  static const bool lad = [] { const char* e = std::getenv("FASTDIA_LADDER"); return e && std::atoi(e) != 0; }();
+  if (f >= kLadderPairs && f <= kLadderRun && !lad) return false;
   return f != kMassErrSigned && f != kMs1PpmSigned && f != kDcCorr && f != kDcCount && f != kDcMatched &&
          f != kDcAngle;
 }

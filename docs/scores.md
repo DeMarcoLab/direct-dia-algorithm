@@ -543,3 +543,9 @@ fastdia 14,612, of which 12,752 are in the consensus.
 The raw traces add a little over the scores alone, but even trained on two other tools' answers the
 network does not beat fastdia's classifier: the consensus peaks fastdia misses are not separable from
 decoys with the information in a +-7 scan window of the top 12 fragments and the MS1 isotopes.
+
+## b/y ladder continuity and fragments beyond the top 12 (2026-12-19, run 01, Arabidopsis entrapment, seeds 7 and 11)
+
+- `FASTDIA_LADDER=1` adds three classifier features: adjacent b/y pairs (same type and charge, consecutive number) where both fragments have signal, that count over the library's adjacent pairs, and the longest consecutive run. Idea: a weak true peak lights up consecutive ions, a chance match scattered ones.
+  - Precursors at a real 1% FDR: 16,498 vs 16,264 baseline (+1.4%; seed 7: 16,482 vs 16,370, seed 11: 16,515 vs 16,157). Both seeds up, but inside seed noise (~3%). Opt-in.
+- `FASTDIA_TOPF=N` scores the top N library fragments (the library must be imported with `--top-fragments N`). Result for N = 24 below.
