@@ -177,7 +177,7 @@ What this shows and does not show:
   rule that it never exceeds 1 %). The panel pre-selects proteins, which the picked protein FDR does not expect.
   To fix before protein counts are used for QC.
 - Fixed during the pilot: DIA-NN 2.x writes the library iRT in its report's iRT column (identical in every run),
-  so the panel now uses observed RT scaled per run (frozen IDs 16.9-17.0k -> 16.9-17.7k with observed RT);
+  so the panel now uses observed RT scaled per run (frozen IDs 15.9-17.0k with the library iRT, 16.9-17.7k with observed RT);
   Spectronaut decoy rows are now dropped from labels.
 
 ## References
