@@ -69,6 +69,9 @@ flowchart LR
 The library is saved, so the next search with the same FASTA starts right away. To predict the library without
 DIA-NN, add `--predictor alphapeptdeep` ([command reference, section 4](usage.md#4-the-predicted-library-once-per-fasta-and-settings)).
 
+**Prefer clicking to typing?** `python tools/gui.py` opens a page in your browser with a form for every
+command and option: [Browser interface](gui.md).
+
 ## 5. Open the report
 
 `report.tsv` opens in Excel. Each row is one peptide (with its charge) found in one run. The main columns are:

@@ -20,6 +20,7 @@ flowchart LR
 | I want to... | Read |
 |---|---|
 | Install it and analyse my first runs | [Getting started](docs/getting-started.md) |
+| Use it by clicking, in the browser | [Browser interface](docs/gui.md) |
 | Check the instrument with a HeLa QC run in seconds | [QC mode](docs/qc-mode.md) |
 | Train the QC model on our own QC runs | [Training the QC model](docs/qc-training.md) |
 | Understand what the program does, step by step | [How it works](docs/how-it-works.md) |

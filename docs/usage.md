@@ -1,6 +1,6 @@
 # Installing and running fastdia
 
-> Full reference. New to fastdia? Start with [Getting started](getting-started.md); for the plain-language overview see [How it works](how-it-works.md).
+> Full reference. New to fastdia? Start with [Getting started](getting-started.md); for the plain-language overview see [How it works](how-it-works.md). Every option here is also in the [browser interface](gui.md).
 
 
 fastdia is one command-line program written in C++17. It needs a C++ compiler and CMake. No other
