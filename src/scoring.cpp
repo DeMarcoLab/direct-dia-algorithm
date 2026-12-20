@@ -479,9 +479,9 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         }
         if (tight) {
           for (int pass = 0; pass < 2; ++pass) {
-            const double tt = tol1 * (pass ? 0.2 : 0.45);
+            const double tw = tol1 * (pass ? 0.2 : 0.45);
             std::fill(tx.begin(), tx.end(), 0.f);
-            ms1->xic(0, mzc * (1 - tt), mzc * (1 + tt), c0, c0 + W, tx.data());
+            ms1->xic(0, mzc * (1 - tw), mzc * (1 + tw), c0, c0 + W, tx.data());
             feat[pass ? kMs1Tight2 : kMs1Tight1] = static_cast<float>(pearson(tx.data(), total.data(), W));
           }
         }

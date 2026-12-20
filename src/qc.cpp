@@ -223,12 +223,12 @@ std::vector<std::pair<std::string, double>> qc_metrics(const Library& lib, const
   for (int c = 1; c < run.n_cycles(); ++c) dt.push_back(60.0 * (run.cycle_rt[c] - run.cycle_rt[c - 1]));
   const double cycle_s = median(dt);
 
-  m.emplace_back("precursors", n_prec);
+  m.emplace_back("precursors", static_cast<double>(n_prec));
   m.emplace_back("peptides", static_cast<double>(peptides.size()));
   m.emplace_back("protein_groups", static_cast<double>(n_reported(pg, lib, r.qvalue, fdr)));
   m.emplace_back("genes", static_cast<double>(n_reported(gg, lib, r.qvalue, fdr)));
-  m.emplace_back("panel_targets", n_panel);
-  m.emplace_back("panel_fraction", n_panel ? double(n_prec) / n_panel : kNaN);
+  m.emplace_back("panel_targets", static_cast<double>(n_panel));
+  m.emplace_back("panel_fraction", n_panel ? double(n_prec) / static_cast<double>(n_panel) : kNaN);
   m.emplace_back("ms2_ppm_median", median(ppm2));
   m.emplace_back("ms2_ppm_mad", mad(ppm2));
   m.emplace_back("ms1_ppm_median", median(ppm1));
@@ -245,12 +245,12 @@ std::vector<std::pair<std::string, double>> qc_metrics(const Library& lib, const
   m.emplace_back("cycle_time_s", cycle_s);
   m.emplace_back("quantity_log10_median", median(logq));
   m.emplace_back("quantity_log10_total", total_q > 0 ? std::log10(total_q) : kNaN);
-  m.emplace_back("ms1_spectra", raw.n_ms1);
-  m.emplace_back("ms2_spectra", raw.n_ms2);
+  m.emplace_back("ms1_spectra", static_cast<double>(raw.n_ms1));
+  m.emplace_back("ms2_spectra", static_cast<double>(raw.n_ms2));
   m.emplace_back("ms1_tic_log10", raw.tic_ms1 > 0 ? std::log10(raw.tic_ms1) : kNaN);
   m.emplace_back("ms2_tic_log10", raw.tic_ms2 > 0 ? std::log10(raw.tic_ms2) : kNaN);
   m.emplace_back("acquisition_min", raw.rt_last - raw.rt_first);
-  m.emplace_back("windows", run.n_windows());
+  m.emplace_back("windows", static_cast<double>(run.n_windows()));
   return m;
 }
 

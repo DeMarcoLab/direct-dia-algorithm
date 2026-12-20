@@ -31,7 +31,8 @@ std::vector<float> qvalues(const std::vector<float>& score, const std::vector<ui
       uint32_t b;
       std::memcpy(&b, &v, 4);
       b = (b & 0x80000000u) ? ~b : (b | 0x80000000u);  // ascending with the score
-      key[i] = (static_cast<uint64_t>(~b) << 32) | static_cast<uint64_t>(i);
+      const uint32_t nb = ~b;
+      key[i] = (static_cast<uint64_t>(nb) << 32) | static_cast<uint64_t>(i);
     }
     int chunks = 1;
 #ifdef _OPENMP

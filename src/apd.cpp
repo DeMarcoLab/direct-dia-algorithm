@@ -421,9 +421,9 @@ ApdModel::ApdModel(const std::string& path) : w_(new ApdWeights) {
     for (int d = 0; d < 2; ++d) {
       const std::string sfx = "_l" + std::to_string(l) + (d ? "_reverse" : "");
       const std::string p = "rt.rt_encoder.hidden_nn.rnn.";
-      const int in = l == 0 ? 140 : 256;
+      const int n_in = l == 0 ? 140 : 256;
       LstmDir& ld = W.lstm[l][d];
-      ld.ih.set(W.t(p + "weight_ih" + sfx, {512, static_cast<uint32_t>(in)}).data(), in, 512);
+      ld.ih.set(W.t(p + "weight_ih" + sfx, {512, static_cast<uint32_t>(n_in)}).data(), n_in, 512);
       const auto& bih = W.t(p + "bias_ih" + sfx, {512});
       const auto& bhh = W.t(p + "bias_hh" + sfx, {512});
       std::vector<float> b(512);
