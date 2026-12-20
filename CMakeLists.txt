@@ -4,6 +4,7 @@ project(fastdia VERSION 0.0.1 LANGUAGES C CXX)
 # Portable by default: C++17, no required third-party libraries, OpenMP if the
 # compiler has it (falls back to single-threaded), no -march=native unless asked.
 option(FASTDIA_OPENMP "Use OpenMP for multithreading if available" ON)
+option(FASTDIA_AVX2 "Build for x86-64 CPUs with AVX2 (2013 on), without FMA so results match the portable build" OFF)
 option(FASTDIA_NATIVE "Optimise for the build machine's CPU (-march=native); binary is not portable" OFF)
 option(FASTDIA_TESTS "Build the test suite" ON)
 option(FASTDIA_WERROR "Treat compiler warnings as errors (CI)" OFF)
@@ -77,6 +78,10 @@ if(FASTDIA_OPENMP)
   else()
     message(STATUS "fastdia: OpenMP not found, building single-threaded")
   endif()
+endif()
+
+if(FASTDIA_AVX2 AND NOT MSVC)
+  target_compile_options(fastdia_core PUBLIC -mavx2 -mno-fma)
 endif()
 
 if(FASTDIA_NATIVE AND NOT MSVC)

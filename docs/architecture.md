@@ -14,6 +14,7 @@ changed freely.
 | Build | CMake >= 3.16; **no required third-party libraries** | Builds with a stock compiler on Linux, macOS and Windows. CI checks all three. |
 | Threads | OpenMP **if the compiler has it**, otherwise single-threaded | Apple Clang has no OpenMP by default; the build still works. MSVC uses `/openmp:llvm`. |
 | CPU tuning | Off by default (`-DFASTDIA_NATIVE=ON` to enable `-march=native`) | A default build runs on any x86-64 / ARM64 machine. |
+| AVX2 | Off by default (`-DFASTDIA_AVX2=ON`, x86-64 from 2013 on, no FMA) | About 5% faster; results identical to the portable build. |
 | Randomness | Own RNG (splitmix64, Box-Muller) | `std::` distributions differ between standard libraries; tests must match everywhere. |
 | Reuse of DIA-NN | Methods from papers/docs only | Its repository is "all rights reserved" and the engine source is not public. |
 | Reuse of AlphaDIA | Design reference now; port code with attribution where it saves work | Apache-2.0 allows it. Its hot loops are Rust and Python, so "reuse" in a C++ binary means porting, see NOTICE. |

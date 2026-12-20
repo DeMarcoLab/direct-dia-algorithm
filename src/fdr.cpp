@@ -233,12 +233,23 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     tp = now;
   };
   // standardise
+  // Rows in blocks, features split over threads inside a block: every sum still adds its rows in
+  // order, so the result is the same as one serial pass.
   std::vector<double> mean(K, 0), sd(K, 0);
-  for (int64_t k = 0; k < n; ++k)
-    for (int f = 0; f < K; ++f) mean[f] += s.at(k, f);
+  constexpr int64_t kRowBlock = 16384;
+  for (int64_t b0 = 0; b0 < n; b0 += kRowBlock) {
+    const int64_t b1 = std::min(n, b0 + kRowBlock);
+#pragma omp parallel for schedule(static)
+    for (int f = 0; f < K; ++f)
+      for (int64_t k = b0; k < b1; ++k) mean[f] += s.at(k, f);
+  }
   for (int f = 0; f < K; ++f) mean[f] /= std::max<int64_t>(1, n);
-  for (int64_t k = 0; k < n; ++k)
-    for (int f = 0; f < K; ++f) sd[f] += (s.at(k, f) - mean[f]) * (s.at(k, f) - mean[f]);
+  for (int64_t b0 = 0; b0 < n; b0 += kRowBlock) {
+    const int64_t b1 = std::min(n, b0 + kRowBlock);
+#pragma omp parallel for schedule(static)
+    for (int f = 0; f < K; ++f)
+      for (int64_t k = b0; k < b1; ++k) sd[f] += (s.at(k, f) - mean[f]) * (s.at(k, f) - mean[f]);
+  }
   for (int f = 0; f < K; ++f) sd[f] = std::sqrt(sd[f] / std::max<int64_t>(1, n)) + 1e-9;
   auto z = [&](int64_t k, int f) { return (s.at(k, f) - mean[f]) / sd[f]; };
   lap("standardise");
@@ -292,6 +303,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   int best_f = kSelectionScore;
   const float best_sign = 1.f;
   for (int f : {kSelectionScore, kHyperscore, kSpectralAngle, kCorrMean}) {
+#pragma omp parallel for schedule(static)
     for (int64_t k = 0; k < n; ++k) r.cand_score[k] = s.at(k, f);
     pick_best();
     best_q();
@@ -323,26 +335,38 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       for (int64_t k : neg) mu_d[a] += z(k, fi[a]);
     }
     for (int a = 0; a < m; ++a) { mu_t[a] /= nt; mu_d[a] /= nd; }
-    // Covariance: rows in blocks; within a block each thread owns whole rows a of S and adds the
-    // rows k in order, so every S[a][b] is summed in the same order as a single pass.
+    // Covariance: rows in blocks; each block is stored feature-major so every S[a][b] is a
+    // contiguous dot product (4 partial sums), added to S block by block.
     constexpr int64_t kBlock = 8192;
     std::vector<double> cen(static_cast<size_t>(kBlock) * m);
     auto acc = [&](const std::vector<int64_t>& set, const std::vector<double>& mu) {
       for (size_t b0 = 0; b0 < set.size(); b0 += kBlock) {
         const int64_t nb = static_cast<int64_t>(std::min<size_t>(kBlock, set.size() - b0));
 #pragma omp parallel for schedule(static)
-        for (int64_t u = 0; u < nb; ++u)
-          for (int a = 0; a < m; ++a) cen[u * m + a] = z(set[b0 + u], fi[a]) - mu[a];
+        for (int a = 0; a < m; ++a) {
+          double* ca = &cen[static_cast<size_t>(a) * kBlock];
+          for (int64_t u = 0; u < nb; ++u) ca[u] = z(set[b0 + u], fi[a]) - mu[a];
+        }
 #pragma omp parallel for schedule(dynamic, 1)
-        for (int a = 0; a < m; ++a)
-          for (int64_t u = 0; u < nb; ++u) {
-            const double* cu = &cen[u * m];
-            for (int b = 0; b <= a; ++b) S[a * m + b] += cu[a] * cu[b];
+        for (int a = 0; a < m; ++a) {
+          const double* ca = &cen[static_cast<size_t>(a) * kBlock];
+          for (int b = 0; b <= a; ++b) {
+            const double* cb = &cen[static_cast<size_t>(b) * kBlock];
+            double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            int64_t u = 0;
+            for (; u + 4 <= nb; u += 4) {
+              s0 += ca[u] * cb[u]; s1 += ca[u + 1] * cb[u + 1];
+              s2 += ca[u + 2] * cb[u + 2]; s3 += ca[u + 3] * cb[u + 3];
+            }
+            for (; u < nb; ++u) s0 += ca[u] * cb[u];
+            S[a * m + b] += (s0 + s1) + (s2 + s3);
           }
+        }
       }
     };
     acc(pos, mu_t);
     acc(neg, mu_d);
+    lap("LDA covariance");
     for (int a = 0; a < m; ++a)
       for (int b = 0; b <= a; ++b) {
         S[a * m + b] /= static_cast<double>(nt + nd);
@@ -352,10 +376,16 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     std::vector<double> diff(m);
     for (int a = 0; a < m; ++a) diff[a] = mu_t[a] - mu_d[a];
     const auto w = solve_spd(S, diff, m);
+    // score = sum_a w[a] * (x[a] - mean) / sd, with mean and sd folded into the weights (no
+    // division per value; same score up to rounding)
+    std::vector<double> ws(m);
+    double c0 = 0;
+    for (int a = 0; a < m; ++a) { ws[a] = w[a] / sd[fi[a]]; c0 -= ws[a] * mean[fi[a]]; }
 #pragma omp parallel for schedule(static)
     for (int64_t k = 0; k < n; ++k) {
-      double v = 0;
-      for (int a = 0; a < m; ++a) v += w[a] * z(k, fi[a]);
+      const float* x = &s.features[k * kNumFeatures];
+      double v = c0;
+      for (int a = 0; a < m; ++a) v += ws[a] * x[fi[a]];
       r.cand_score[k] = static_cast<float>(v);
     }
     std::fill(r.weights.begin(), r.weights.end(), 0.f);

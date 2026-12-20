@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "fastdia/gbt.hpp"
 
 #include <algorithm>
@@ -84,49 +85,71 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     for (int64_t i = 0; i < n; ++i) col[static_cast<size_t>(f) * n + i] = B.code[i * d + f];
   std::vector<double> lg, lh;   // g and h of the leaf's rows, in row order
   std::vector<Split> fbest(d);  // best split per feature
-  struct Leaf { int node; std::vector<int64_t> rows; double G = 0, H = 0; Split best; };
+  // Histogram subtraction (on unless FASTDIA_GBT_NO_SUBTRACT): only the smaller child of a split
+  // is binned; the larger one is parent minus smaller. Counts are exact; g/h sums differ from a
+  // direct pass only by rounding.
+  static const bool subtract = !std::getenv("FASTDIA_GBT_NO_SUBTRACT");
+  const size_t hsize = static_cast<size_t>(d) * kBins;
+  struct Hist { std::vector<double> g, h; std::vector<int> c; };
+  struct Leaf { int node; std::vector<int64_t> rows; double G = 0, H = 0; Split best; Hist hist; };
 
-  auto find_split = [&](Leaf& L) {
+  // Fill L.hist from L.rows (direct pass), or from parent - sibling when given.
+  auto build_hist = [&](Leaf& L, const Hist* parent, const Hist* sibling) {
     const int64_t m = static_cast<int64_t>(L.rows.size());
     L.G = 0; L.H = 0;
+    for (int64_t k = 0; k < m; ++k) { const int64_t i = L.rows[k]; L.G += g[i]; L.H += h[i]; }
+    Hist& H = L.hist;
+    if (parent) {
+      H.g.resize(hsize); H.h.resize(hsize); H.c.resize(hsize);
+      for (size_t j = 0; j < hsize; ++j) {
+        H.g[j] = parent->g[j] - sibling->g[j];
+        H.h[j] = parent->h[j] - sibling->h[j];
+        H.c[j] = parent->c[j] - sibling->c[j];
+      }
+      return;
+    }
+    H.g.assign(hsize, 0.0); H.h.assign(hsize, 0.0); H.c.assign(hsize, 0);
     lg.resize(m); lh.resize(m);
-    for (int64_t k = 0; k < m; ++k) { const int64_t i = L.rows[k]; lg[k] = g[i]; lh[k] = h[i]; L.G += lg[k]; L.H += lh[k]; }
+    for (int64_t k = 0; k < m; ++k) { const int64_t i = L.rows[k]; lg[k] = g[i]; lh[k] = h[i]; }
+    const int nth = nthreads;
+    const bool par = nth > 1 && m * d >= kParallelCells;
+    (void)par;
+#pragma omp parallel for num_threads(nth) schedule(dynamic, 1) if (par)
+    for (int f = 0; f < d; ++f) {
+      double* hg = &H.g[static_cast<size_t>(f) * kBins];
+      double* hh = &H.h[static_cast<size_t>(f) * kBins];
+      int* hc = &H.c[static_cast<size_t>(f) * kBins];
+      const uint8_t* code = &col[static_cast<size_t>(f) * n];
+      for (int64_t k = 0; k < m; ++k) { const int c = code[L.rows[k]]; hg[c] += lg[k]; hh[c] += lh[k]; ++hc[c]; }
+    }
+  };
+  auto scan = [&](Leaf& L) {
+    const int64_t m = static_cast<int64_t>(L.rows.size());
     L.best = Split{};
     if (m < 2 * p.min_leaf) return;
     const double parent = L.G * L.G / (L.H + p.l2);
-    // locals for the clauses (MSVC's OpenMP cannot read lambda captures there)
-    const int nth = nthreads;
-    const bool par = nth > 1 && m * d >= kParallelCells;
-    (void)par;  // used only with OpenMP
-#pragma omp parallel num_threads(nth) if (par)
-    {
-      double hg[kBins], hh[kBins];
-      int hc[kBins];
-#pragma omp for schedule(dynamic, 1)
-      for (int f = 0; f < d; ++f) {
-        fbest[f] = Split{};
-        const int nb = static_cast<int>(B.cuts[f].size()) + 1;
-        if (nb < 2) continue;
-        std::fill(hg, hg + nb, 0.0);
-        std::fill(hh, hh + nb, 0.0);
-        std::fill(hc, hc + nb, 0);
-        const uint8_t* code = &col[static_cast<size_t>(f) * n];
-        for (int64_t k = 0; k < m; ++k) { const int c = code[L.rows[k]]; hg[c] += lg[k]; hh[c] += lh[k]; ++hc[c]; }
-        double gl = 0, hl = 0;
-        int cl = 0;
-        for (int c = 0; c + 1 < nb; ++c) {
-          gl += hg[c]; hl += hh[c]; cl += hc[c];
-          const int cr = static_cast<int>(m) - cl;
-          if (cl < p.min_leaf || cr < p.min_leaf) continue;
-          const double gr = L.G - gl, hr = L.H - hl;
-          const double gain = gl * gl / (hl + p.l2) + gr * gr / (hr + p.l2) - parent;
-          if (gain > fbest[f].gain) fbest[f] = Split{gain, f, c};
-        }
+    for (int f = 0; f < d; ++f) {
+      fbest[f] = Split{};
+      const int nb = static_cast<int>(B.cuts[f].size()) + 1;
+      if (nb < 2) continue;
+      const double* hg = &L.hist.g[static_cast<size_t>(f) * kBins];
+      const double* hh = &L.hist.h[static_cast<size_t>(f) * kBins];
+      const int* hc = &L.hist.c[static_cast<size_t>(f) * kBins];
+      double gl = 0, hl = 0;
+      int cl = 0;
+      for (int c = 0; c + 1 < nb; ++c) {
+        gl += hg[c]; hl += hh[c]; cl += hc[c];
+        const int cr = static_cast<int>(m) - cl;
+        if (cl < p.min_leaf || cr < p.min_leaf) continue;
+        const double gr = L.G - gl, hr = L.H - hl;
+        const double gain = gl * gl / (hl + p.l2) + gr * gr / (hr + p.l2) - parent;
+        if (gain > fbest[f].gain) fbest[f] = Split{gain, f, c};
       }
     }
     for (int f = 0; f < d; ++f)  // same tie-break as one loop over the features: first best wins
       if (fbest[f].gain > L.best.gain) L.best = fbest[f];
   };
+  auto find_split = [&](Leaf& L) { build_hist(L, nullptr, nullptr); scan(L); };
 
   for (int t = 0; t < p.trees; ++t) {
 #pragma omp parallel for num_threads(nthreads) schedule(static) if (nthreads > 1 && n >= kParallelCells)
@@ -159,8 +182,23 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
       a.node = nodes[L.node].left;
       b.node = nodes[L.node].right;
       for (int64_t i : L.rows) (B.code[i * d + f] <= c ? a.rows : b.rows).push_back(i);
-      find_split(a);
-      find_split(b);
+      if (subtract) {
+        Leaf& small = a.rows.size() <= b.rows.size() ? a : b;
+        Leaf& large = a.rows.size() <= b.rows.size() ? b : a;
+        const auto can_split = [&](const Leaf& x) { return static_cast<int64_t>(x.rows.size()) >= 2 * p.min_leaf; };
+        if (can_split(large)) {
+          build_hist(small, nullptr, nullptr);
+          build_hist(large, &L.hist, &small.hist);
+        }
+        for (Leaf* x : {&a, &b}) {
+          if (can_split(*x)) scan(*x);
+          else { x->best = Split{}; x->hist = Hist{}; }
+        }
+      } else {
+        find_split(a);
+        find_split(b);
+      }
+      L.hist = Hist{};
       leaves[bi] = std::move(a);
       leaves.push_back(std::move(b));
     }
@@ -193,20 +231,7 @@ std::vector<double> gbt_cross_predict(const std::vector<float>& X, const std::ve
                                       const std::vector<int>& fold, int64_t n, int d, int k, const GbtParams& p,
                                       const std::vector<uint8_t>* train) {
   std::vector<double> out(n, 0.0);
-  // The folds are fitted side by side; threads left over (more threads than folds) go to the
-  // histograms inside each fit. The result does not depend on the thread count.
-#ifdef _OPENMP
-  const int T = p.threads > 0 ? p.threads : omp_get_max_threads();
-  const int outer = std::max(1, std::min(k, T));
-  GbtParams pf = p;
-  pf.threads = std::max(1, T / outer);
-  const int levels = omp_get_max_active_levels();
-  if (pf.threads > 1) omp_set_max_active_levels(std::max(levels, 2));
-#else
-  const GbtParams& pf = p;
-#endif
-#pragma omp parallel for num_threads(outer) schedule(dynamic, 1)
-  for (int f = 0; f < k; ++f) {
+  auto fit_fold = [&](int f, const GbtParams& pf) {
     std::vector<float> Xt;
     std::vector<uint8_t> yt;
     for (int64_t i = 0; i < n; ++i)
@@ -215,9 +240,24 @@ std::vector<double> gbt_cross_predict(const std::vector<float>& X, const std::ve
     m.fit(Xt, yt, static_cast<int64_t>(yt.size()), d, pf);
     for (int64_t i = 0; i < n; ++i)
       if (fold[i] == f) out[i] = m.predict(&X[i * d]);
-  }
+  };
+  // The folds are fitted side by side in waves of up to T folds; each fold of a wave gets an equal
+  // share of the threads for its histograms (so with 5 folds on 4 threads the last fold runs alone
+  // on all 4). The result does not depend on the thread count.
 #ifdef _OPENMP
+  const int T = p.threads > 0 ? p.threads : omp_get_max_threads();
+  const int levels = omp_get_max_active_levels();
+  omp_set_max_active_levels(std::max(levels, 2));
+  for (int f0 = 0; f0 < k; f0 += T) {
+    const int nf = std::min(k - f0, T);
+    GbtParams pf = p;
+    pf.threads = std::max(1, T / nf);
+#pragma omp parallel for num_threads(nf) schedule(static, 1)
+    for (int j = 0; j < nf; ++j) fit_fold(f0 + j, pf);
+  }
   omp_set_max_active_levels(levels);
+#else
+  for (int f = 0; f < k; ++f) fit_fold(f, p);
 #endif
   return out;
 }

@@ -119,6 +119,8 @@ The build log says `fastdia: OpenMP enabled` when multithreading is on.
   `-DFASTDIA_OPENMP=OFF` for a program with no runtime dependencies beyond the C++ runtime, at the cost of
   using one core.
 - **Warnings as errors**: `-DFASTDIA_WERROR=ON` (CI uses it on every system).
+- **AVX2 binary (x86-64 CPUs from 2013 on)**: add `-DFASTDIA_AVX2=ON`. About 5% faster, same results as the
+  portable build (fused multiply-add stays off).
 - **Faster binary for one machine**: add `-DFASTDIA_NATIVE=ON` (uses `-march=native`). The binary then may not
   run on other CPUs.
 
