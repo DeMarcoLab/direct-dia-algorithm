@@ -11,6 +11,7 @@ lists when the page starts, so new options appear by themselves; the fastdia opt
 FASTDIA_COMMANDS below (tools/test_gui.py checks that none is missing). Guide: docs/gui.md.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -28,6 +29,8 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
+sys.path.insert(0, TOOLS)
+import gui_plots  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------------------
 # fastdia (C++) options. Kinds: path (file or folder), paths (several, one --flag each), int, float, text,
@@ -296,9 +299,50 @@ def find_fastdia():
     return shutil.which("fastdia") or os.path.join(ROOT, "build", "fastdia" + exe)
 
 
+RUN_FIELDS = {"run", "diann-run"}  # fields that take runs: files, folders, wildcards, .raw (converted first)
+RUN_EXT = (".mzml", ".raw")
+
+
+def find_raw_converter():
+    for name in ("ThermoRawFileParser", "ThermoRawFileParser.exe", "thermorawfileparser", "ThermoRawFileParser.sh"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return ""
+
+
+def expand_runs(items, workdir):
+    """Files, folders (every .mzML/.raw inside, not in subfolders) and wildcards -> run files, in a stable order.
+    A .raw file whose .mzML already sits next to it uses that .mzML."""
+    out = []
+    for it in items:
+        p = it if os.path.isabs(os.path.expanduser(it)) else os.path.join(workdir, it)
+        p = os.path.expanduser(p)
+        if os.path.isdir(p):
+            found = sorted(os.path.join(p, n) for n in os.listdir(p) if n.lower().endswith(RUN_EXT))
+            if not found:
+                raise ValueError(f"no .mzML or .raw files in the folder {it}")
+            stems = {os.path.splitext(x)[0] for x in found if x.lower().endswith(".mzml")}
+            out += [x for x in found if x.lower().endswith(".mzml") or os.path.splitext(x)[0] not in stems]
+        elif any(c in it for c in "*?["):
+            found = sorted(glob.glob(p))
+            if not found:
+                raise ValueError(f"no files match {it}")
+            out += found
+        else:
+            out.append(it)
+    seen, res = set(), []
+    for x in out:
+        if x not in seen:
+            seen.add(x)
+            res.append(x)
+    return res
+
+
 class State:
     def __init__(self, workdir, fastdia):
         self.workdir, self.fastdia = workdir, fastdia
+        self.converter = find_raw_converter()
         self.forms, self.errors = {}, {}
         self.jobs, self.lock, self.next_id = {}, threading.Lock(), 1
 
@@ -308,7 +352,7 @@ class State:
         f.update(p)
         self.forms = f
 
-    def build(self, form_id, values, sub=None):
+    def form(self, form_id, sub=None):
         form = self.forms.get(form_id)
         if form is None:
             raise ValueError(f"unknown form {form_id}")
@@ -316,10 +360,15 @@ class State:
             if sub not in form["subforms"]:
                 raise ValueError("choose what to do first")
             form = self.forms[f"{form_id}:{sub}"]
+        return form
+
+    def build(self, form_id, values, sub=None):
+        """-> list of steps (each an argv): .raw conversions first, then the command itself."""
+        form = self.form(form_id, sub)
         argv = [self.fastdia] if form["program"] == "fastdia" else [sys.executable, "-u",
                                                                      os.path.join(TOOLS, form["script"])]
         argv += form["subcommand"]
-        positional = []
+        positional, steps = [], []
         names = {f["name"] for f in form["fields"]}
         for f in form["fields"]:
             v = values.get(f["name"])
@@ -329,6 +378,18 @@ class State:
                 continue
             items = [x.strip() for x in str(v or "").splitlines() if x.strip()] if f["kind"] in ("paths", "list") \
                 else ([str(v).strip()] if v not in (None, "") and str(v).strip() else [])
+            if items and f["name"] in RUN_FIELDS:
+                items = expand_runs(items, self.workdir)
+                conv = []
+                for i, x in enumerate(items):
+                    if x.lower().endswith(".raw"):
+                        if not self.converter:
+                            raise ValueError("a .raw file needs ThermoRawFileParser to become mzML: install it "
+                                             "(conda install -c bioconda thermorawfileparser) or convert first")
+                        out_dir = os.path.dirname(os.path.abspath(os.path.join(self.workdir, x)))
+                        conv.append([self.converter, "-i=" + x, "-o=" + out_dir, "-f=2"])
+                        items[i] = os.path.splitext(x)[0] + ".mzML"
+                steps += conv
             if not items:
                 if f["required"]:
                     raise ValueError(f"'{FRIENDLY.get(f['name'], f['name'])}' is needed")
@@ -348,26 +409,51 @@ class State:
                     argv += [f["flag"], x]
         if form["program"] == "python" and "fastdia" in names and not values.get("fastdia"):
             argv += ["--fastdia", self.fastdia]
-        return argv + positional
+        return steps + [argv + positional]
 
-    def run(self, argv, form_id):
+    def expected_outputs(self, form_id, values, sub=None):
+        """Files to plot when the job ends, besides those its log names (DIA-NN comparison folder)."""
+        if form_id.startswith("py:compare_with_diann.py"):
+            return [os.path.join(self.workdir, values.get("out-dir") or "comparison", "precursors.tsv")]
+        return []
+
+    def run(self, steps, form_id, extra_outputs=()):
         with self.lock:
             jid = self.next_id
             self.next_id += 1
-        job = {"id": jid, "form": form_id, "argv": argv, "lines": [], "status": "running", "code": None,
-               "start": time.time(), "end": None, "qc": [], "proc": None}
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
-        try:
-            job["proc"] = subprocess.Popen(argv, cwd=self.workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                           stdin=subprocess.PIPE, text=True, bufsize=1, env=env,
-                                           encoding="utf-8", errors="replace")
-        except OSError as e:
-            job.update(status="failed", code=-1, end=time.time(), lines=[f"could not start: {e}"])
-        with self.lock:
+            job = {"id": jid, "form": form_id, "steps": steps, "argv": steps[-1], "lines": [], "status": "running",
+                   "code": None, "start": time.time(), "end": None, "qc": [], "proc": None, "outputs": [],
+                   "extra": list(extra_outputs)}
             self.jobs[jid] = job
-        if job["proc"]:
-            threading.Thread(target=self._pump, args=(job,), daemon=True).start()
+        threading.Thread(target=self._work, args=(job,), daemon=True).start()
         return jid
+
+    def _work(self, job):
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        code = 0
+        for i, argv in enumerate(job["steps"]):
+            if job["status"] == "stopping":
+                break
+            if len(job["steps"]) > 1:
+                job["lines"].append(f"=== step {i + 1} of {len(job['steps'])}: {os.path.basename(argv[0])} "
+                                    + " ".join(argv[1:3]) + (" ..." if len(argv) > 3 else ""))
+            try:
+                job["proc"] = subprocess.Popen(argv, cwd=self.workdir, stdout=subprocess.PIPE,
+                                               stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True, bufsize=1,
+                                               env=env, encoding="utf-8", errors="replace")
+            except OSError as e:
+                job["lines"].append(f"could not start {argv[0]}: {e}")
+                code = -1
+                break
+            self._pump(job)
+            code = job["proc"].wait()
+            if code != 0:
+                break
+        outs = gui_plots.outputs_in_log(job["lines"], self.workdir)
+        outs += [p for p in job["extra"] if os.path.exists(p) and p not in outs]
+        job.update(code=code, end=time.time(), outputs=[p for p in outs if not p.lower().endswith(".json")] +
+                   [p for p in outs if p.lower().endswith(".json")],
+                   status="stopped" if job["status"] == "stopping" else ("done" if code == 0 else "failed"))
 
     def _pump(self, job):
         qc_re = re.compile(r"flags -> (.+?\.json) \(")
@@ -382,9 +468,6 @@ class State:
                         job["qc"].append(json.load(f))
                 except (OSError, ValueError):
                     pass
-        code = job["proc"].wait()
-        job.update(code=code, end=time.time(),
-                   status="stopped" if job["status"] == "stopping" else ("done" if code == 0 else "failed"))
 
 
 def list_dir(path):
@@ -449,7 +532,8 @@ def make_handler(state, token):
                 return self.send(200, {"forms": state.forms, "errors": state.errors, "guided": [
                     {"id": g[0], "group": g[1], "title": g[2], "desc": g[3], "form": g[4], "basic": g[5],
                      "preset": g[6]} for g in GUIDED], "workdir": state.workdir, "fastdia": state.fastdia,
-                    "fastdia_found": os.path.isfile(state.fastdia), "friendly": FRIENDLY, "sep": os.sep})
+                    "fastdia_found": os.path.isfile(state.fastdia), "friendly": FRIENDLY, "sep": os.sep,
+                    "converter": state.converter})
             if u.path == "/api/ls":
                 return self.send(200, list_dir(q.get("path", "")))
             if u.path == "/api/job":
@@ -457,8 +541,16 @@ def make_handler(state, token):
                 if not job:
                     return self.send(404, {"error": "no such job"})
                 start = int(q.get("from", 0))
-                return self.send(200, {k: job[k] for k in ("id", "status", "code", "start", "end", "qc", "argv")}
+                return self.send(200, {k: job[k] for k in ("id", "status", "code", "start", "end", "qc", "argv",
+                                                          "outputs", "steps")}
                                  | {"lines": job["lines"][start:], "n": len(job["lines"]), "now": time.time()})
+            if u.path == "/api/plots":
+                try:
+                    p = os.path.join(state.workdir, os.path.expanduser(q.get("path", "")))
+                    return self.send(200, gui_plots.plots_for(p, float(q.get("fdr") or 0.01),
+                                                              float(q.get("ratio") or 1), q.get("run") or None))
+                except (OSError, ValueError, KeyError) as e:
+                    return self.send(400, {"error": str(e)})
             if u.path == "/api/jobs":
                 return self.send(200, [{"id": j["id"], "form": j["form"], "status": j["status"], "start": j["start"]}
                                        for j in state.jobs.values()])
@@ -480,15 +572,17 @@ def make_handler(state, token):
             try:
                 b = self.body()
                 if u.path in ("/api/preview", "/api/run"):
-                    argv = state.build(b.get("form"), b.get("values") or {}, b.get("sub"))
+                    steps = state.build(b.get("form"), b.get("values") or {}, b.get("sub"))
                     if u.path == "/api/preview":
-                        return self.send(200, {"argv": argv})
-                    return self.send(200, {"id": state.run(argv, b.get("form"))})
+                        return self.send(200, {"steps": steps})
+                    extra = state.expected_outputs(b.get("form"), b.get("values") or {}, b.get("sub"))
+                    return self.send(200, {"id": state.run(steps, b.get("form"), extra)})
                 if u.path == "/api/stop":
                     job = state.jobs.get(int(b.get("id", 0)))
-                    if job and job["proc"] and job["proc"].poll() is None:
+                    if job and job["status"] == "running":
                         job["status"] = "stopping"
-                        job["proc"].terminate()
+                        if job["proc"] and job["proc"].poll() is None:
+                            job["proc"].terminate()
                     return self.send(200, {"ok": True})
                 if u.path == "/api/input":
                     job = state.jobs.get(int(b.get("id", 0)))
@@ -503,6 +597,8 @@ def make_handler(state, token):
                         raise ValueError(f"folder not found: {wd}")
                     fd = os.path.expanduser(str(b.get("fastdia") or state.fastdia))
                     state.workdir, state.fastdia = os.path.abspath(wd), fd
+                    if b.get("converter") is not None:
+                        state.converter = os.path.expanduser(str(b["converter"]))
                     return self.send(200, {"workdir": state.workdir, "fastdia": state.fastdia,
                                            "fastdia_found": os.path.isfile(fd)})
                 if u.path == "/api/text":
@@ -564,7 +660,16 @@ nav a{display:block;padding:7px 10px;border-radius:6px;color:var(--ink);text-dec
 nav a:hover{background:#eef2f7}nav a.on{background:#e3edff;color:var(--acc);font-weight:600}
 nav details summary{cursor:pointer;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:14px 8px 6px}
 nav details a{font-size:13px;font-family:ui-monospace,Menlo,Consolas,monospace}
-main{padding:20px 28px;max-width:980px}
+main{padding:20px 28px;max-width:1120px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(500px,1fr));gap:14px}
+.chart{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 12px 8px}
+.chart svg{width:100%;height:auto;display:block}.ctitle{font-weight:600}
+.cbtn{display:flex;gap:6px;justify-content:flex-end}.cbtn button{padding:3px 9px;font-size:12px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#666;margin:4px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+h3.pgroup{margin:22px 0 8px;font-size:16px}
+table.data{border-collapse:collapse;font-size:12.5px;margin:6px 0}table.data td,table.data th{border-bottom:1px solid #eef0f3;padding:3px 10px 3px 0;text-align:left;white-space:nowrap}
+#tip{position:fixed;display:none;pointer-events:none;background:#fff;border:1px solid #d0d6de;border-radius:6px;padding:6px 9px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:20}
+.cmd{white-space:pre-wrap}
 h2{margin:0 0 4px}.desc{color:var(--muted);margin:0 0 16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
 .field{display:grid;grid-template-columns:200px 1fr;gap:4px 14px;padding:8px 0;border-top:1px solid #f0f2f5}
@@ -622,6 +727,7 @@ async function init() {
     if (g.group !== group) { group = g.group; nav.append(el('h3', {textContent: group})); }
     nav.append(el('a', {textContent: g.title, onclick: () => show({guided: g}), id: 'nav-' + g.id}));
   }
+  nav.append(el('h3', {textContent: 'Results'}), el('a', {textContent: 'Plots and statistics', onclick: plotsPage, id: 'nav-plots'}));
   const all = el('details'); all.append(el('summary', {textContent: 'All commands'}));
   for (const id of Object.keys(SPEC.forms).sort()) {
     const f = SPEC.forms[id]; if (f.subforms) continue;
@@ -672,7 +778,8 @@ function field(f, control, label) {
   const lab = el('label', {textContent: label || nice(f.name)});
   if (f.required) lab.append(el('span', {className: 'req', textContent: ' *'}));
   const d = el('div', {className: 'field'}, lab, control);
-  let h = f.help || ''; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
+  let h = f.help || '';
+  if (['run', 'diann-run'].includes(f.name)) h = 'Files, folders (every .mzML and .raw inside) or wildcards such as data/*.mzML, one per line. .raw files are converted to mzML first.'; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
   if (h) d.append(el('div', {className: 'help', textContent: h}));
   return d;
 }
@@ -687,11 +794,13 @@ function input(f) {
   } else if (f.kind === 'choice' && f.choices) {
     const s = el('select'); s.append(el('option', {value: '', textContent: f.default != null ? `(default: ${f.default})` : '(choose)'}));
     f.choices.forEach(x => s.append(el('option', {value: x, textContent: x, selected: String(v) === String(x)})));
+    s.value = v === undefined || v === null ? '' : String(v);
     s.onchange = () => set(s.value); c = s;
   } else if (f.kind === 'paths' || f.kind === 'list') {
     const t = el('textarea', {value: v || '', placeholder: 'one per line'}); t.oninput = () => set(t.value);
     c = el('div', {}, t);
-    if (f.kind === 'paths') c.append(el('button', {textContent: 'Add files…', onclick: () => browse(true, p => { t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + p.join('\n'); set(t.value); })}));
+    const add = p => { t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + p.join('\n'); set(t.value); };
+    if (f.kind === 'paths') c.append(el('div', {className: 'row'}, el('button', {textContent: 'Add files…', onclick: () => browse(true, add)}), el('button', {textContent: 'Add folder…', onclick: () => browse('folder', add)})));
   } else {
     const t = el('input', {type: 'text', value: v ?? '', placeholder: f.default != null ? String(f.default) : ''});
     t.oninput = () => set(t.value); c = t;
@@ -706,7 +815,7 @@ function preview() {
   PT = setTimeout(async () => {
     const p = $('#preview'); if (!p) return;
     try { const r = await api('/api/preview', {form: CUR.formId, values: CUR.values, sub: CUR.sub});
-          p.className = 'cmd'; p.textContent = r.argv.map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(' '); }
+          p.className = 'cmd'; p.textContent = r.steps.map(st => st.map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(' ')).join('\n'); }
     catch (e) { p.className = 'cmd err'; p.textContent = e.message; }
   }, 150);
 }
@@ -724,19 +833,27 @@ function poll(id, fresh) {
   const stop = el('button', {className: 'danger', textContent: 'Stop', onclick: () => api('/api/stop', {id})});
   const inp = el('input', {type: 'text', placeholder: 'answer a question from the program, then Enter', style: 'max-width:420px'});
   inp.onkeydown = e => { if (e.key === 'Enter') { api('/api/input', {id, text: inp.value}); inp.value = ''; } };
-  const log = el('pre', {className: 'log'}); const qc = el('div');
-  box.append(el('div', {className: 'card'}, el('div', {className: 'actions'}, el('b', {textContent: 'Job ' + id}), badge, time, stop), inp, log, qc));
+  const log = el('pre', {className: 'log'}); const qc = el('div'); const res = el('div');
+  box.append(el('div', {className: 'card'}, el('div', {className: 'actions'}, el('b', {textContent: 'Job ' + id}), badge, time, stop), inp, log, qc), res);
   let n = 0;
   const tick = async () => {
     let r; try { r = await api(`/api/job?id=${id}&from=${n}`); } catch (e) { return; }
     if (r.lines.length) { const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20; log.textContent += r.lines.join('\n') + '\n'; n = r.n; if (atEnd) log.scrollTop = log.scrollHeight; }
     badge.textContent = r.status + (r.code !== null && r.status === 'failed' ? ` (exit ${r.code})` : ''); badge.className = 'badge b-' + r.status;
     time.textContent = (((r.end || r.now) - r.start)).toFixed(1) + ' s';
-    if (r.status !== 'running' && r.status !== 'stopping') { clearInterval(POLL); stop.remove(); inp.remove(); showQc(qc, r.qc); if (window.reloadConfig && $('#job') === box) window.reloadConfig(); }
+    if (r.status !== 'running' && r.status !== 'stopping') { clearInterval(POLL); stop.remove(); inp.remove(); showQc(qc, r.qc); showOutputs(res, r.outputs || []); if (window.reloadConfig && $('#job') === box) window.reloadConfig(); }
   };
   tick(); POLL = setInterval(tick, 700);
 }
 
+function showOutputs(box, outs) {
+  const files = outs.filter(p => !/\.json$/i.test(p)); const show = files.length ? files : outs.slice(0, 1);
+  if (!show.length) return;
+  const pick = el('div', {className: 'actions'}, el('b', {textContent: 'Plots of'}));
+  const area = el('div'); box.append(pick, area);
+  show.forEach((p, i) => pick.append(el('button', {textContent: p.split(/[\\/]/).pop(), onclick: () => renderPlots(area, p)})));
+  renderPlots(area, show[0]);
+}
 function showQc(box, list) {
   const keys = [['precursors', 'Precursors'], ['protein_groups', 'Protein groups'], ['ms2_ppm_median', 'MS2 mass error (ppm)'],
                 ['fwhm_median_s', 'Peak width (s)'], ['rt_abs_err_median_min', 'RT error (min)'], ['ms2_tic_log10', 'MS2 signal (log10)']];
@@ -771,7 +888,8 @@ function configEditor() {
 let M = null;
 async function browse(multi, done) {
   M = {multi, done, sel: new Set()}; $('#modal').style.display = 'flex'; $('#mName').value = '';
-  $('#mTitle').textContent = multi ? 'Choose files (click several)' : 'Choose a file or folder';
+  $('#mTitle').textContent = multi === 'folder' ? 'Open the folder, then press Choose' : multi ? 'Choose files (click several)' : 'Choose a file or folder';
+  $('#mOk').textContent = multi === 'folder' ? 'Choose this folder' : 'Choose';
   await lsTo(store.get('lastdir') || SPEC.workdir);
 }
 async function lsTo(p) {
@@ -790,6 +908,7 @@ function pick(e, name, isDir) {
   if (!M.multi) $('#mName').value = name;
 }
 function ok() {
+  if (M.multi === 'folder') { $('#modal').style.display = 'none'; M.done([M.sel.size ? join(M.dir.path, [...M.sel][0]) : M.dir.path]); return; }
   const names = M.sel.size ? [...M.sel] : ($('#mName').value ? [$('#mName').value] : []);
   const out = names.length ? names.map(n => join(M.dir.path, n)) : [M.dir.path];
   $('#modal').style.display = 'none'; M.done(out);
@@ -806,6 +925,233 @@ $('#saveSet').onclick = async () => {
         $('#setMsg').textContent = r.fastdia_found ? 'saved' : 'saved, but fastdia was not found there'; }
   catch (e) { $('#setMsg').textContent = e.message; }
 };
+// ---------- charts (SVG, drawn here from the data the server sends) ----------
+const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const WARN = '#fbb315', INK = '#191919', INK2 = '#666666', GRID = '#e7e7e7', AXIS = '#c2c2c2';
+const SEQ = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
+const NS = 'http://www.w3.org/2000/svg';
+const S = (tag, a = {}, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text !== undefined) e.textContent = text; return e; };
+const fmt = v => v === null || v === undefined || Number.isNaN(v) ? '' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? (+v.toFixed(2)).toString() : (+v.toPrecision(2)).toString();
+function ticks(lo, hi, n = 5) {
+  if (!(hi > lo)) hi = lo + 1;
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), e = raw / mag;
+  const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag, out = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+const TIP = el('div', {id: 'tip'}); document.body.append(TIP);
+function tip(evt, html) { if (!html) { TIP.style.display = 'none'; return; } TIP.innerHTML = ''; html.split('\n').forEach((l, i) => TIP.append(i ? el('div', {textContent: l}) : el('b', {textContent: l}))); TIP.style.display = 'block'; TIP.style.left = (evt.clientX + 14) + 'px'; TIP.style.top = (evt.clientY + 12) + 'px'; }
+const short = (s, n = 16) => { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+function frame(p, xs, ys, opt = {}) {
+  const W = 480, H = 300, cats = opt.cats, rot = cats && (cats.length > 6 || cats.some(c => String(c).length > 6));
+  const M = {l: 62, r: 16, t: 14, b: rot ? 92 : 46};
+  const svg = S('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'font-family': 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', 'font-size': 11});
+  svg.append(S('rect', {x: 0, y: 0, width: W, height: H, fill: '#ffffff'}));
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  let [y0, y1] = ys; const yt = ticks(y0, y1); y0 = Math.min(y0, yt[0]); y1 = Math.max(y1, yt[yt.length - 1]);
+  const sy = v => M.t + ih - (v - y0) / (y1 - y0 || 1) * ih;
+  for (const t of yt) { svg.append(S('line', {x1: M.l, x2: M.l + iw, y1: sy(t), y2: sy(t), stroke: GRID})); svg.append(S('text', {x: M.l - 6, y: sy(t) + 4, 'text-anchor': 'end', fill: INK2}, fmt(t))); }
+  let sx, band = 0;
+  if (cats) {
+    band = iw / cats.length; sx = i => M.l + band * (i + 0.5);
+    const every = Math.ceil(cats.length / 30);
+    cats.forEach((c, i) => { if (i % every) return; const t = S('text', rot ? {transform: `translate(${sx(i)},${M.t + ih + 10}) rotate(-40)`, 'text-anchor': 'end', fill: INK2} : {x: sx(i), y: M.t + ih + 16, 'text-anchor': 'middle', fill: INK2}, short(c)); svg.append(t); });
+  } else {
+    let [x0, x1] = xs; const xt = ticks(x0, x1); x0 = Math.min(x0, xt[0]); x1 = Math.max(x1, xt[xt.length - 1]);
+    sx = v => M.l + (v - x0) / (x1 - x0 || 1) * iw; sx.lo = x0; sx.hi = x1;
+    for (const t of xt) svg.append(S('text', {x: sx(t), y: M.t + ih + 16, 'text-anchor': 'middle', fill: INK2}, fmt(t)));
+  }
+  svg.append(S('line', {x1: M.l, x2: M.l + iw, y1: sy(Math.max(y0, Math.min(0, y1))), y2: sy(Math.max(y0, Math.min(0, y1))), stroke: AXIS}));
+  svg.append(S('text', {x: M.l + iw / 2, y: H - 6, 'text-anchor': 'middle', fill: INK2}, p.x || ''));
+  svg.append(S('text', {transform: `translate(14,${M.t + ih / 2}) rotate(-90)`, 'text-anchor': 'middle', fill: INK2}, p.y || ''));
+  return {svg, sx, sy, band, M, iw, ih, y0, y1};
+}
+function barPath(x, w, yTop, yBase, r = 4) {
+  const up = yTop < yBase, h = Math.abs(yBase - yTop); r = Math.min(r, w / 2, h);
+  if (h < 0.5) return '';
+  if (up) return `M${x},${yBase}V${yTop + r}Q${x},${yTop} ${x + r},${yTop}H${x + w - r}Q${x + w},${yTop} ${x + w},${yTop + r}V${yBase}Z`;
+  return `M${x},${yBase}V${yTop - r}Q${x},${yTop} ${x + r},${yTop}H${x + w - r}Q${x + w},${yTop} ${x + w},${yTop - r}V${yBase}Z`;
+}
+function legend(names, colors) {
+  const d = el('div', {className: 'legend'});
+  names.forEach((n, i) => d.append(el('span', {}, el('i', {style: `background:${colors[i]}`}), document.createTextNode(n))));
+  return d;
+}
+function hoverLayer(f, onMove) {
+  const r = S('rect', {x: f.M.l, y: f.M.t, width: f.iw, height: f.ih, fill: 'transparent'});
+  r.addEventListener('mousemove', e => { const b = f.svg.getBoundingClientRect(), k = 480 / b.width; onMove(e, (e.clientX - b.left) * k, (e.clientY - b.top) * k); });
+  r.addEventListener('mouseleave', e => { tip(e, null); onMove(null); });
+  f.svg.append(r); return r;
+}
+
+function drawChart(p) {
+  let f, leg = null;
+  if (p.kind === 'bars' || p.kind === 'zbars') {
+    const cats = p.data.map(d => d[0]), vals = p.data.map(d => d[1]);
+    const lim = p.limit || 0;
+    f = frame(p, null, [Math.min(0, ...vals, -lim), Math.max(0, ...vals, lim, 1e-9)], {cats});
+    const w = Math.max(2, Math.min(40, f.band * 0.72));
+    if (lim) for (const z of [-lim, lim]) f.svg.append(S('line', {x1: f.M.l, x2: f.M.l + f.iw, y1: f.sy(z), y2: f.sy(z), stroke: INK2, 'stroke-dasharray': '4 3'}));
+    p.data.forEach(([c, v], i) => {
+      const out = lim && Math.abs(v) > lim;
+      const path = S('path', {d: barPath(f.sx(i) - w / 2, w, f.sy(v), f.sy(0)), fill: out ? WARN : COLORS[0]});
+      const hit = S('rect', {x: f.sx(i) - f.band / 2, y: f.M.t, width: f.band, height: f.ih, fill: 'transparent'});
+      hit.addEventListener('mousemove', e => tip(e, `${c}\n${p.y}: ${fmt(v)}${out ? '  ⚠ unusual' : ''}`)); hit.addEventListener('mouseleave', e => tip(e, null));
+      f.svg.append(path); if (out) f.svg.append(S('text', {x: f.sx(i), y: f.sy(v) + (v > 0 ? -4 : 12), 'text-anchor': 'middle', fill: INK, 'font-size': 11}, '⚠'));
+      f.svg.append(hit);
+    });
+    if (p.data.length <= 12 && !lim) p.data.forEach(([c, v], i) => f.svg.insertBefore(S('text', {x: f.sx(i), y: f.sy(v) - 4, 'text-anchor': 'middle', fill: INK, 'font-size': 10}, fmt(v)), f.svg.lastChild));
+  } else if (p.kind === 'stacked') {
+    const cats = p.data.map(d => d[0]), tot = p.data.map(d => d.slice(1).reduce((a, b) => a + b, 0));
+    f = frame(p, null, [0, Math.max(...tot, 1)], {cats});
+    const w = Math.max(2, Math.min(44, f.band * 0.72));
+    p.data.forEach((d, i) => {
+      let acc = 0; d.slice(1).forEach((v, k) => {
+        const top = f.sy(acc + v), base = f.sy(acc) - (acc ? 2 : 0); acc += v;
+        if (base - top > 0.5) f.svg.append(S(k === d.length - 2 ? 'path' : 'rect', k === d.length - 2 ? {d: barPath(f.sx(i) - w / 2, w, top, base), fill: COLORS[k]} : {x: f.sx(i) - w / 2, y: top, width: w, height: base - top, fill: COLORS[k]}));
+      });
+      const hit = S('rect', {x: f.sx(i) - f.band / 2, y: f.M.t, width: f.band, height: f.ih, fill: 'transparent'});
+      hit.addEventListener('mousemove', e => tip(e, `${d[0]}\n` + p.categories.map((c, k) => `${c}: ${fmt(d[k + 1])}`).join('\n'))); hit.addEventListener('mouseleave', e => tip(e, null));
+      f.svg.append(hit);
+    });
+    leg = legend(p.categories, COLORS);
+  } else if (p.kind === 'lines' || p.kind === 'trend') {
+    const all = p.series.flatMap(s => s.points);
+    const xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+    let ylo = p.kind === 'trend' ? Math.min(...ys) : 0, yhi = Math.max(...ys, 1e-9);
+    if (p.band) { ylo = Math.min(ylo, p.band[0]); yhi = Math.max(yhi, p.band[2]); }
+    if (p.kind === 'trend') { const pad = (yhi - ylo) * 0.08 || Math.abs(yhi) * 0.05 || 1; ylo -= pad; yhi += pad; }
+    if (p.diagonal) { yhi = Math.max(yhi, Math.max(...xs)); }
+    f = frame(p, [Math.min(...xs), Math.max(...xs, Math.min(...xs) + 1e-9)], [ylo, yhi]);
+    if (p.band) {
+      f.svg.append(S('rect', {x: f.M.l, width: f.iw, y: f.sy(p.band[2]), height: Math.max(0, f.sy(p.band[0]) - f.sy(p.band[2])), fill: '#cce3fd', 'fill-opacity': 0.45}));
+      f.svg.append(S('line', {x1: f.M.l, x2: f.M.l + f.iw, y1: f.sy(p.band[1]), y2: f.sy(p.band[1]), stroke: '#84b9f3', 'stroke-dasharray': '4 3'}));
+    }
+    if (p.diagonal) f.svg.append(S('line', {x1: f.sx(f.sx.lo), y1: f.sy(f.sx.lo), x2: f.sx(f.sx.hi), y2: f.sy(Math.min(f.sx.hi, f.y1)), stroke: INK2, 'stroke-dasharray': '4 3'}));
+    p.series.forEach((s, k) => {
+      if (!s.points.length) return;
+      f.svg.append(S('path', {d: 'M' + s.points.map(q => `${f.sx(q[0]).toFixed(1)},${f.sy(q[1]).toFixed(1)}`).join('L'), fill: 'none', stroke: COLORS[k], 'stroke-width': 2, 'stroke-linejoin': 'round'}));
+      if (p.kind === 'trend') s.points.forEach(q => { const out = p.band && (q[1] < p.band[0] || q[1] > p.band[2]); f.svg.append(S('circle', {cx: f.sx(q[0]), cy: f.sy(q[1]), r: 4, fill: out ? WARN : COLORS[k], stroke: '#fff', 'stroke-width': 2})); });
+    });
+    const cross = S('line', {y1: f.M.t, y2: f.M.t + f.ih, stroke: AXIS, visibility: 'hidden'}); f.svg.append(cross);
+    hoverLayer(f, (e, mx) => {
+      if (!e) { cross.setAttribute('visibility', 'hidden'); return; }
+      let best = null;
+      for (const q of p.series[0].points) if (!best || Math.abs(f.sx(q[0]) - mx) < Math.abs(f.sx(best[0]) - mx)) best = q;
+      if (!best) return;
+      cross.setAttribute('x1', f.sx(best[0])); cross.setAttribute('x2', f.sx(best[0])); cross.setAttribute('visibility', 'visible');
+      const head = p.kind === 'trend' && p.labels ? p.labels[best[0]] : `${p.x}: ${fmt(best[0])}`;
+      tip(e, head + '\n' + p.series.map(s => { const q = s.points.find(q => q[0] === best[0]); return `${p.series.length > 1 ? s.name : p.y}: ${q ? fmt(q[1]) : '–'}`; }).join('\n') + (p.band && p.kind === 'trend' ? `\nusual: ${fmt(p.band[0])} – ${fmt(p.band[2])}` : ''));
+    });
+    if (p.series.length > 1) leg = legend(p.series.map(s => s.name), COLORS);
+  } else if (p.kind === 'scatter') {
+    const all = p.series.flatMap(s => s.points); const xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (p.diagonal) { x0 = y0 = Math.min(x0, y0); x1 = y1 = Math.max(x1, y1); }
+    f = frame(p, [x0, x1], [y0, y1]);
+    if (p.diagonal) f.svg.append(S('line', {x1: f.sx(x0), y1: f.sy(x0), x2: f.sx(x1), y2: f.sy(x1), stroke: INK2, 'stroke-dasharray': '4 3'}));
+    p.series.forEach((s, k) => s.points.forEach(q => f.svg.append(S('circle', {cx: f.sx(q[0]).toFixed(1), cy: f.sy(q[1]).toFixed(1), r: 2.2, fill: COLORS[k], 'fill-opacity': 0.45}))));
+    const ring = S('circle', {r: 5, fill: 'none', stroke: INK, 'stroke-width': 1.5, visibility: 'hidden'}); f.svg.append(ring);
+    hoverLayer(f, (e, mx, my) => {
+      if (!e) { ring.setAttribute('visibility', 'hidden'); return; }
+      let best = null, bd = 1e9, bs = '';
+      p.series.forEach(s => s.points.forEach(q => { const d = (f.sx(q[0]) - mx) ** 2 + (f.sy(q[1]) - my) ** 2; if (d < bd) { bd = d; best = q; bs = s.name; } }));
+      if (!best || bd > 400) { ring.setAttribute('visibility', 'hidden'); tip(e, null); return; }
+      ring.setAttribute('cx', f.sx(best[0])); ring.setAttribute('cy', f.sy(best[1])); ring.setAttribute('visibility', 'visible');
+      tip(e, `${bs}\n${p.x}: ${fmt(best[0])}\n${p.y}: ${fmt(best[1])}`);
+    });
+    if (p.series.length > 1) leg = legend(p.series.map(s => s.name), COLORS);
+  } else if (p.kind === 'heatmap') {
+    const n = p.labels.length, W = 480, H = 300, M = {l: 110, t: 22, r: 10, b: 6}, cell = Math.min((W - M.l - M.r) / n, (H - M.t - M.b) / n);
+    const svg = S('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'font-family': 'system-ui, sans-serif', 'font-size': 10});
+    svg.append(S('rect', {x: 0, y: 0, width: W, height: H, fill: '#ffffff'}));
+    const vals = p.matrix.flat().filter(v => v !== null), lo = Math.min(...vals), hi = 1;
+    p.labels.forEach((l, j) => svg.append(S('text', {x: M.l + cell * (j + 0.5), y: M.t - 6, 'text-anchor': 'middle', fill: INK2}, short(l, Math.max(4, Math.floor(cell / 6))))));
+    p.matrix.forEach((row, i) => { svg.append(S('text', {x: M.l - 6, y: M.t + cell * (i + 0.5) + 3, 'text-anchor': 'end', fill: INK2}, short(p.labels[i], 18)));
+      row.forEach((v, j) => { const k = v === null ? -1 : Math.round((v - lo) / ((hi - lo) || 1) * (SEQ.length - 1));
+        const r = S('rect', {x: M.l + cell * j + 1, y: M.t + cell * i + 1, width: cell - 2, height: cell - 2, rx: 2, fill: k < 0 ? '#efefef' : SEQ[k]});
+        r.addEventListener('mousemove', e => tip(e, `${p.labels[i]} vs ${p.labels[j]}\nr = ${v === null ? '–' : v.toFixed(3)}`)); r.addEventListener('mouseleave', e => tip(e, null));
+        svg.append(r); if (n <= 10 && v !== null) svg.append(S('text', {x: M.l + cell * (j + 0.5), y: M.t + cell * (i + 0.5) + 3, 'text-anchor': 'middle', fill: k >= 3 ? '#fff' : INK, 'pointer-events': 'none'}, v.toFixed(2))); }); });
+    f = {svg}; leg = el('div', {className: 'small', textContent: `light = r ${lo.toFixed(2)}, dark = r 1.00`});
+  }
+  return {svg: f.svg, legend: leg};
+}
+function tableOf(p) {
+  if (p.kind === 'bars' || p.kind === 'zbars') return [[p.x, p.y], ...p.data];
+  if (p.kind === 'stacked') return [[p.x, ...p.categories], ...p.data];
+  if (p.kind === 'heatmap') return [['', ...p.labels], ...p.matrix.map((r, i) => [p.labels[i], ...r])];
+  const rows = [['series', p.x, p.y]];
+  p.series.forEach(s => s.points.forEach(q => rows.push([s.name, p.kind === 'trend' && p.labels ? p.labels[q[0]] : q[0], q[1]])));
+  return rows;
+}
+function download(name, blob) { const a = el('a', {href: URL.createObjectURL(blob), download: name}); document.body.append(a); a.click(); a.remove(); }
+const tsv = rows => rows.map(r => r.map(v => v === null || v === undefined ? '' : String(v)).join('\t')).join('\n') + '\n';
+function chartCard(p) {
+  const card = el('div', {className: 'chart'});
+  card.append(el('div', {className: 'ctitle', textContent: p.title}));
+  if (p.note) card.append(el('div', {className: 'small', textContent: p.note}));
+  let c; try { c = drawChart(p); } catch (e) { card.append(el('p', {className: 'err', textContent: 'cannot draw: ' + e.message})); return card; }
+  if (c.legend) card.append(c.legend);
+  card.append(c.svg);
+  const rows = tableOf(p), tbl = el('div', {className: 'tview'});
+  const fname = (p.id || 'plot').replace(/[^a-z0-9_-]/gi, '_');
+  const bar = el('div', {className: 'cbtn'},
+    el('button', {textContent: 'Data', onclick: () => { if (tbl.firstChild) { tbl.innerHTML = ''; return; } tbl.append(htmlTable(rows.slice(0, 301))); if (rows.length > 301) tbl.append(el('div', {className: 'small', textContent: `first 300 of ${rows.length - 1} rows; TSV has all`})); }}),
+    el('button', {textContent: 'TSV', onclick: () => download(fname + '.tsv', new Blob([tsv(rows)], {type: 'text/tab-separated-values'}))}),
+    el('button', {textContent: 'SVG', onclick: () => download(fname + '.svg', new Blob([new XMLSerializer().serializeToString(c.svg)], {type: 'image/svg+xml'}))}),
+    el('button', {textContent: 'PNG', onclick: () => { const img = new Image(), s = new XMLSerializer().serializeToString(c.svg); img.onload = () => { const cv = el('canvas', {width: 960, height: 600}); const g = cv.getContext('2d'); g.drawImage(img, 0, 0, 960, 600); cv.toBlob(b => download(fname + '.png', b)); }; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); }}));
+  card.append(bar, tbl);
+  return card;
+}
+function htmlTable(rows) {
+  const t = el('table', {className: 'data'}); rows.forEach((r, i) => { const tr = el('tr'); r.forEach(v => tr.append(el(i ? 'td' : 'th', {textContent: typeof v === 'number' ? fmt(v) : (v ?? '')}))); t.append(tr); });
+  return t;
+}
+async function renderPlots(box, path, opts = {}) {
+  box.innerHTML = ''; box.append(el('p', {className: 'small', textContent: 'Reading ' + path + ' …'}));
+  let r;
+  try { r = await api('/api/plots?' + new URLSearchParams({path, run: opts.run || '', fdr: opts.fdr || '', ratio: opts.ratio || ''})); }
+  catch (e) { box.innerHTML = ''; box.append(el('p', {className: 'err', textContent: e.message})); return; }
+  box.innerHTML = '';
+  const head = el('div', {className: 'actions'}, el('b', {textContent: {report: 'Results', comparison: 'fastdia vs DIA-NN', qc: 'QC report', 'qc history': 'QC history'}[r.kind] || r.kind}), el('span', {className: 'small', textContent: r.path}));
+  box.append(head);
+  const info = r.info || {};
+  if (Array.isArray(info.runs) && info.runs.length > 1) {
+    const s = el('select', {style: 'width:auto'}); s.append(el('option', {value: '', textContent: `All ${info.runs.length} runs`}));
+    info.runs.forEach(x => s.append(el('option', {value: x, textContent: 'Run: ' + x, selected: x === info.run})));
+    s.value = info.run || '';
+    s.onchange = () => renderPlots(box, path, Object.assign({}, opts, {run: s.value}));
+    head.append(el('span', {className: 'small', textContent: 'Show'}), s);
+  }
+  if (r.kind === 'qc history') head.append(el('span', {className: 'small', textContent: `${info.files} QC reports` + (info.status ? ': ' + Object.entries(info.status).map(([k, v]) => `${v} ${k}`).join(', ') : '')}));
+  if (info.table) {
+    const c = el('div', {className: 'card'}); const rows = [info.table.columns, ...info.table.rows];
+    c.append(el('div', {className: 'actions'}, el('b', {textContent: 'Statistics per run'}), el('button', {textContent: 'TSV', onclick: () => download('run_statistics.tsv', new Blob([tsv(rows)], {type: 'text/tab-separated-values'}))})));
+    const w = el('div', {style: 'overflow:auto'}); w.append(htmlTable(rows)); c.append(w); box.append(c);
+  }
+  if (!r.plots.length) box.append(el('p', {className: 'small', textContent: 'Nothing to plot here.'}));
+  let group = null, grid = null;
+  for (const p of r.plots) {
+    if (p.group !== group) { group = p.group; box.append(el('h3', {className: 'pgroup', textContent: group || ''})); grid = el('div', {className: 'grid'}); box.append(grid); }
+    grid.append(chartCard(p));
+  }
+}
+function plotsPage() {
+  document.querySelectorAll('nav a').forEach(a => a.classList.remove('on')); $('#nav-plots').classList.add('on');
+  const m = $('#main'); m.innerHTML = '';
+  m.append(el('h2', {textContent: 'Plots and statistics'}), el('p', {className: 'desc', textContent: 'Open a fastdia report (.tsv), a DIA-NN comparison folder, a QC report (.qc.json) or a folder of QC reports (QC history over time). Every plot can be saved as PNG, SVG or a data table.'}));
+  const v = store.get('plots') || {};
+  const path = el('input', {type: 'text', value: v.path || '', placeholder: 'report.tsv'}), fdr = el('input', {type: 'text', value: v.fdr || '', placeholder: '0.01'}), ratio = el('input', {type: 'text', value: v.ratio || '', placeholder: '1'});
+  const card = el('div', {className: 'card'});
+  card.append(field({name: 'file', required: true, help: 'Report file, comparison folder, QC report or folder of QC reports'}, el('div', {className: 'row'}, path, el('button', {textContent: 'Browse…', onclick: () => browse(false, p => { path.value = p[0]; })})), 'File or folder'),
+              field({name: 'fdr', help: 'Precursor q-value cut-off for the counts'}, fdr, 'FDR (default 0.01)'),
+              field({name: 'ratio', help: 'Only for an entrapment search: entrapment copies per real protein (r)'}, ratio, 'Entrapment ratio'));
+  const out = el('div');
+  const go = () => { store.set('plots', {path: path.value, fdr: fdr.value, ratio: ratio.value}); renderPlots(out, path.value, {fdr: fdr.value, ratio: ratio.value}); };
+  m.append(card, el('div', {className: 'actions'}, el('button', {className: 'primary', textContent: 'Show plots', onclick: go})), out);
+  if (v.path) go();
+}
 init();
 </script></body></html>
 """

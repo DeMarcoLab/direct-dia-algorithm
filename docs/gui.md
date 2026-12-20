@@ -9,7 +9,8 @@ flowchart LR
     B --> C[Pick a task on the left]
     C --> D[Fill in the form<br/>Browse... picks files]
     D --> E[Press Run]
-    E --> F[Watch progress live<br/>QC runs show a verdict]
+    E --> F[Watch progress live]
+    F --> G[Plots and statistics<br/>for every run]
 ```
 
 ## Start it
@@ -34,11 +35,47 @@ If the browser does not open, copy the link the terminal prints (it starts with 
 | **Train the QC model** | Make the QC model from many runs; includes an editor for the config file |
 | **Check the error rate** | Entrapment test |
 | **Compare with DIA-NN** | Run both and compare |
+| **Plots and statistics** | Plots for any report, DIA-NN comparison, QC report or folder of QC reports |
 | **All commands** | Every fastdia command and helper script, with all their options |
 
 The most used options are shown first; the rest are under **More options**. Your last entries are remembered.
 
 ![HeLa QC check in the browser](gui-qc.png)
+
+## Giving runs
+
+In any **Runs** box you can mix, one per line:
+
+- single files: `D:/data/HeLa_01.mzML`
+- folders: `D:/data/2026-12-20` takes every `.mzML` and `.raw` file in it (**Add folder…**)
+- wildcards: `D:/data/*_250pg_*.mzML`
+
+`.raw` files are converted to mzML first, next to the `.raw` file, with
+[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser) (install once:
+`conda install -c bioconda thermorawfileparser`). A `.raw` file that already has its `.mzML` is not converted
+again.
+
+## Plots and statistics
+
+When a search or QC check finishes, its plots appear under the progress log. The **Plots and statistics** page
+opens them for any earlier file too.
+
+| Section | Plots |
+|---|---|
+| Statistics per run | one table: precursors, peptides, protein groups, genes, quantity, RT range, charge, length, missed cleavages, score (+ mass error, peak width, cycle time, signal when the QC report is next to it) |
+| Identifications | precursors, peptides, protein groups and genes per run; precursors vs q-value cut-off |
+| Error rate | target and decoy scores; real error rate vs reported q-value (entrapment searches) |
+| Chromatography | library vs observed retention time; when peptides elute |
+| Quantities | quantity distribution; median quantity per run |
+| Peptides | charge, length, missed cleavages, m/z, peptides per protein |
+| Across runs | in how many runs each precursor is found; CV between runs; run vs run; correlation between all runs |
+| QC | distance of each QC metric from the usual values; QC history over time (folder of QC reports) |
+| fastdia vs DIA-NN | found by each tool; RT and quantity agreement |
+
+**Show** switches between all runs and one run. Hover over a plot to read values. Under each plot: **Data**
+shows the numbers, **TSV**, **SVG** and **PNG** save them.
+
+![Plots and statistics](gui-plots.png)
 
 ## Good to know
 

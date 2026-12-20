@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,38 @@ def check_server(fastdia):
             j = wait_job(base, token, r["id"])
             assert j["status"] == "done", "\n".join(j["lines"][-20:])
             assert os.path.exists(os.path.join(wd, "sim.mzML"))
+            # several runs given as a folder, and a .raw converted first (stand-in converter, not on Windows)
+            os.makedirs(os.path.join(wd, "runs"))
+            shutil.copy(os.path.join(wd, "sim.mzML"), os.path.join(wd, "runs", "a.mzML"))
+            code, r = call(base, "/api/preview", token, {"form": "fastdia:search", "values": {
+                "run": "runs\nsim.mzML", "lib": "sim.tsv"}})
+            assert code == 200 and r["steps"][-1].count("--run") == 2, r
+            if os.name != "nt":
+                conv = os.path.join(wd, "fake_trfp.py")
+                with open(conv, "w") as f:
+                    f.write("#!" + sys.executable + "\nimport sys, shutil, os\n"
+                            "a = dict(x.split('=', 1) for x in sys.argv[1:])\n"
+                            "shutil.copy(" + repr(os.path.join(wd, "sim.mzML")) + ", os.path.join(a['-o'], "
+                            "os.path.splitext(os.path.basename(a['-i']))[0] + '.mzML'))\n")
+                os.chmod(conv, 0o755)
+                open(os.path.join(wd, "runs", "b.raw"), "w").close()
+                assert call(base, "/api/settings", token, {"converter": conv})[0] == 200
+                code, r = call(base, "/api/run", token, {"form": "fastdia:qc", "values": {
+                    "run": "runs", "lib": "sim.tsv", "out": "qc.tsv"}})
+                assert code == 200, r
+                j = wait_job(base, token, r["id"])
+                assert j["status"] == "done" and len(j["steps"]) == 2, "\n".join(j["lines"][-20:])
+                assert os.path.exists(os.path.join(wd, "runs", "b.mzML"))
+                assert any(p.endswith("qc.tsv") for p in j["outputs"]), j["outputs"]
+                code, r = call(base, "/api/plots?path=qc.tsv", token)
+                assert code == 200 and r["kind"] == "report", r
+                ids = {p["id"] for p in r["plots"]}
+                assert {"n_precursor_id", "rt", "quant", "completeness", "cv", "corr"} <= ids, ids
+                assert len(r["info"]["table"]["rows"]) == 2
+                code, r = call(base, "/api/plots?path=qc.tsv&run=a", token)
+                assert code == 200 and "corr" not in {p["id"] for p in r["plots"]}
+                code, r = call(base, "/api/plots?path=.", token)
+                assert code == 200 and r["kind"] == "qc history" and r["plots"], r
             code, r = call(base, "/api/run", token, {"form": "py:entrapment.py", "sub": "self-test", "values": {}})
             j = wait_job(base, token, r["id"])
             assert j["status"] == "done", "\n".join(j["lines"][-20:])
@@ -99,11 +132,28 @@ def check_server(fastdia):
             p.wait()
 
 
+def check_entrapment_plot():
+    with tempfile.TemporaryDirectory() as wd:
+        p = os.path.join(wd, "r.tsv")
+        with open(p, "w") as f:
+            f.write("run\tmodified_sequence\tstripped_sequence\tcharge\tprecursor_id\tmz\tdecoy\tproteins\t"
+                    "rt_pred_norm\trt_obs\tscore\tqvalue\tquantity\n")
+            for i in range(200):
+                prot = "ENTRAP_P1" if i % 50 == 0 else "P2"
+                f.write(f"r1\tPEPK{i}\tPEPTIDEK\t2\tPEPK{i}2\t500\t0\t{prot}\t0.5\t10\t5\t{i / 20000}\t100\n")
+        import gui_plots
+        r = gui_plots.plots_for(p)
+        ent = [x for x in r["plots"] if x["id"] == "entrapment"]
+        assert ent and abs(ent[0]["series"][0]["points"][-1][1] - 0.04) < 1e-6, ent
+    print("plots: entrapment curve matches the combined-method estimate")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fastdia", default=gui.find_fastdia())
     a = ap.parse_args()
     check_coverage()
+    check_entrapment_plot()
     check_server(os.path.abspath(a.fastdia))
     print("gui tests passed")
 
