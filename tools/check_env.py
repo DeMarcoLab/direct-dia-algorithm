@@ -35,7 +35,7 @@ OWN_ENV = {"alphapeptdeep_library.py": "environment-alphapeptdeep.yml",
 def declared_in(path):
     """Package names listed in a conda environment file, pip entries included."""
     names = set()
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for ln in f:
             ln = ln.split("#")[0].strip()
             if ln.startswith("- ") and not ln.endswith(":"):
@@ -54,7 +54,7 @@ def check_imports(root):
     for path in sorted(glob.glob(os.path.join(root, "tools", "*.py")) + glob.glob(os.path.join(root, "tools", "qc", "*.py")) + glob.glob(os.path.join(root, "feasibility", "*.py"))):
         env_file = OWN_ENV.get(os.path.basename(path), "environment.yml")
         declared = main_env if env_file == "environment.yml" else declared_in(os.path.join(root, env_file))
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
         for node in ast.walk(tree):
             names = []
