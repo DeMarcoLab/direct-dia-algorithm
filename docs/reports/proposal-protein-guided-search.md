@@ -1,7 +1,7 @@
 # Proposal: protein-guided two-stage search ("scout, then expand")
 
 Idea from Alex (2026-12-14), written up and assessed against the pipeline in [pipeline.md](pipeline.md).
-Status: **proposal, untested**. Tags as in the [README](../README.md#how-to-read-the-claims).
+Status: **proposal, untested**. Tags as in the [README](../../README.md#how-to-read-the-claims).
 
 ## The idea
 
@@ -37,7 +37,7 @@ It changes stage A (what goes into the library) and adds one search before the m
   peptides per protein, search, collect proteins, then search a library restricted to those proteins with tolerances
   fixed from the scout run **[inferred]**. Whether a filtered predicted library can be exported and re-imported without
   losing anything needs a check **[guess]**. Implemented as `tools/diann_scout.py` (2026-12-15), using DIA-NN's own `--fasta-filter`
-  by default or a filtered `.parquet` library; see [usage.md](usage.md) section 9.
+  by default or a filtered `.parquet` library; see [usage.md](../usage.md) section 9.
 
 ## Step 1: scoring peptide "likelihood to be seen"
 

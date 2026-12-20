@@ -32,14 +32,14 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
   scout search of G3, where DIA-NN does the searching), converting its `.parquet` library and comparing reports are
   done by Python scripts in `tools/`, because they orchestrate
   another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
-  [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.) Converting AlphaPeptDeep's
+  [pipeline.md](reports/pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.) Converting AlphaPeptDeep's
   released PyTorch weights into fastdia's `.fdmodel` (`tools/apd_weights.py`, once) is such a helper too; running the
   model is not: it is in the binary (R7). (2026-12-20)
 
 ### Reuse and licensing
 
 - **R4. Keep what exists and works; write the slow parts fresh.** Candidate selection and scoring (the hotspots in
-  [hotspots.md](hotspots.md)) are written from scratch for speed. (2026-12-14)
+  [hotspots.md](reports/hotspots.md)) are written from scratch for speed. (2026-12-14)
 - **R5. AlphaDIA (Apache-2.0) may be reused or ported, with attribution** in `NOTICE` and in the header of every
   file that contains ported code. (2026-12-14) The same holds for AlphaPeptDeep (Apache-2.0): `src/apd.cpp`
   reimplements its model architectures and loads its released weights, attributed in its header and in `NOTICE`.
@@ -84,12 +84,12 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
 ### Search strategy and FDR
 
 - **R9. Scout-then-expand search with `--scout-top N`**, N = 2, 3, 4, 5 or any n, as described in
-  [proposal-protein-guided-search.md](proposal-protein-guided-search.md). (2026-12-14)
+  [proposal-protein-guided-search.md](reports/proposal-protein-guided-search.md). (2026-12-14)
   The DIA-NN-only version (G3) ranks peptides with the same rules, checked by a shared test list, and limits DIA-NN
   with its own `--fasta-filter` (or a filtered predicted library), never with a FASTA of peptides. (2026-12-15) It ranks
   per gene by default (per FASTA entry fails with TrEMBL), and a scout precursor must also pass the final FDR in the
   scout search (`Scout.Q.Value`), because the expand search promoted false scout hits in an entrapment test
-  ([diann-scout-results.md](diann-scout-results.md), 2026-12-16).
+  ([diann-scout-results.md](reports/diann-scout-results.md), 2026-12-16).
 - **R10. Symmetric decoy gating in the scout.** Decoy proteins go through the same scout gate as target proteins,
   and whatever passes the gate enters the expand search with its target/decoy partners, so the decoys keep
   mirroring false targets (Jeong, Kim & Bandeira 2012). (Proposal, 2026-12-14)

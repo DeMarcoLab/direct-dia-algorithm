@@ -1,6 +1,6 @@
 # Audit against goals.md
 
-Each audit checks the code and docs against [goals.md](goals.md). Newest first.
+Each audit checks the code and docs against [goals.md](../goals.md). Newest first.
 
 ## 2026-12-19 (PR 5 + PR 6 merged, multithreading and cleanup)
 
@@ -42,7 +42,7 @@ Result: **1 rule changed on purpose (R7), the rest hold.**
 | R5 reuse / licences | OK | AlphaPeptDeep and AlphaBase are Apache-2.0 and are called as libraries, not copied. |
 | R8 library folder | OK | Same folder and "ask first" flow; the prompt offers `[a]` AlphaPeptDeep. The AlphaPeptDeep library has its own key (predictor + instrument + NCE), so existing DIA-NN keys are unchanged. |
 | R16 environment | OK, extended | AlphaPeptDeep needs numpy < 2 and pandas < 3, so it gets `environment-alphapeptdeep.yml` (python 3.11, pytorch 2.7 CPU, numpy 1.26, pandas 2.2, pyarrow 19, numba 0.61; alphabase 1.11.0 and peptdeep 1.5.1 from PyPI, as they are on neither conda-forge nor bioconda). Solves for linux-64, osx-64, osx-arm64, win-64; created on Linux and its self-test passes. `check_env.py --imports` checks the helper against that file. New CI job creates it on all three systems and runs the workflow test with `--predictor alphapeptdeep`. |
-| R13 comparison | OK | Untouched; the AlphaPeptDeep vs DIA-NN prediction benchmark is in `docs/predictor-comparison.md`. |
+| R13 comparison | OK | Untouched; the AlphaPeptDeep vs DIA-NN prediction benchmark is in `docs/reports/predictor-comparison.md`. |
 | Open | PTMs | AlphaPeptDeep predicts PTMs, but fastdia's digest and import still handle only CAM C and Met-ox. |
 
 ## 2026-12-15 (C++ build requirements)
@@ -59,7 +59,7 @@ library**, and 4 gaps were fixed.
 | **Gap: `ctest --test-dir`** | Fixed in docs. It needs CMake 3.20, but the docs said 3.16. |
 | **Gap: macOS OpenMP** | Fixed. The macOS CI built single-threaded, and the documented `-DOpenMP_ROOT` flag was never tested. CMake now finds Homebrew's or conda's libomp on its own, and CI installs libomp and fails if OpenMP is off. |
 | **Gap: MSVC warnings** | Fixed. 3 warnings (C4244 double→float in the mzML reader, C4267, C4458). CI now builds with warnings as errors (`FASTDIA_WERROR`) on every system. |
-| **Gap: minimums not tested** | Fixed. A new CI job builds and tests with GCC 9 + CMake 3.16, and another builds without OpenMP. Runtime libraries needed when copying the binary are documented (usage.md §2). |
+| **Gap: minimums not tested** | Fixed. A new CI job builds and tests with GCC 9 + CMake 3.16, and another builds without OpenMP. Runtime libraries needed when copying the binary are documented (../usage.md §2). |
 
 ## 2026-12-15 (environment)
 
@@ -70,7 +70,7 @@ New rule R16.
 | Rule | Status | Evidence |
 |---|---|---|
 | **R16 one environment** | **Deviation, fixed here** | `environment.yml` (Python 3.12, pandas 3.1, pyarrow 26.0, numpy 2.5, scikit-learn 1.10, CMake 4.5, Ninja 1.13, cxx-compiler 1.11, llvm-openmp 23.1, pyflakes 3.4) solves for linux-64, osx-64, osx-arm64 and win-64; `environment-raw.yml` (ThermoRawFileParser 1.4.5) solves for linux-64 and osx-64. Created on Linux: fastdia builds with OpenMP, 22/22 tests, all helper self-tests and the workflow test pass inside it. Missing libraries now stop with a message naming the library and `conda activate fastdia` (`tools/_deps.py`). `tools/check_env.py` reports what is installed; `--imports` (in CI) fails if a script imports something not in `environment.yml`. A new CI job creates the environment on all three systems. |
-| R2 builds anywhere | OK | The engine still needs no third-party library; conda is optional (usage.md §1 option B). |
+| R2 builds anywhere | OK | The engine still needs no third-party library; conda is optional (../usage.md §1 option B). |
 | R15 docs | OK | `docs/usage.md` §1 rewritten (conda option A, system tools option B), README quick start uses the environment. |
 
 ## 2026-12-14 (branch of PR 3, after the library-import commit)
@@ -80,7 +80,7 @@ Result: **5 deviations found. 4 are fixed in this PR, 1 needs work (engine FDR).
 | Rule | Status | Evidence |
 |---|---|---|
 | G1 speed | OK | Selection and scoring are new C++ kernels; synthetic 708 k-target search 19 s full, 12 s with `--scout-top 3` (4 cores). |
-| **G2 trustworthy FDR** | **Deviation, open** | On synthetic data the engine's real false rate at a reported 1 % is **1.5 %** (`fastdia bench`, ground truth known). An entrapment check (1,000 proteins + 1,000 shuffled entrapment proteins) estimates **2.2 %** for the full search. Main cause seen so far: Met / Met-ox forms of the same peptide sharing fragments, with no MS1 score to separate them (architecture.md). Fix planned: MS1 features, then re-check with `tools/entrapment.py`. |
+| **G2 trustworthy FDR** | **Deviation, open** | On synthetic data the engine's real false rate at a reported 1 % is **1.5 %** (`fastdia bench`, ground truth known). An entrapment check (1,000 proteins + 1,000 shuffled entrapment proteins) estimates **2.2 %** for the full search. Main cause seen so far: Met / Met-ox forms of the same peptide sharing fragments, with no MS1 score to separate them (../architecture.md). Fix planned: MS1 features, then re-check with `tools/entrapment.py`. |
 | R1 all C++, one binary | OK | `fastdia` holds steps 1-10; no Python in the search path. |
 | R2 builds anywhere | OK | CI green on Linux, macOS and Windows for this branch (incl. the library workflow test with a fake DIA-NN). No required dependencies; miniz vendored (MIT). |
 | R3 helper scripts | OK (confirmed by Alex) | `tools/*.py` drive DIA-NN, convert `.parquet`, compare and run entrapment. The search is C++ only. |

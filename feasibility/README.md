@@ -1,6 +1,6 @@
 # Feasibility test: protein-guided scout search
 
-Offline check of the idea in [docs/proposal-protein-guided-search.md](../docs/proposal-protein-guided-search.md),
+Offline check of the idea in [docs/reports/proposal-protein-guided-search.md](../docs/reports/proposal-protein-guided-search.md),
 run 2026-12-14 on two public DIA-NN reports. No raw data were searched.
 
 ## Question

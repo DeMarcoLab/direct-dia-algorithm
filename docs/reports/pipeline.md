@@ -11,7 +11,7 @@ Notation: `P` = number of precursors in the library (targets + decoys), `F` = fr
 `W` = RT window in DIA cycles, `C` = candidate peak groups kept per precursor, `N_runs` = raw files.
 
 Tags: **[code]** AlphaDIA source, **[paper]** publication, **[docs]** DIA-NN README/notes,
-**[inferred]**, **[guess]**. See the [README](../README.md#how-to-read-the-claims).
+**[inferred]**, **[guess]**. See the [README](../../README.md#how-to-read-the-claims).
 
 ---
 

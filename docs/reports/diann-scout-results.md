@@ -1,6 +1,6 @@
 # DIA-NN-only scout search: first real results
 
-`tools/diann_scout.py` run with a real DIA-NN on 2026-12-16 (see [usage.md](usage.md) section 9). One run only, so
+`tools/diann_scout.py` run with a real DIA-NN on 2026-12-16 (see [usage.md](../usage.md) section 9). One run only, so
 these numbers show the direction, not a benchmark.
 
 ## Setup

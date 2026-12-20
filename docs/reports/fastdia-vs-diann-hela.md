@@ -54,7 +54,7 @@ treat the numbers as a first look, not a benchmark.
 about a third of DIA-NN's precursors and about 40 % of its genes. Almost everything fastdia finds, DIA-NN finds too
 (96 %), with the same RT and similar quantities. So fastdia is not yet a replacement: its speed comes partly from
 doing less (no MS1 scoring, a simpler classifier). The gap in sensitivity is the next thing to close
-([architecture.md](architecture.md), next steps 3 and 4: MS1 features, a better classifier).
+([architecture.md](../architecture.md), next steps 3 and 4: MS1 features, a better classifier).
 
 One-time costs not in the table: DIA-NN predicting the full library took 937 s (Swiss-Prot 630 s). Turning that into
 a fastdia `.fdlib` took about 11 min for the full FASTA: DIA-NN conversion to `.parquet` 2 min, `.parquet` to a 17 GB

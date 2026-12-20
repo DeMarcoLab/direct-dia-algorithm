@@ -3,7 +3,7 @@
 Written 2026-12-16 for Alex's question: "what we are currently doing in fastDIA, what is known that AlphaDIA is
 doing, what is Spectronaut doing and what is done by DIA-NN", plus CHIMERYS. This is a survey only; no engine code
 was changed. The FDR is assumed fixed (predicted decoys, R18). The ID numbers quoted come from Alex's HeLa 250 pg
-run (docs/fastdia-id-gap.md).
+run (docs/reports/fastdia-id-gap.md).
 
 ## Licence note on the DIA-NN source (needs Alex's decision, see goals.md R6)
 

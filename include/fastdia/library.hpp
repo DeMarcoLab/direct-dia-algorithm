@@ -120,7 +120,7 @@ void add_decoys(Library& lib, const FragmentParams& fp);
 // and takes that target's proteins, so protein/gene-level picked FDR sees a decoy for every group.
 // Decoys without a partner are kept, unpaired and without proteins. Returns the number paired.
 // Entrapment on a HeLa run: 1.3 % real precursor FDR at 1 %, against 2.0 % with add_decoys
-// (docs/fastdia-id-gap.md).
+// (docs/reports/fastdia-id-gap.md).
 int64_t add_predicted_decoys(Library& lib, const Library& decoys);
 
 // ---- Step 4: flatten + index ------------------------------------------------------------

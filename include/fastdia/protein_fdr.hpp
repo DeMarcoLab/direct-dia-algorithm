@@ -5,7 +5,7 @@
 // Each group is scored by its best precursor. Decoy precursors carry their target's proteins, so every
 // group has a target and a decoy score: only the higher of the two is kept ("picked"), and q-values are
 // decoys / targets over the picked list. This keeps the decoy count honest at the protein level, where a
-// plain union of precursor-level IDs is not controlled (docs/fastdia-id-gap.md).
+// plain union of precursor-level IDs is not controlled (docs/reports/fastdia-id-gap.md).
 #pragma once
 #include <cstdint>
 #include <string>

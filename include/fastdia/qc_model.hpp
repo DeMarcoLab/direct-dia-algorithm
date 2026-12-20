@@ -1,4 +1,4 @@
-// HeLa QC mode (docs/goals.md R7a, docs/proposal-pretrained-hela-model.md): a frozen scoring network,
+// HeLa QC mode (docs/goals.md R7a, docs/reports/proposal-pretrained-hela-model.md): a frozen scoring network,
 // trained offline by tools/qc/train_qc_model.py on DIA-NN/Spectronaut results of earlier QC runs, scores the
 // candidates of a fixed panel library instead of the per-run classifiers. Written fresh for fastdia.
 //

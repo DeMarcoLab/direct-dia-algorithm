@@ -1,9 +1,12 @@
 # fastdia architecture and plan
 
+> For developers. Users: see [Getting started](getting-started.md) and [How it works](how-it-works.md).
+
+
 fastdia is a library-free (direct-DIA, FASTA-only) search engine written from scratch in C++,
-following the 13 steps described in [pipeline.md](pipeline.md). Goal: the speed of DIA-NN with
-code we own, so that the slow steps (candidate selection and scoring, [hotspots.md](hotspots.md))
-and new ideas such as the [scout-then-expand search](proposal-protein-guided-search.md) can be
+following the 13 steps described in [pipeline.md](reports/pipeline.md). Goal: the speed of DIA-NN with
+code we own, so that the slow steps (candidate selection and scoring, [hotspots.md](reports/hotspots.md))
+and new ideas such as the [scout-then-expand search](reports/proposal-protein-guided-search.md) can be
 changed freely.
 
 ## Decisions
@@ -40,8 +43,8 @@ ctest --test-dir build -C Release --output-on-failure
 | 6 Calibration | `src/pipeline.cpp` `calibrate` | Random target subset (+ decoys), doubling until enough 1 % IDs; piecewise-linear RT fit; MS2 ppm offset and tolerance from residual quantiles; iterates to convergence. |
 | 7 Selection | `src/selection.cpp` | **Fresh kernel**: per precursor, fragment XICs from the index, Gaussian smoothing, log-weighted co-elution score scaled by the fraction of fragments present, top-C separated apexes. OpenMP over precursors. |
 | 8 Scoring | `src/scoring.cpp` | **Fresh kernel**: 12 features (co-elution, spectral angle, mass error, RT error, matched fraction, hyperscore, ...). |
-| 9 FDR | `src/fdr.cpp`, `src/gbt.cpp`, `compete` and `stage2` in `src/pipeline.cpp` | Semi-supervised iterative LDA, then an MLP ensemble with 3-fold cross-validation (docs/scores.md); best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again; protein evidence and a second classification; stage 2 rescores the best peaks to q 0.3 with boosted trees (folds and histogram features on all threads, same trees for any thread count). The optional second pass refits RT/mass on all first-pass IDs and searches again. |
-| Experiments | `src/experiments.cpp` | Opt-in `FASTDIA_*` score experiments, the score cache and diagnostic dumps, kept out of `search()` (docs/scores.md, Developer aids). |
+| 9 FDR | `src/fdr.cpp`, `src/gbt.cpp`, `compete` and `stage2` in `src/pipeline.cpp` | Semi-supervised iterative LDA, then an MLP ensemble with 3-fold cross-validation (docs/reports/scores.md); best candidate per precursor, q-values; then **shared-signal competition** (fragment-indexed) and q-values again; protein evidence and a second classification; stage 2 rescores the best peaks to q 0.3 with boosted trees (folds and histogram features on all threads, same trees for any thread count). The optional second pass refits RT/mass on all first-pass IDs and searches again. |
+| Experiments | `src/experiments.cpp` | Opt-in `FASTDIA_*` score experiments, the score cache and diagnostic dumps, kept out of `search()` (docs/reports/scores.md, Developer aids). |
 | 10 Quant | `src/pipeline.cpp` `search` | First version: sum of the 3 largest fragment areas. |
 | Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test); symmetric target/decoy gate at `--scout-q` 5 %; union of seen proteins over runs; then all peptides of proteins seen. |
 | HeLa QC mode | `src/qc_model.cpp`, `src/qc.cpp`, `fastdia qc` / `subset-lib` in `app/main.cpp`, `tools/qc/` | Goals R7a: fixed panel library (`panel_library`: kept targets, their decoys, empirical RT shared by each pair), frozen network (`.fdqc`, `qc_classify`) in place of step 9's per-run classifiers, QC metrics and JSON report (`qc_metrics`, `write_qc_json`). Training is offline in `tools/qc/` (numpy), driven by `train_pipeline.py` (docs/qc-training.md). |
@@ -89,7 +92,7 @@ measured against the simulation's ground truth.
 | `--scout-top 5` | 3,956 (321) | 349 k | 135.9 k (102 %) | 1.48 % | 13.0 s |
 
 With the symmetric gate the scout's real false rate is no higher than the full search's. The full search is itself
-above the nominal 1 % (goals.md G2, see [audit.md](audit.md)); MS1 features are the planned fix.
+above the nominal 1 % (goals.md G2, see [audit.md](reports/audit.md)); MS1 features are the planned fix.
 
 ## Next steps, in order
 
@@ -97,10 +100,10 @@ above the nominal 1 % (goals.md G2, see [audit.md](audit.md)); MS1 features are 
    small public DIA dataset and compare with DIA-NN using `tools/compare_with_diann.py`.
 2. ~~Real predicted library~~: imported from DIA-NN (Alex, 2026-12-14: generate with DIA-NN once, then import).
    Later option: AlphaPeptDeep models inside fastdia via ONNX Runtime, so DIA-NN is not needed at all.
-3. ~~MS1 features~~ (done 2026-12-16, docs/scores.md).
+3. ~~MS1 features~~ (done 2026-12-16, docs/reports/scores.md).
 4. ~~Classifier~~: MLP ensemble with cross-validation (done 2026-12-16). Still 41% of DIA-NN's IDs on HeLa; see
-   docs/scores.md for what was tried and what is next.
+   docs/reports/scores.md for what was tried and what is next.
 5. **Peak width calibration** (smoothing sigma, competition distance in units of peak width).
 6. Quantification, MBR, protein inference + protein FDR, LFQ (steps 10-13).
-7. **Speed work** on real data: profile, then the levers in [hotspots.md](hotspots.md) and the
+7. **Speed work** on real data: profile, then the levers in [hotspots.md](reports/hotspots.md) and the
    scout-then-expand search (uses `subset`).

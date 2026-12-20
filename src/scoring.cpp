@@ -28,7 +28,7 @@ void set_feature_switches(const FeatureSwitches& s) { g_switches = s; }
 const FeatureSwitches& feature_switches() { return g_switches; }
 
 bool is_classifier_feature(int f) {
-  // optional score groups (docs/scores.md) are classifier inputs only when switched on
+  // optional score groups (docs/reports/scores.md) are classifier inputs only when switched on
   const FeatureSwitches& s = g_switches;
   if ((f == kRefCorr || f == kCappedAngle) && !s.s1_ref) return false;
   if (f >= kTightCorr1 && f <= kMs1Tight2 && !s.tight) return false;
@@ -95,7 +95,7 @@ void nnls(const std::vector<double>& A, const std::vector<double>& y, int rows, 
 
 // Local deconvolution of overlapping precursors. Idea from CHIMERYS (Frejno et al., Nat Methods 2025:
 // chimeric spectra as a non-negative sum of predicted spectra), applied only to each candidate and the
-// few co-eluting best candidates that share its fragments. See docs/scores.md.
+// few co-eluting best candidates that share its fragments. See docs/reports/scores.md.
 void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
                            Scores& out) {
   const int64_t n = out.n;

@@ -1,9 +1,24 @@
 # Training the HeLa QC model on a full dataset
 
+```mermaid
+flowchart LR
+    A[QC runs<br/>mzML] --> C[1 Build the HeLa panel]
+    B[DIA-NN and Spectronaut<br/>reports] --> C
+    C --> D[2 Extract features<br/>from every run]
+    D --> E[3 Train the network]
+    E --> F[4 Test on held-out runs<br/>with entrapment]
+    F -->|below 1 % real error| G[5 Add reference ranges]
+    G --> H[Model file for<br/>the instrument PC]
+    F -->|above 1 %| X[Do not use:<br/>add runs or check labels]
+```
+
+One command runs all five steps (see Step by step below).
+
+
 This page takes you from a folder of QC runs to a trained model that `fastdia qc` uses to analyse a new HeLa run
 in seconds. It is written so someone else in the lab can retrain it, for example for a new instrument. Why the
 QC mode exists, how it works and its pilot results are in
-[proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md). The command-line reference is in
+[proposal-pretrained-hela-model.md](reports/proposal-pretrained-hela-model.md). The command-line reference is in
 [usage.md](usage.md), section 10. The rule that allows a trained model here is R7a in [goals.md](goals.md).
 
 One model fits one **instrument + method + load range**, for example "Exploris 480, FAIMS, 25 min, 250 pg-1 ng".

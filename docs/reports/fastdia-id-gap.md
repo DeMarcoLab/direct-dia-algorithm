@@ -197,7 +197,7 @@ is a per-scan spectrum match (matched filter against the predicted spectrum), se
 ### Protein/gene-level FDR (R17)
 
 fastdia now reports `protein_group`, `pg_qvalue`, `genes`, `gg_qvalue` (picked target-decoy on each group's best
-precursor, see [usage.md](usage.md#report-columns)). Same HeLa run, Swiss-Prot + shuffled entrapment:
+precursor, see [usage.md](../usage.md#report-columns)). Same HeLa run, Swiss-Prot + shuffled entrapment:
 
 | fastdia | Reported at 1 % | Entrapment only | Estimated FDP |
 |---|---:|---:|---:|

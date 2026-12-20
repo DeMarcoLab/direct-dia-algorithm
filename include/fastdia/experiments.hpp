@@ -1,5 +1,5 @@
 // Opt-in experiments and developer dumps used by search() (FASTDIA_* environment variables, see
-// docs/scores.md). Kept out of the pipeline so the default search reads straight through. None of
+// docs/reports/scores.md). Kept out of the pipeline so the default search reads straight through. None of
 // them runs unless its variable is set.
 #pragma once
 #include <cstdint>

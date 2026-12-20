@@ -395,7 +395,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   const QueryArrays qa = make_queries(lib, run, cal);
   const Queries q = qa.view(lib);
 
-  // FASTDIA_* overrides below are developer aids for experiments (docs/scores.md)
+  // FASTDIA_* overrides below are developer aids for experiments (docs/reports/scores.md)
   bool prot_ev = p.protein_evidence;
   if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;
   FeatureSwitches fsw = p.features;

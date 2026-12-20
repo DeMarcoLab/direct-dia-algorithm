@@ -3,7 +3,7 @@
 // (co-elution, library agreement, mass accuracy, RT, signal) and AlphaDIA's Core block; MS1 scores
 // (precursor intensity, mass error, isotope agreement, co-elution with the fragments) follow the
 // DIA-NN paper, Spectronaut's documentation and AlphaDIA's MS1 block.
-// Tried and dropped on 2026-12-16 (no gain on HeLa entrapment, see docs/scores.md): per-fragment
+// Tried and dropped on 2026-12-16 (no gain on HeLa entrapment, see docs/reports/scores.md): per-fragment
 // correlations vs a best-fragment profile, tight-tolerance re-extraction, apex coincidence,
 // fragment M-1/M+1. They are in git history (commit f4faf94). Dropped on 2026-12-19 for the same
 // reason: per-scan profile deconvolution (dc_*), claimed signal, core-window/robust-mass scores
@@ -63,7 +63,7 @@ enum Feature : int {
   kDecShare,         // fitted contribution of this candidate / observed signal in its own fragment channels
   kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
   kDecResid,         // |residual| / |observed| over all channels of the fit
-  kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/scores.md
+  kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/reports/scores.md
   // --- evidence for one-scan peaks (2026-12-17; ideas from alphadia-search-rs 51627d7, Apache-2.0:
   // detection/faint.rs, scan_context, window_share; reimplemented, see src/detection.cpp) ---
   kDetFaintHits,     // hit terms of the seen/missed fragment likelihood ratio at the apex scan, best abundance
@@ -115,7 +115,7 @@ const char* feature_name(int f);
 bool is_classifier_feature(int f);
 
 // Which optional score groups feed the classifier. search() sets this from SearchParams (and the
-// FASTDIA_* env overrides) before classifying. Defaults = the 2026-12-19 defaults (docs/scores.md).
+// FASTDIA_* env overrides) before classifying. Defaults = the 2026-12-19 defaults (docs/reports/scores.md).
 struct FeatureSwitches {
   bool protein_expectation = true;  // kProtAbundDev, kProtGraded
   bool matched_filter = true;       // kMf*

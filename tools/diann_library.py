@@ -91,7 +91,7 @@ def add_library_args(ap):
     ap.add_argument("--decoys", choices=["predicted", "mutated"], default="predicted",
                     help="fastdia only. predicted (default): DIA-NN also predicts a shuffled copy of the FASTA, used as decoys; "
                          "mutated: fastdia mutates two residues of each target (faster to build, but ~2x the real "
-                         "FDR in an entrapment test, docs/fastdia-id-gap.md)")
+                         "FDR in an entrapment test, docs/reports/fastdia-id-gap.md)")
 
 
 def settings_of(a):

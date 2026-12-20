@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scout-then-expand search run entirely by DIA-NN (no fastdia engine).
 
-The protein-guided two-stage search of docs/proposal-protein-guided-search.md, done with
+The protein-guided two-stage search of docs/reports/proposal-protein-guided-search.md, done with
 two ordinary DIA-NN runs:
 
   stage 1 (scout)   DIA-NN searches only the top N peptides of every gene (--scout-by gene,

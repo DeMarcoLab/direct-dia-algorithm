@@ -7,7 +7,7 @@ earlier diagnosis is in [fastdia-id-gap.md](fastdia-id-gap.md).
 ## How it was measured
 
 - **Library**: Swiss-Prot plus a shuffled entrapment proteome of the same size, with decoys predicted by DIA-NN
-  (goals.md R18).
+  (../goals.md R18).
 - **Search**: 4 threads, 1% precursor FDR.
 - **Real FDR**: entrapment FDP (combined estimator, Wen et al. 2025) at the precursor level, and at the gene level
   with the gene q-value filter. One run has only 20-40 entrapment hits, so an FDP differs by ±0.2 points between

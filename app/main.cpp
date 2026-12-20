@@ -105,21 +105,21 @@ search / bench options:
   --var-mods N          max oxidised Met per peptide (default 1)
   --top-fragments N     fragments per precursor (default 12)
   --second-pass         after the search, refit RT/mass on all IDs and search again: ~7% more
-                        IDs, ~1.7x the search time (docs/scores.md). Default: one pass, with RT
+                        IDs, ~1.7x the search time (docs/reports/scores.md). Default: one pass, with RT
                         fitted beforehand on a random 10% of the library.
   --no-deconvolve       skip the local deconvolution of overlapping precursors: ~7% fewer IDs,
-                        ~25% less search time (docs/scores.md).
+                        ~25% less search time (docs/reports/scores.md).
   --no-protein-evidence skip the classification with the protein-evidence score (confident
                         precursors of the same protein, like DIA-NN's default q-value refinement):
-                        ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
+                        ~+6% IDs at a real 1% FDR, ~40 s slower (docs/reports/scores.md)
   --no-stage2           skip the final boosted-tree rescoring of the top-3 peaks of precursors kept to q 0.8
-                        (~13% fewer IDs, docs/scores.md).
+                        (~13% fewer IDs, docs/reports/scores.md).
   --no-protein-expectation  skip the expected-protein-intensity scores
   --no-matched-filter       skip the MS1+MS2 matched-filter scores
   --no-ladder               skip the b/y ladder-continuity scores
   --no-ratio-dev            skip the MS2/MS1 ratio against its expected value
                         Together these four and the stage-2 q 0.5 give +10-14% IDs at a real 1% FDR,
-                        ~30% more search time (docs/scores.md).
+                        ~30% more search time (docs/reports/scores.md).
   --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
   --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2 (~4% fewer IDs)
 )";

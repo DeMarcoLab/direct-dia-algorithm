@@ -1,5 +1,8 @@
 # Installing and running fastdia
 
+> Full reference. New to fastdia? Start with [Getting started](getting-started.md); for the plain-language overview see [How it works](how-it-works.md).
+
+
 fastdia is one command-line program written in C++17. It needs a C++ compiler and CMake. No other
 libraries are needed: the only third-party code (miniz, for compressed mzML) is included in the repository.
 The helper scripts in `tools/` (library workflow, DIA-NN comparison, entrapment) are Python and need
@@ -212,7 +215,7 @@ The result is `<fasta name>.<key>.pdecoy.fdlib`; the decoy table is kept as `<ke
 Why: fastdia's own decoys (`--decoys mutated`: two residues of each target mutated, the target's predicted
 intensities and RT kept) are easier to reject than real false peptides. In an entrapment test on a HeLa run they
 gave a real FDR of 2.0 % (precursors) and 3.2 % (genes) at a reported 1 %; DIA-NN-predicted decoys gave 1.3 % and
-1.1 %, with 14 % fewer precursors ([fastdia-id-gap.md](fastdia-id-gap.md)). Cost: DIA-NN predicts twice as many
+1.1 %, with 14 % fewer precursors ([fastdia-id-gap.md](reports/fastdia-id-gap.md)). Cost: DIA-NN predicts twice as many
 peptides once per FASTA + settings (about +20 min for Swiss-Prot on 4 cores), and the import takes twice as long.
 Searches are not slower. `--decoys predicted` needs `--fasta` and `--diann`; with a ready `.fdlib` the decoys inside
 it are used (`fastdia lib-info` shows which).
@@ -345,13 +348,13 @@ precursors at 1 % FDR.
 | `--no-ext-features` | on | DIA-NN 1.7.12-style extended scores in stage 2 |
 
 The `--no-...` options turn off parts of the scoring that are on by default; what each adds is in
-[scores.md](scores.md). Environment variables starting with `FASTDIA_` are for experiments only.
+[scores.md](reports/scores.md). Environment variables starting with `FASTDIA_` are for experiments only.
 
 Fixed modification: carbamidomethyl C. `fastdia help` prints the same list.
 
 ### Scout-then-expand (`--scout-top N`)
 
-The idea in [proposal-protein-guided-search.md](proposal-protein-guided-search.md):
+The idea in [proposal-protein-guided-search.md](reports/proposal-protein-guided-search.md):
 
 1. **Scout**: search only the N most likely detectable proteotypic peptides of every protein (all their charge
    states and Met-ox forms, plus decoys), and calibrate on them.
@@ -376,7 +379,7 @@ proteins the scout found and how big the expanded search was.
 `pg_qvalue`, `genes`, `gg_qvalue`.
 
 **Protein and gene lists.** `qvalue` controls precursors only. A protein or gene list made from all precursors at
-1 % is not controlled (on the HeLa entrapment test it was at 5.7 %, see [fastdia-id-gap.md](fastdia-id-gap.md)).
+1 % is not controlled (on the HeLa entrapment test it was at 5.7 %, see [fastdia-id-gap.md](reports/fastdia-id-gap.md)).
 Filter on both, as with DIA-NN's `PG.Q.Value`/`GG.Q.Value`: `qvalue <= 0.01` and `pg_qvalue <= 0.01` for protein
 groups, `qvalue <= 0.01` and `gg_qvalue <= 0.01` for genes. The log prints both counts.
 
@@ -487,7 +490,7 @@ What it does:
 5. **Result: `<out-dir>/report.parquet`**, DIA-NN's stage-2 report plus a `Scout.Q.Value` column: for precursors of
    scout peptides the larger of their stage-1 and stage-2 q-values, for the others stage 2's. **Filter precursors on
    `Scout.Q.Value`**, not `Q.Value`: stage 2 searches the scout peptides again among mostly present proteins and in
-   an entrapment test promoted false scout hits (see [diann-scout-results.md](diann-scout-results.md)).
+   an entrapment test promoted false scout hits (see [diann-scout-results.md](reports/diann-scout-results.md)).
    `tools/entrapment.py evaluate` uses the column when it is there.
 6. `--compare-full` also runs the normal full search with the same settings and reports time and IDs of both.
 
@@ -534,15 +537,17 @@ Tests: `python3 tools/diann_scout.py --self-test` drives a fake DIA-NN through b
 expand set, calibration reuse, library filtering, gene grouping) and runs in CI. Checked on a real DIA-NN 2.7.0:
 `--fasta-filter` keeps exactly the listed peptides, decoy rows carry `Protein.Ids` (so the symmetric gate works),
 and the log lines `Optimised mass accuracy`, `Recommended MS1 mass accuracy setting` and `Scan window radius set to`
-are read for stage 2. Results so far: [docs/diann-scout-results.md](diann-scout-results.md).
+are read for stage 2. Results so far: [docs/reports/diann-scout-results.md](reports/diann-scout-results.md).
 
 ## 10. HeLa QC mode (`fastdia qc`)
+
+Plain-language guide: [qc-mode.md](qc-mode.md). Training: [qc-training.md](qc-training.md).
 
 For instrument QC with a known digest (HeLa): a fully analysed run in seconds, with a QC verdict. Instead of
 the whole predicted library and classifiers trained on each run, `fastdia qc` searches a fixed **panel** of
 precursors seen in most earlier QC runs and scores them with a **frozen network** trained on those runs. This is
 the one place fastdia uses a model trained by us (docs/goals.md R7a); the normal `search` is unchanged. Design
-and open risks: [proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md).
+and open risks: [proposal-pretrained-hela-model.md](reports/proposal-pretrained-hela-model.md).
 
 **Once, from earlier QC runs** (say 30-500 runs of one instrument, with DIA-NN and/or Spectronaut reports).
 `tools/qc/train_pipeline.py` runs all of this from one config file, on a workstation or a Slurm cluster, and

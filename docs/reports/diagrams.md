@@ -1,13 +1,13 @@
 # Pipeline diagrams
 
 Inputs are parallelograms, stored data are cylinders, processes are boxes. The same diagrams live as standalone
-Mermaid files in [`diagrams/`](../diagrams) for editing or rendering with `mmdc`.
+Mermaid files in [`diagrams/`](../../diagrams) for editing or rendering with `mmdc`.
 
 ## Generic direct-DIA search
 
 Tool-independent view of the 13 steps in [pipeline.md](pipeline.md). Red = compute hotspots.
 
-Source: [`diagrams/01-direct-dia-overview.mmd`](../diagrams/01-direct-dia-overview.mmd)
+Source: [`diagrams/01-direct-dia-overview.mmd`](../../diagrams/01-direct-dia-overview.mmd)
 
 ```mermaid
 %% Generic library-free (direct-DIA) search: inputs, processes, outputs
@@ -67,7 +67,7 @@ flowchart TD
 
 From public papers, README and release notes only; the engine is closed source. Dashed = method unpublished.
 
-Source: [`diagrams/02-diann-library-free.mmd`](../diagrams/02-diann-library-free.mmd)
+Source: [`diagrams/02-diann-library-free.mmd`](../../diagrams/02-diann-library-free.mmd)
 
 ```mermaid
 %% DIA-NN library-free workflow as publicly documented (engine is closed source)
@@ -130,7 +130,7 @@ flowchart TD
 
 From `alphadia@032740a` (`search_plan.py`, `search_step.py`).
 
-Source: [`diagrams/03-alphadia-search-plan.mmd`](../diagrams/03-alphadia-search-plan.mmd)
+Source: [`diagrams/03-alphadia-search-plan.mmd`](../../diagrams/03-alphadia-search-plan.mmd)
 
 ```mermaid
 %% AlphaDIA search plan (alphadia@032740a, search_plan.py / search_step.py)
@@ -196,7 +196,7 @@ flowchart TD
 
 From `alphadia@032740a` and `alphadia-search-rs@51627d7`. Red = compute hotspots.
 
-Source: [`diagrams/04-alphadia-per-run.mmd`](../diagrams/04-alphadia-per-run.mmd)
+Source: [`diagrams/04-alphadia-per-run.mmd`](../../diagrams/04-alphadia-per-run.mmd)
 
 ```mermaid
 %% AlphaDIA per-run workflow, Rust backend (default)
@@ -242,7 +242,7 @@ flowchart TD
 
 See [proposal-protein-guided-search.md](proposal-protein-guided-search.md). Untested. Yellow = where FDR risk enters.
 
-Source: [`diagrams/05-proposal-scout-expand.mmd`](../diagrams/05-proposal-scout-expand.mmd)
+Source: [`diagrams/05-proposal-scout-expand.mmd`](../../diagrams/05-proposal-scout-expand.mmd)
 
 ```mermaid
 %% Proposed protein-guided two-stage search (scout, then expand). Untested.
