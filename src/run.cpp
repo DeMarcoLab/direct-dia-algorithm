@@ -87,6 +87,19 @@ DiaRun index_run(const RawRun& raw, const IndexParams& p) {
   run.ms2 = RunIndex::build(run.n_windows(), n_cycles, raw.n_spectra(), spec_window.data(),
                             spec_cycle.data(), raw.peak_offsets.data(), raw.mz.data(),
                             raw.intensity.data(), p.bin_ppm, p.min_mz, p.max_mz);
+  // MS1 (precursor features): each MS1 scan belongs to the first cycle whose RT is at or after it.
+  std::vector<int32_t> ms1_window(raw.n_spectra(), -1), ms1_cycle(raw.n_spectra(), 0);
+  bool any_ms1 = false;
+  for (int64_t s = 0; s < raw.n_spectra(); ++s) {
+    if (raw.ms_level[s] != 1) continue;
+    ms1_window[s] = 0;
+    ms1_cycle[s] = std::min(run.cycle_at(raw.rt[s]), n_cycles - 1);
+    any_ms1 = true;
+  }
+  if (any_ms1)
+    run.ms1 = RunIndex::build(1, n_cycles, raw.n_spectra(), ms1_window.data(), ms1_cycle.data(),
+                              raw.peak_offsets.data(), raw.mz.data(), raw.intensity.data(), p.bin_ppm,
+                              p.min_mz, p.max_mz);
   return run;
 }
 

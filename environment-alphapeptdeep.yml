@@ -1,0 +1,29 @@
+# Optional: AlphaPeptDeep as the step 2 predictor (docs/goals.md R7, docs/usage.md section 4).
+# A separate environment, because AlphaPeptDeep needs numpy < 2 and pandas < 3 while the
+# main environment (environment.yml) uses numpy 2 and pandas 3.
+#
+#   conda env create -f environment-alphapeptdeep.yml     # once (~1.5 GB, CPU-only PyTorch)
+#   python tools/fastdia_run.py --predictor alphapeptdeep \
+#       --apd-python "$(conda run -n fastdia-apd which python)" ...
+#   conda run -n fastdia-apd python tools/alphapeptdeep_library.py --self-test
+#
+# Only tools/alphapeptdeep_library.py runs here; everything else stays in "fastdia".
+# PyTorch comes from conda-forge (CPU build; on Apple silicon it can also use --apd-device mps).
+# alphabase and peptdeep are not on conda-forge or bioconda, so they come from PyPI, pinned.
+# The pretrained models (~30 MB) are downloaded once from the AlphaPeptDeep GitHub release to
+# ~/peptdeep on first use.
+name: fastdia-apd
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pytorch=2.7
+  - numpy=1.26
+  - pandas=2.2
+  - pyarrow=19.0
+  - numba=0.61
+  - pip=25.1
+  - pip:
+      - alphabase==1.11.0
+      - peptdeep==1.5.1
+      - pyteomics==4.7.5    # mzML reading in feasibility/score_predictors.py

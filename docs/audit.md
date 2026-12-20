@@ -2,6 +2,49 @@
 
 Each audit checks the code and docs against [goals.md](goals.md). Newest first.
 
+## 2026-12-19 (PR 5 + PR 6 merged, multithreading and cleanup)
+
+Result: **one rule reworded (R18), the rest hold.**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| **R18 decoys** | **Reworded** | R18 said decoys are predicted "by DIA-NN (DIA-NN stays the only predictor)", which PR 6 (R7, AlphaPeptDeep) contradicts. Now: predicted by the same predictor as the targets. Only DIA-NN-predicted decoys have been entrapment-tested (R12). |
+| G1 speed | OK | Synthetic 2,000-protein run, 4 threads: search 120 s -> 81 s, mzML read 8.0 s -> 3.3 s; report bit-identical. |
+| G2 / R12 FDR | OK | No change to any result: default report, kept experiments and trace dump are byte-identical before and after. |
+| R1, R2 | OK | Still one C++17 binary, no new dependency; builds without OpenMP with warnings as errors. |
+
+## 2026-12-17 (PR 5 before merge: DIA-NN scout + fastdia scoring work)
+
+Result: **no open deviation; one wording to confirm (R7).**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| G1 speed | OK | HeLa 250 pg, 4 threads: fastdia ~160 s search vs DIA-NN 2.7 ~480 s ([scores.md](scores.md)). |
+| G2 / R12 FDR | OK | Every default-on scoring change was checked with in-protein entrapment (3 runs x 2 seeds): real 1% FDR holds; synthetic test 2.66% (limit 3%). Protein/gene FDR (R17) and predicted decoys (R18) in place. |
+| G3 DIA-NN scout | OK | `tools/diann_scout.py`, real DIA-NN 2.7 runs ([diann-scout-results.md](diann-scout-results.md)). |
+| R1, R2 | OK | Engine still one C++17 binary, no new dependency (boosted trees in `src/gbt.cpp`, written fresh). |
+| R5 | OK | AlphaDIA ideas (one-scan-peak scores) cited in `NOTICE`, `src/detection.cpp`, scores.md. |
+| R6 | OK | Ideas from DIA-NN 1.7.12 (CC BY 4.0, Alex relaxed R6 on 2026-12-16) cited in `NOTICE`, `src/ext_features.cpp`, scores.md; no 2.x code. |
+| **R7 no training** | **Wording to confirm** | No predictor is trained. The classifiers (LDA, MLP, boosted trees) are trained per run on that run's own targets and decoys, as since v0 and as in DIA-NN; nothing pre-trained ships. Suggest R7 says so explicitly. Offline diagnostics that used DIA-NN's IDs as labels (`tools/diagnostics/`) are not part of the engine. |
+| R13 | OK | compare_with_diann self-test passes. |
+| R15 | OK | usage.md options table now lists `--second-pass` and the `--no-...` switches; `FASTDIA_*` variables documented in scores.md as experiments only. |
+| R16 | OK | `check_env --imports` clean; torch was used only for an offline test and is not imported by any tool. |
+
+## 2026-12-16 (AlphaPeptDeep as a step 2 choice)
+
+Alex asked for the code and docs to run step 2 with AlphaPeptDeep from Python, as a choice next to DIA-NN.
+Result: **1 rule changed on purpose (R7), the rest hold.**
+
+| Rule | Status | Evidence |
+|---|---|---|
+| **R7 predictor** | **Changed in this PR, by Alex's request** | R7 said "DIA-NN's pre-trained predictor". It now says a pre-trained predictor chosen by the user: DIA-NN (default) or AlphaPeptDeep's released models. Still no predictor of our own and no training. |
+| R1-R3 C++ / helpers | OK | The search stays in the binary. New C++ is only `fastdia digest` (step 1 output as a table, existing `digest()`) and `import-lib --predictor` (provenance text). AlphaPeptDeep runs in a Python helper, like the DIA-NN driver. |
+| R5 reuse / licences | OK | AlphaPeptDeep and AlphaBase are Apache-2.0 and are called as libraries, not copied. |
+| R8 library folder | OK | Same folder and "ask first" flow; the prompt offers `[a]` AlphaPeptDeep. The AlphaPeptDeep library has its own key (predictor + instrument + NCE), so existing DIA-NN keys are unchanged. |
+| R16 environment | OK, extended | AlphaPeptDeep needs numpy < 2 and pandas < 3, so it gets `environment-alphapeptdeep.yml` (python 3.11, pytorch 2.7 CPU, numpy 1.26, pandas 2.2, pyarrow 19, numba 0.61; alphabase 1.11.0 and peptdeep 1.5.1 from PyPI, as they are on neither conda-forge nor bioconda). Solves for linux-64, osx-64, osx-arm64, win-64; created on Linux and its self-test passes. `check_env.py --imports` checks the helper against that file. New CI job creates it on all three systems and runs the workflow test with `--predictor alphapeptdeep`. |
+| R13 comparison | OK | Untouched; the AlphaPeptDeep vs DIA-NN prediction benchmark is in `docs/predictor-comparison.md`. |
+| Open | PTMs | AlphaPeptDeep predicts PTMs, but fastdia's digest and import still handle only CAM C and Met-ox. |
+
 ## 2026-12-15 (C++ build requirements)
 
 Alex asked to look for any forgotten library or environment requirement for the C++ code. Result: **no missing

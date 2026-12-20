@@ -4,6 +4,7 @@ project(fastdia VERSION 0.0.1 LANGUAGES C CXX)
 # Portable by default: C++17, no required third-party libraries, OpenMP if the
 # compiler has it (falls back to single-threaded), no -march=native unless asked.
 option(FASTDIA_OPENMP "Use OpenMP for multithreading if available" ON)
+option(FASTDIA_AVX2 "Build for x86-64 CPUs with AVX2 (2013 on), without FMA so results match the portable build" OFF)
 option(FASTDIA_NATIVE "Optimise for the build machine's CPU (-march=native); binary is not portable" OFF)
 option(FASTDIA_TESTS "Build the test suite" ON)
 option(FASTDIA_WERROR "Treat compiler warnings as errors (CI)" OFF)
@@ -30,15 +31,21 @@ add_library(fastdia_core STATIC
   src/run_index.cpp
   src/selection.cpp
   src/scoring.cpp
+  src/detection.cpp
+  src/ext_features.cpp
   src/fdr.cpp
+  src/gbt.cpp
+  src/protein_fdr.cpp
   src/pipeline.cpp
+  src/experiments.cpp
   src/synthetic.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
 
 if(MSVC)
   target_compile_options(fastdia_core PRIVATE /W4 /permissive- /EHsc)
-  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX)
+  # _CRT_SECURE_NO_WARNINGS: getenv/fopen are used as in standard C++ (developer switches, dumps)
+  target_compile_definitions(fastdia_core PUBLIC _USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
   # -Wno-unknown-pragmas: OpenMP pragmas are expected to be ignored in builds without OpenMP
   target_compile_options(fastdia_core PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
@@ -73,6 +80,10 @@ if(FASTDIA_OPENMP)
   endif()
 endif()
 
+if(FASTDIA_AVX2 AND NOT MSVC)
+  target_compile_options(fastdia_core PUBLIC -mavx2 -mno-fma)
+endif()
+
 if(FASTDIA_NATIVE AND NOT MSVC)
   target_compile_options(fastdia_core PUBLIC -march=native)
 endif()
@@ -83,7 +94,9 @@ target_link_libraries(fastdia PRIVATE fastdia_core)
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
-                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp)
+                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
+                               tests/test_protein_fdr.cpp
+                               tests/test_ms1_mlp.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()

@@ -12,6 +12,7 @@
 #include "fastdia/library_io.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
+#include "fastdia/protein_fdr.hpp"
 #include "fastdia/scout.hpp"
 #include "fastdia/synthetic.hpp"
 
@@ -28,7 +29,8 @@ const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
 
 usage:
   fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
-  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [filters]
+  fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [--predictor TEXT] [filters]
+  fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
   fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
@@ -42,10 +44,17 @@ library:
                         library converted to TSV, see docs/usage.md) or a fastdia .fdlib made by
                         import-lib. Without --lib, the FASTA is digested and the built-in stand-in
                         predictor is used (for testing only).
+  --decoy-lib FILE      with a --lib table (search, import-lib): decoys predicted by DIA-NN from a shuffled
+                        FASTA (tools/diann_library.py --decoys predicted) instead of mutated targets
+  --fasta FILE          with --lib (search, import-lib): gene names from the FASTA's GN= fields, for the
+                        gene-level FDR (a DIA-NN table's Genes column is used too, when it pairs up)
   --out-lib FILE        import-lib: where to write the .fdlib (fast to load, decoys included)
   --save-lib FILE       search: also save the library built in steps 1-4 as an .fdlib, so the next
                         search with the same FASTA/library and settings starts from it (--lib FILE)
   --label NAME          a name stored in the .fdlib (e.g. "HeLa"); shown by lib-info
+  --predictor TEXT      import-lib: which predictor made the table (stored in the .fdlib, e.g.
+                        "AlphaPeptDeep 1.5.1 pretrained, nce 28, QE"); default "imported table"
+  --out FILE            digest: the precursor table to write
 
   An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
   made. It does not depend on the gradient: retention times are relative and are calibrated per
@@ -66,6 +75,24 @@ search / bench options:
   --min-mz X            (default 400)     --max-mz X                       (1200)
   --var-mods N          max oxidised Met per peptide (default 1)
   --top-fragments N     fragments per precursor (default 12)
+  --second-pass         after the search, refit RT/mass on all IDs and search again: ~7% more
+                        IDs, ~1.7x the search time (docs/scores.md). Default: one pass, with RT
+                        fitted beforehand on a random 10% of the library.
+  --no-deconvolve       skip the local deconvolution of overlapping precursors: ~7% fewer IDs,
+                        ~25% less search time (docs/scores.md).
+  --no-protein-evidence skip the classification with the protein-evidence score (confident
+                        precursors of the same protein, like DIA-NN's default q-value refinement):
+                        ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
+  --no-stage2           skip the final boosted-tree rescoring of the top-3 peaks of precursors kept to q 0.8
+                        (~13% fewer IDs, docs/scores.md).
+  --no-protein-expectation  skip the expected-protein-intensity scores
+  --no-matched-filter       skip the MS1+MS2 matched-filter scores
+  --no-ladder               skip the b/y ladder-continuity scores
+  --no-ratio-dev            skip the MS2/MS1 ratio against its expected value
+                        Together these four and the stage-2 q 0.5 give +10-14% IDs at a real 1% FDR,
+                        ~30% more search time (docs/scores.md).
+  --no-detection-features  skip the one-scan-peak scores (seen/missed likelihood, claim rarity, window share)
+  --no-ext-features        skip the DIA-NN 1.7.12-style extended scores in stage 2 (~4% fewer IDs)
 )";
 
 double secs(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
@@ -83,7 +110,9 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
-      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label"};
+      "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
+      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
+      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -121,6 +150,16 @@ SearchParams search_params(const Args& a) {
   SearchParams sp;
   sp.selection.top_f = std::stoi(get(a, "top-fragments", std::to_string(sp.selection.top_f)));
   sp.report_fdr = std::stod(get(a, "fdr", "0.01"));
+  sp.second_pass = get(a, "second-pass", "0") != "0";
+  sp.scoring.deconvolve = get(a, "no-deconvolve", "0") == "0";
+  sp.protein_evidence = get(a, "no-protein-evidence", "0") == "0";
+  if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
+  sp.scoring.detection = get(a, "no-detection-features", "0") == "0";
+  sp.ext_features = get(a, "no-ext-features", "0") == "0";
+  sp.features.protein_expectation = get(a, "no-protein-expectation", "0") == "0";
+  sp.features.matched_filter = get(a, "no-matched-filter", "0") == "0";
+  sp.features.ladder = get(a, "no-ladder", "0") == "0";
+  sp.features.ratio_dev = get(a, "no-ratio-dev", "0") == "0";
   return sp;
 }
 
@@ -141,7 +180,7 @@ void stamp_library(Library& lib, const Args& a, const std::string& source, const
   lib.set_info("created", now_utc());
   lib.set_info("source", source);
   lib.set_info("predictor", predictor);
-  lib.set_info("decoys", "mutation, Demichev 2020 (fastdia add_decoys v1)");
+  if (lib.info_value("decoys").empty()) lib.set_info("decoys", "mutation, Demichev 2020 (fastdia add_decoys v1)");
   lib.set_info("missed-cleavages", std::to_string(dp.missed_cleavages));
   lib.set_info("min-length", std::to_string(dp.min_length));
   lib.set_info("max-length", std::to_string(dp.max_length));
@@ -214,7 +253,7 @@ void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int 
     res_out = search_run(lib, run, sp, &cal, &t);
     lib_out = lib;
     std::cerr << "  calibration " << t.calibration << " s (ppm offset " << cal.ppm_offset << ", ppm tol "
-              << cal.ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << t.selection << " s; scoring "
+              << cal.ppm_tol << ", MS1 ppm offset " << cal.ms1_ppm_offset << " tol " << cal.ms1_ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << t.selection << " s; scoring "
               << t.scoring << " s; fdr " << t.fdr << " s\n";
   }
   std::cerr << "  " << res_out.n_ids(0.01, lib_out) << " precursors at 1% FDR, search " << secs(t0) << " s\n";
@@ -247,21 +286,51 @@ Library library_from_file(const std::string& path, const Args& a) {
   std::cerr << "library " << path << ": " << st.rows << " rows, " << st.precursors << " precursors kept, "
             << st.skipped_mods << " skipped (unsupported mods), " << st.skipped_filters << " outside charge/m/z/mod limits, "
             << st.library_decoys << " library decoy rows ignored\n  columns used: " << st.columns << "\n";
-  add_decoys(lib, ip.fragments);
+  if (a.count("decoy-lib")) {
+    ImportStats sd;
+    const Library dec = read_library_table(get(a, "decoy-lib", ""), ip, &sd);
+    const int64_t paired = add_predicted_decoys(lib, dec);
+    std::cerr << "  predicted decoys from " << get(a, "decoy-lib", "") << ": " << dec.size() << " precursors, "
+              << paired << " paired with a target of the same composition and charge\n";
+    lib.set_info("decoys", "predicted (" + get(a, "decoy-lib", "") + ")");
+  } else {
+    add_decoys(lib, ip.fragments);
+  }
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);
-  stamp_library(lib, a, path, "imported table");
+  stamp_library(lib, a, path, get(a, "predictor", "imported table"));
   std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
   return lib;
+}
+
+// With --lib, gene names come from the library table (Genes column) or from --fasta (GN=), if given.
+void add_genes(Library& lib, const Args& a) {
+  if (!a.count("fasta")) return;
+  const int64_t n = annotate_genes(lib, read_fasta(get(a, "fasta", "")));
+  std::cerr << "  gene names from " << get(a, "fasta", "") << ": " << n << " of " << lib.protein_names.size()
+            << " proteins\n";
 }
 
 int import_cmd(const Args& a) {
   if (!a.count("lib") || !a.count("out-lib")) throw std::runtime_error("import-lib needs --lib and --out-lib");
   Library lib = library_from_file(get(a, "lib", ""), a);
+  add_genes(lib, a);
   if (a.count("label")) lib.set_info("label", get(a, "label", ""));
   save_library(get(a, "out-lib", ""), lib);
   std::cerr << "wrote " << get(a, "out-lib", "") << "\n";
+  return 0;
+}
+
+// Step 1 only: the target precursors fastdia would search, for a predictor outside the binary
+// (tools/alphapeptdeep_library.py). Steps 3-4 then run in import-lib as for any other library.
+int digest_cmd(const Args& a) {
+  if (!a.count("fasta") || !a.count("out")) throw std::runtime_error("digest needs --fasta and --out");
+  const auto t0 = Clock::now();
+  const Library lib = digest(read_fasta(get(a, "fasta", "")), digest_params(a));
+  write_precursor_table(get(a, "out", ""), lib);
+  std::cerr << "digest: " << lib.n_targets() << " target precursors from " << lib.protein_names.size()
+            << " proteins -> " << get(a, "out", "") << " (" << secs(t0) << " s)\n";
   return 0;
 }
 
@@ -281,6 +350,7 @@ int search_cmd(const Args& a) {
     throw std::runtime_error("search needs --run and either --lib or --fasta");
   const auto t_all = Clock::now();
   Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
+  if (a.count("lib")) add_genes(lib, a);
   if (a.count("save-lib")) {
     if (a.count("label")) lib.set_info("label", get(a, "label", ""));
     save_library(get(a, "save-lib", ""), lib);
@@ -305,6 +375,10 @@ int search_cmd(const Args& a) {
   auto append = [&](const Library& used, const DiaRun& run, const RunResult& r) {
     const std::string tmp = out + ".part";
     write_report(tmp, used, run, r, sp.report_fdr);
+    const GroupFdr pg = group_fdr(used, r.score, false, &r.qvalue), gg = group_fdr(used, r.score, true, &r.qvalue);
+    std::cerr << "  " << n_reported(pg, used, r.qvalue, sp.report_fdr) << " protein groups, "
+              << n_reported(gg, used, r.qvalue, sp.report_fdr) << " genes at " << 100 * sp.report_fdr
+              << "% FDR (picked protein/gene q-value and precursor q-value)\n";
     std::ifstream in(tmp);
     std::ofstream o(out, std::ios::app);
     std::string line;
@@ -434,6 +508,7 @@ int main(int argc, char** argv) {
     if (cmd == "bench") return bench(a);
     if (cmd == "simulate") return simulate_cmd(a);
     if (cmd == "import-lib") return import_cmd(a);
+    if (cmd == "digest") return digest_cmd(a);
     std::cerr << kUsage;
     return 2;
   } catch (const std::exception& e) {
