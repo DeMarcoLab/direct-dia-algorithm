@@ -4,8 +4,10 @@
 fastdia does not predict spectra itself (step 2): it uses a library predicted once by a pre-trained
 predictor, chosen with --predictor:
   diann          DIA-NN's built-in predictor (default): DIA-NN digests the FASTA and predicts
-  alphapeptdeep  AlphaPeptDeep's pre-trained models: fastdia digests the FASTA (fastdia digest),
-                 tools/alphapeptdeep_library.py predicts, in its own environment
+  alphapeptdeep  AlphaPeptDeep's pre-trained models. Default (--apd-backend fastdia): fastdia runs the
+                 models itself (fastdia predict-lib; weights converted once by tools/apd_weights.py, no
+                 PyTorch needed). --apd-backend python: fastdia digests the FASTA (fastdia digest) and
+                 tools/alphapeptdeep_library.py predicts with peptdeep, in its own environment
                  (environment-alphapeptdeep.yml)
 Any library in DIA-NN's table format can also be imported. This module keeps the libraries in one
 place, keyed by FASTA + digest settings (+ predictor), so the prediction runs only once.
@@ -27,7 +29,8 @@ relative and calibrated per run. Give one a name with --label (e.g. HeLa) and re
 Run as a script to prepare a library without searching:
   python3 tools/diann_library.py --fasta human.fasta [--diann /path/to/diann] [--library FILE] [--label NAME] [--yes]
   python3 tools/diann_library.py --fasta human.fasta --predictor alphapeptdeep --generate \
-      [--apd-instrument Exploris480 --apd-nce 28] [--apd-python ~/miniforge3/envs/fastdia-apd/bin/python]
+      [--apd-instrument Exploris480 --apd-nce 28]
+      (add --apd-backend python [--apd-python ~/miniforge3/envs/fastdia-apd/bin/python] for peptdeep itself)
 """
 import argparse
 import hashlib
@@ -76,7 +79,14 @@ def add_library_args(ap):
     ap.add_argument("--apd-instrument", default="Lumos",
                     help="AlphaPeptDeep MS2 model instrument: Lumos, QE, Exploris480, Astral, timsTOF, ... (default Lumos)")
     ap.add_argument("--apd-nce", type=float, default=30.0, help="AlphaPeptDeep collision energy (default 30)")
-    ap.add_argument("--apd-device", default="cpu", help="AlphaPeptDeep device: cpu, gpu or mps (default cpu)")
+    ap.add_argument("--apd-device", default="cpu", help="AlphaPeptDeep device for --apd-backend python: cpu, gpu or "
+                                                         "mps (default cpu)")
+    ap.add_argument("--apd-backend", choices=["fastdia", "python"], default="fastdia",
+                    help="who runs AlphaPeptDeep's models: fastdia (default, C++ inside fastdia predict-lib, no PyTorch) "
+                         "or python (peptdeep in the fastdia-apd environment)")
+    ap.add_argument("--apd-model", help="AlphaPeptDeep weights for --apd-backend fastdia (default $FASTDIA_MODEL_DIR or "
+                                        "~/.fastdia/models/alphapeptdeep-v3.fdmodel; made by tools/apd_weights.py "
+                                        "on first use)")
     ap.add_argument("--yes", action="store_true", help="never ask; fail if no library can be found or made")
     ap.add_argument("--decoys", choices=["predicted", "mutated"], default="predicted",
                     help="fastdia only. predicted (default): DIA-NN also predicts a shuffled copy of the FASTA, used as decoys; "
@@ -97,7 +107,8 @@ def key_settings(a, settings):
 
 
 def apd_description(a):
-    return f"AlphaPeptDeep pretrained (instrument {a.apd_instrument}, nce {a.apd_nce:g})"
+    how = "peptdeep" if getattr(a, "apd_backend", "fastdia") == "python" else "fastdia C++ inference"
+    return f"AlphaPeptDeep pretrained (instrument {a.apd_instrument}, nce {a.apd_nce:g}; {how})"
 
 
 def settings_flags(s):
@@ -309,7 +320,39 @@ def generate_with_alphapeptdeep(fastdia, fasta, settings, d, name, a, log):
     return out
 
 
+def apd_model(a):
+    """The .fdmodel for fastdia's own AlphaPeptDeep inference, converted from the release once."""
+    import apd_weights
+    path = getattr(a, "apd_model", None) or apd_weights.default_out()
+    if not os.path.exists(path):
+        print(f"converting AlphaPeptDeep's pretrained models for fastdia (once): {path}", file=sys.stderr)
+        subprocess.check_call([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "apd_weights.py"),
+                               "--out", path])
+    return path
+
+
+def generate_with_fastdia_apd(fastdia, a, settings, d, name, log):
+    """Steps 1-4 in one fastdia call (predict-lib): digest, AlphaPeptDeep MS2/RT in C++, decoys from the shuffled
+    FASTA predicted by the same model (or mutated), flatten. Writes <name>[.pdecoy].fdlib and its .json."""
+    fd = os.path.join(d, fdlib_name(name, a) + ".fdlib")
+    t0 = time.time()
+    threads = getattr(a, "threads", 0)
+    label = getattr(a, "label", None)
+    run([fastdia, "predict-lib", "--fasta", a.fasta, "--out-lib", fd, "--model", apd_model(a),
+         "--instrument", a.apd_instrument, "--nce", str(a.apd_nce), "--decoys", getattr(a, "decoys", "predicted")]
+        + settings_flags(settings) + (["--threads", str(threads)] if threads else [])
+        + (["--label", label] if label else []), log)
+    with open(os.path.join(d, fdlib_name(name, a) + ".json"), "w") as f:
+        json.dump(dict(source="fastdia predict-lib", fasta=os.path.abspath(a.fasta), label=label or "",
+                       predictor=apd_description(a), settings=settings, decoys=getattr(a, "decoys", "predicted"),
+                       created=time.ctime()), f, indent=2)
+    print(f"AlphaPeptDeep library (fastdia): {fd} ({time.time() - t0:.0f} s)", file=sys.stderr)
+    return fd
+
+
 def generate(fastdia, a, settings, d, name, log):
+    if a.predictor == "alphapeptdeep" and getattr(a, "apd_backend", "fastdia") == "fastdia":
+        return generate_with_fastdia_apd(fastdia, a, settings, d, name, log)
     if a.predictor == "alphapeptdeep":
         return generate_with_alphapeptdeep(fastdia, a.fasta, settings, d, name, a, log)
     return generate_with_diann(a.diann, a.fasta, settings, d, name, getattr(a, "threads", 0), log)
@@ -452,7 +495,7 @@ def resolve_library(a, fastdia):
         print(f"  [{i}] import {c}", file=sys.stderr)
         opts[str(i)] = c
     print("  [g] generate it now with DIA-NN" + ("" if a.diann else " (needs --diann)"), file=sys.stderr)
-    print("  [a] generate it now with AlphaPeptDeep (pre-trained; its own conda environment)", file=sys.stderr)
+    print("  [a] generate it now with AlphaPeptDeep (pre-trained, run inside fastdia)", file=sys.stderr)
     print("  [p] give the path of a library to import", file=sys.stderr)
     print("  [q] quit", file=sys.stderr)
     r = ask("> ", set(opts) | {"g", "a", "p", "q"})

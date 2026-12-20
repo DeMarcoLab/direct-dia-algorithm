@@ -443,6 +443,7 @@ Library subset(const Library& lib, const std::vector<int64_t>& rows) {
   Library out;
   out.protein_names = lib.protein_names;
   out.gene_names = lib.gene_names;
+  out.info = lib.info;  // provenance survives flatten (it used to be lost, so predicted decoys were stamped "mutation")
   std::vector<int64_t> new_row(lib.size(), -1);
   for (size_t k = 0; k < rows.size(); ++k) new_row[rows[k]] = static_cast<int64_t>(k);
   for (int64_t r : rows) {

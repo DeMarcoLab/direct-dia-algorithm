@@ -25,10 +25,11 @@ LIBS = [("pandas", "parquet libraries and reports"), ("pyarrow", "parquet librar
 # import name -> conda package name in environment.yml
 CONDA_NAME = {"sklearn": "scikit-learn"}
 LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow",
-         "alphapeptdeep_library", "diann_scout", "mzml_index"}
+         "alphapeptdeep_library", "diann_scout", "mzml_index", "apd_weights", "apd_check"}
 # helpers that run in an optional environment of their own instead of environment.yml
 OWN_ENV = {"alphapeptdeep_library.py": "environment-alphapeptdeep.yml",
-           "score_predictors.py": "environment-alphapeptdeep.yml"}
+           "score_predictors.py": "environment-alphapeptdeep.yml",
+           "apd_check.py": "environment-alphapeptdeep.yml"}
 
 
 def declared_in(path):

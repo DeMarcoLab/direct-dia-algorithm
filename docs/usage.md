@@ -165,7 +165,8 @@ library predicted once by a pre-trained deep-learning predictor. You choose whic
 | `--predictor` | What runs | Needs |
 |---|---|---|
 | `diann` (default) | DIA-NN digests the FASTA and predicts (`diann --fasta-search --predictor --gen-spec-lib`) | the DIA-NN binary (`--diann`) |
-| `alphapeptdeep` | `fastdia digest` writes fastdia's own precursors, AlphaPeptDeep's released models predict RT and b/y fragment intensities (`tools/alphapeptdeep_library.py`) | the `fastdia-apd` environment (section 1, step 3) |
+| `alphapeptdeep` | fastdia runs AlphaPeptDeep's released models itself: `fastdia predict-lib` digests, predicts RT and b/y fragment intensities in C++, predicts the shuffled decoys with the same model and writes the `.fdlib` in one step | nothing extra: the weights (~22 MB) are downloaded and converted once by `tools/apd_weights.py` |
+| `alphapeptdeep --apd-backend python` | `fastdia digest` writes fastdia's own precursors, peptdeep (PyTorch) predicts (`tools/alphapeptdeep_library.py`), `fastdia import-lib` imports | the `fastdia-apd` environment (section 1, step 3) |
 
 Both libraries go through the same import (decoys, top fragments) and the same search. The library depends only on
 the FASTA, the digest settings and the predictor, so it is made once and reused for every run and every
@@ -219,37 +220,49 @@ it are used (`fastdia lib-info` shows which).
 ```bash
 conda activate fastdia
 python tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --predictor alphapeptdeep --generate \
-    --apd-python "$(conda run -n fastdia-apd python -c 'import sys; print(sys.executable)')" \
     --apd-instrument Exploris480 --apd-nce 28 --threads 16 --label HeLa-APD --out report.tsv
+```
+
+By default fastdia runs AlphaPeptDeep's pre-trained MS2 and RT models itself (`fastdia predict-lib`, a C++
+reimplementation of their inference, `src/apd.cpp`); no PyTorch and no second environment are needed.
+
+- The weights come from AlphaPeptDeep's GitHub release (`pretrained_models_v3.zip`, Apache-2.0). The first run
+  converts them with `tools/apd_weights.py` (standard library + numpy) into
+  `~/.fastdia/models/alphapeptdeep-v3.fdmodel` (or `$FASTDIA_MODEL_DIR`); `--apd-model FILE` picks another file.
+- `--apd-instrument` and `--apd-nce`: the MS2 model is conditioned on instrument type and collision energy. Use the
+  values of your method (Thermo writes the collision energy into the mzML: `collision energy` under each
+  spectrum's precursor). AlphaPeptDeep groups instruments into QE (QE, QE+, QEHF, QEHFX, Exploris, Exploris480),
+  Lumos (Lumos, Astral, Eclipse, Fusion, and any unknown name), timsTOF, SciexTOF and ThermoTOF. Defaults: Lumos, 30.
+- Decoys: with `--decoys predicted` (default) the shuffled copy of the FASTA (same shuffle and seed as the DIA-NN
+  route) is predicted by the same model.
+- Agreement with peptdeep: RT within 1e-6 and fragment intensities within 3e-5 (scaled to the largest b/y ion) on
+  thousands of random peptides; `tools/apd_check.py` (in the `fastdia-apd` environment) checks it and CI runs it.
+  peptdeep also predicts Met-ox neutral-loss ions and scales everything by the largest ion including those; fastdia
+  predicts b/y ions only, so a fastdia library equals the peptdeep one after step 4's rescaling.
+- Speed (4 cores, AVX-512, synthetic 2,000-protein FASTA, 179k target precursors): predict-lib 97 s for the
+  targets (digest, RT and MS2) against 121 s for peptdeep with 4 worker processes; the decoys take as long again.
+  The matrix products use AVX-512 or AVX2+FMA when the CPU has them (picked at run time) and a portable kernel
+  otherwise (NEON on Apple silicon); `FASTDIA_APD_PLAIN=1` forces the portable one.
+- `fastdia predict-lib --fasta F --out-lib F.fdlib --instrument QE --nce 28 --threads N` does the same without the
+  wrapper (see `fastdia help`).
+
+**peptdeep itself (`--apd-backend python`).** The original route stays available, e.g. for GPUs or to compare:
+
+```bash
+python tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --predictor alphapeptdeep --apd-backend python \
+    --apd-python "$(conda run -n fastdia-apd python -c 'import sys; print(sys.executable)')" \
+    --apd-instrument Exploris480 --apd-nce 28 --threads 16 --generate --out report.tsv
 ```
 
 - `--apd-python`: the python of the `fastdia-apd` environment (or set `FASTDIA_APD_PYTHON` once). Without it the
   workflow uses `conda run -n fastdia-apd python`.
-- `--apd-instrument` and `--apd-nce`: the MS2 model is conditioned on instrument type and collision energy. Use the
-  values of your method (Thermo writes the collision energy into the mzML: `collision energy` under each
-  spectrum's precursor). Instruments AlphaPeptDeep knows: Lumos, QE, Exploris480 (= QE model), Astral, Eclipse,
-  timsTOF, SciexTOF, ThermoTOF. Defaults: Lumos, 30.
 - `--apd-device`: `cpu` (default), `gpu` (CUDA) or `mps` (Apple silicon GPU). On CPU the workflow runs
-  `--threads` worker processes (AlphaPeptDeep's multiprocessing), about 1.5x faster than one process. On CPU it is several times slower
-  than DIA-NN's predictor (see `docs/predictor-comparison.md`); this is a one-off per FASTA and settings.
+  `--threads` worker processes (AlphaPeptDeep's multiprocessing), about 1.5x faster than one process.
 - The pretrained models (~30 MB) are downloaded once from the AlphaPeptDeep GitHub release into `~/peptdeep`.
-- The AlphaPeptDeep library is stored next to the DIA-NN one under its own key (the predictor, instrument and NCE
-  are part of the key), so both can be kept and compared; `--list` shows which predictor made each library and
-  `fastdia lib-info` stores it as `predictor=`.
 
-By hand, the three steps are:
-
-```bash
-build/fastdia digest --fasta human.fasta --out human.precursors.tsv          # step 1 (digest options as for search)
-conda run -n fastdia-apd python tools/alphapeptdeep_library.py \
-    --precursors human.precursors.tsv --out human.apd.tsv --instrument Exploris480 --nce 28   # step 2
-build/fastdia import-lib --lib human.apd.tsv --out-lib human.apd.fdlib --predictor "AlphaPeptDeep"  # steps 3-4
-```
-
-**PTMs.** AlphaPeptDeep predicts any modification it has in its UniMod table (phospho, acetyl, GlyGly, ...) and the
-predictor script accepts them in `Modified.Sequence` (`PEPT(UniMod:21)IDEK`). fastdia itself still digests and
-imports only carbamidomethyl C and oxidised M, so other PTMs need engine work (digest variants, import, decoys,
-site localisation) before they can be searched.
+Both backends store the library under the same key (predictor, instrument and NCE are part of it, next to the
+DIA-NN one), so a library made by one is found by the other; `--list` shows which predictor made each library and
+`fastdia lib-info` stores it as `predictor=`.
 
 ### Reuse a ready library: steps 1-4 skipped
 
