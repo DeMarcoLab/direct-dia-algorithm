@@ -672,7 +672,7 @@ int qc_cmd(const Args& a) {
               << 100 * sp.report_fdr << "% FDR; MS2 " << metric("ms2_ppm_median") << " ppm, FWHM "
               << metric("fwhm_median_s") << " s; " << nf << " flags -> " << json << " (" << t_total << " s)\n";
   }
-  std::cerr << "report: " << out << " (total " << secs(t_all) << " s)\n";
+  std::cerr << "report: " << out << " (" << n_flags << " QC flags in all; total " << secs(t_all) << " s)\n";
   return 0;
 }
 

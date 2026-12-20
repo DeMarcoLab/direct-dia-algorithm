@@ -43,7 +43,7 @@ TEST(tryptic_digest_rules) {
   DigestParams dp;
   dp.min_length = 2; dp.max_length = 50; dp.missed_cleavages = 1; dp.max_var_mods = 0;
   dp.min_charge = 1; dp.max_charge = 1; dp.min_mz = 0; dp.max_mz = 1e9;
-  const auto lib = digest({{"P1", "AAKPBBGGRCCCKDD"}, {"P2", "CCCKEEE"}}, dp);
+  const auto lib = digest({{"P1", "AAKPBBGGRCCCKDD", ""}, {"P2", "CCCKEEE", ""}}, dp);
   std::set<std::string> s(lib.sequence.begin(), lib.sequence.end());
   // K before P is not cleaved; B is not an amino acid so AAKPBBGGR is dropped
   CHECK(!s.count("AAK"));
@@ -60,7 +60,7 @@ TEST(oxidation_variants_and_charges) {
   DigestParams dp;
   dp.min_length = 4; dp.max_var_mods = 1; dp.min_charge = 2; dp.max_charge = 3;
   dp.min_mz = 0; dp.max_mz = 1e9;
-  const auto lib = digest({{"P", "MAMAK"}}, dp);
+  const auto lib = digest({{"P", "MAMAK", ""}}, dp);
   std::set<std::string> s(lib.sequence.begin(), lib.sequence.end());
   CHECK(s.count("MAMAK") && s.count("mAMAK") && s.count("MAmAK") && !s.count("mAmAK"));
   CHECK(lib.size() == 6);
@@ -74,7 +74,7 @@ TEST(decoy_mutation_scheme) {
 
 TEST(decoys_flatten_and_subset) {
   DigestParams dp;
-  const auto prot = std::vector<Protein>{{"P", "MKWVTFISLLLLFSSAYSRGVFRRDTHKSEIAHRFKDLGEEHFKGLVLIAFSQYLQQCPFDEHVKLVNELTEFAK"}};
+  const auto prot = std::vector<Protein>{{"P", "MKWVTFISLLLLFSSAYSRGVFRRDTHKSEIAHRFKDLGEEHFKGLVLIAFSQYLQQCPFDEHVKLVNELTEFAK", ""}};
   auto lib = digest(prot, dp);
   const int64_t nt = lib.size();
   CHECK(nt > 0);

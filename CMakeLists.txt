@@ -97,6 +97,10 @@ endif()
 
 add_executable(fastdia app/main.cpp)
 target_link_libraries(fastdia PRIVATE fastdia_core)
+# The command line and the tests get the same warnings as the engine (GCC/Clang; MSVC checks the engine only).
+if(NOT MSVC)
+  target_compile_options(fastdia PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
+endif()
 
 if(FASTDIA_TESTS)
   enable_testing()
@@ -105,6 +109,9 @@ if(FASTDIA_TESTS)
                                tests/test_protein_fdr.cpp
                                tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
+  if(NOT MSVC)
+    target_compile_options(fastdia_tests PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
+  endif()
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()
 
