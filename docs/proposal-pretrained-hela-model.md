@@ -93,13 +93,14 @@ calls an ID. L2 gets the benefit with extraction as a fixed front end.
 
 | Item | Estimate |
 |---|---|
-| Runs | 500 HeLa DIA runs from Alex's instruments. Public HeLa sets exist but the large one (PXD042233, 7,444 runs) is almost all DDA, so it does not fit. |
+| Runs | 500 HeLa DIA runs from Alex's instruments (Alex, 2026-12-20: mostly Exploris 480 at 250 pg, some at higher loads such as 1 ng, some Astral Zoom, with more Astral Zoom runs coming next month). Public HeLa sets exist but the large one (PXD042233, 7,444 runs) is almost all DDA, so it does not fit. |
 | Metadata per run | instrument, gradient length, load, window scheme, FAIMS CV, date, column |
 | Conversion | ThermoRawFileParser `-f=2` (indexed mzML), as now; ~1-3 GB per mzML, so 0.5-1.5 TB |
 | DIA-NN labels | ~590 s per run on 4 cores today, about 82 h for 500 runs on one 4-core box; about 5 h on a 64-core machine running 16 jobs |
 | Spectronaut labels | run by Alex (licence, Windows) |
 | Training set | ~20k positives and ~20k+ decoys per run, so ~20-25 M examples for L2 |
-| Training | L1: minutes on CPU. L2: hours; a GPU helps but a small 1D CNN or MLP is CPU-feasible |
+| Hardware (Alex) | Windows workstation, i9 with 36 threads, NVIDIA A6000 (48 GB); or the lab cluster through Slurm |
+| Training | L1: minutes on CPU. L2: hours on the A6000 |
 | Inference | L1: seconds per run. L2: extraction + one forward pass per candidate; C++ MLP inference already exists in fastdia |
 
 ## 6. How this fits docs/goals.md
@@ -116,21 +117,21 @@ calls an ID. L2 gets the benefit with extraction as a fixed front end.
 ## 7. Plan with go/no-go gates (each step needs Alex's OK)
 
 1. **Decide** the questions in section 8. No compute.
-2. **Pilot, 40 runs** (30 train, 10 test, one instrument): DIA-NN labels, L1 model, L2 scorer.
+2. **Pilot, 40 runs** (30 train, 10 test, Exploris 480 only, 250 pg and 1 ng mixed with load as an input; DIA-NN labelling as a Slurm array job): DIA-NN labels, L1 model, L2 scorer.
    - L1 go: predicted precursor count within ~5 % of DIA-NN on held-out runs, and flags catch known bad runs.
    - L2 go: on held-out runs, more precursors than fastdia's current classifier at **real** 1 % (Arabidopsis
      entrapment), and real FDR ≤ 1 % at precursor and protein level.
-3. **Scale to 500 runs** only if the pilot passes; add Spectronaut labels; test on a held-out instrument or month.
+3. **Scale to 500 runs** only if the pilot passes; add Spectronaut labels. Instrument is a model input; the incoming Astral Zoom runs are the natural held-out test (does an Exploris-heavy model transfer, or does Astral need its own fine-tune?).
 4. **Integrate**: `fastdia qc <run.mzML>` (L1) and `--scorer pretrained-hela` (L2), opt-in; update usage.md and
    goals.md.
 
 ## 8. Questions for Alex
 
 1. Is the goal **instrument QC** (pass/fail, "this run looks 20 % low") or **fast HeLa IDs** with full numbers, or both?
-2. Where do the 500 runs come from, and do they share instrument, gradient, load and window scheme? Are most of them
-   250 pg like the test runs, or bulk QC loads?
+2. ~~Where do the runs come from?~~ Answered: Alex's Exploris 480 (mostly 250 pg, some ~1 ng) and Astral Zoom. Still
+   open: do gradient and window scheme vary between runs?
 3. Separate QC tool first (recommended), or amend R7 now?
-4. Is a GPU available for training?
+4. ~~GPU?~~ Answered: A6000 workstation or Slurm cluster.
 
 ## References
 
