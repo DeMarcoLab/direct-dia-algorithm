@@ -82,8 +82,8 @@ For the helper scripts, Python 3.8 or newer with
 ## 2. Build
 
 ```bash
-git clone https://github.com/DeMarcoLab/direct-dia-algorithm.git
-cd direct-dia-algorithm
+git clone https://github.com/DeMarcoLab/fastdia.git
+cd fastdia
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure     # optional: run the tests
