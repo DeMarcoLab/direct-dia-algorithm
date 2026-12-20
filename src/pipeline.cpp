@@ -1,5 +1,6 @@
 #include <cstring>
 #include "fastdia/pipeline.hpp"
+#include "fastdia/qc_model.hpp"
 #include "fastdia/gbt.hpp"
 #include "fastdia/ext_features.hpp"
 #include "fastdia/protein_fdr.hpp"
@@ -460,7 +461,23 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     return f;
   };
   const auto tc = std::chrono::steady_clock::now();
-  FdrResult f = classify_and_compete();
+  FdrResult f;
+  if (p.qc_model) {
+    // HeLa QC mode: one frozen network, no per-run training (docs/goals.md R7a)
+    for (int ft : p.qc_model->features)
+      if (!is_classifier_feature(ft) && ft != kSelectionScore)
+        throw std::runtime_error(std::string("QC model needs feature ") + feature_name(ft) +
+                                 ", which this search does not compute (switched off)");
+    f = qc_classify(*p.qc_model, r.scores, r.candidates, lib.size(), lib.decoy.data());
+    if (trace_path) { trace.best_pre = f.best; trace.q_pre = f.qvalue; trace.score_pre = f.cand_score; }
+    if (comp.enabled) {
+      r.n_competed = compete(lib, qa, r.candidates, comp, sc.top_f, f.best, f.cand_score, f.qvalue);
+      requalify(lib, f);
+    }
+    prot_ev = false;
+  } else {
+    f = classify_and_compete();
+  }
   if (std::getenv("FASTDIA_TIMING"))
     std::fprintf(stderr, "  classification %.1f s (%lld candidates)\n", seconds_since(tc), (long long)r.scores.n);
   if (prot_ev) {
@@ -471,8 +488,8 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     if (fsw.width) width_dev_features(lib, f, r.candidates, r.scores);
     f = classify_and_compete();
   }
-  double st2_q = p.stage2_q;
-  if (const char* e = std::getenv("FASTDIA_STAGE2_Q")) st2_q = std::atof(e);  // 0 = off
+  double st2_q = p.qc_model ? 0.0 : p.stage2_q;
+  if (const char* e = std::getenv("FASTDIA_STAGE2_Q"); e && !p.qc_model) st2_q = std::atof(e);  // 0 = off
   if (trace_path) {
     trace.best_post = f.best;
     trace.q_post = f.qvalue;
@@ -487,6 +504,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (times) times->fdr += seconds_since(t);
   if (trace_path) dump_trace(trace_path, lib, run, r.candidates, r.scores, trace, f);
   if (const char* d = std::getenv("FASTDIA_DUMP_FEATURES")) dump_features(d, lib, run, cal, r.candidates, r.scores, f);
+  if (!p.dump_features.empty()) dump_features(p.dump_features, lib, run, cal, r.candidates, r.scores, f);
   if (const char* d = std::getenv("FASTDIA_DUMP_EXT")) dump_ext(d, lib, run, q, r.candidates, r.scores, sc, f);
 
   // ---- step 10: report values
@@ -623,6 +641,8 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   sp.protein_evidence = false;     // too few IDs per protein in the calibration subsets
   sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
   sp.scoring.detection = false;   // costs time; using it in calibration gave no IDs (2026-12-17)
+  sp.dump_features.clear();
+  sp.qc_model = nullptr;          // calibration subsets use the linear discriminant (features differ there)
 
   Calibration cal = Calibration::initial(run, cp.initial_ppm);
   int64_t size = std::min<int64_t>(cp.start_size, targets.size());
@@ -661,6 +681,8 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
     fp.second_pass = false;
     fp.protein_evidence = false;
     fp.scoring.detection = false;
+    fp.qc_model = nullptr;
+    fp.dump_features.clear();
     const RunResult r = search(sub, run, cal, fp);
     CalibrationParams c2 = cp;
     c2.max_knots = cp.final_knots;

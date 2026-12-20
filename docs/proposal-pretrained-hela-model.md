@@ -1,7 +1,10 @@
 # Proposal: a pretrained HeLa network for QC and fast HeLa searches
 
-Status: **design and feasibility only**. Nothing here has been run or trained. Every experiment below needs
-Alex's OK first. Written 2026-12-20 from Alex's idea:
+Status (2026-12-20): **code written, not yet run on real data.** Alex chose the goal ("a fully analyzed Hela
+digest run within seconds, as we use this to evaluate how is the mass spec doing") and the R7 exception (goals
+R7a). `fastdia qc`, `fastdia subset-lib` and `tools/qc/` implement L1 (QC metrics, reference z-scores, flags) and
+L2 (panel library + frozen scorer) together; usage in [usage.md](usage.md) section 10. Tested only on simulated
+runs. Training on real runs waits for Alex's data and OK. Written 2026-12-20 from Alex's idea:
 
 > as long as we know we run hela digest, the gradient should not matter [...] the inference would be super quick
 > and cheap after enough training. i would have as input the raw files from let's say 500 runs and the results from

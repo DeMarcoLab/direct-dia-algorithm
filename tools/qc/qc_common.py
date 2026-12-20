@@ -1,0 +1,97 @@
+"""Shared helpers for the HeLa QC model tools (docs/goals.md R7a, docs/usage.md "HeLa QC mode").
+
+Reads search reports from DIA-NN, Spectronaut and fastdia into one table:
+    run, precursor_id (DIA-NN Precursor.Id style), q, rt (minutes), irt (NaN if absent)
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _deps import require  # noqa: E402
+
+# Features a QC model must not use: calibration-only signed errors, and scores fastdia derives from a first
+# classification, which the QC mode does not run (src/qc_model.cpp, qc_feature_allowed).
+EXCLUDED_FEATURES = {"mass_err_signed", "ms1_ppm_signed", "prot_evidence", "prot_abund_dev", "prot_graded",
+                     "ratio_dev", "ratio_abs_dev", "width_dev"}
+
+# Columns of a fastdia --dump-features file before the features start.
+DUMP_META = ["row", "prec", "mz", "decoy", "entrap", "apex_rt", "lib_rt", "pred_rt", "score", "is_best", "qvalue"]
+
+_SN_MODS = {"C[Carbamidomethyl (C)]": "C(UniMod:4)", "M[Oxidation (M)]": "M(UniMod:35)"}
+
+
+def spectronaut_to_diann(pid):
+    """'_PEPC[Carbamidomethyl (C)]M[Oxidation (M)]K_.2' -> 'PEPC(UniMod:4)M(UniMod:35)K2'; None if other mods."""
+    m = re.match(r"^_?(.*?)_?\.(\d+)$", pid)
+    if not m:
+        return None
+    seq, z = m.group(1), m.group(2)
+    for k, v in _SN_MODS.items():
+        seq = seq.replace(k, v)
+    seq = re.sub(r"^\[[^\]]*\]", "", seq)  # N-terminal annotations such as [Acetyl (Protein N-term)] are not supported
+    if "[" in seq:
+        return None
+    # Spectronaut reports carbamidomethyl only where it was set; fastdia/DIA-NN always write it
+    seq = re.sub(r"C(?!\(UniMod:4\))", "C(UniMod:4)", seq)
+    return seq + z
+
+
+def run_name(path):
+    """File name without directories and extensions: 'a/b/HeLa_01.mzML' -> 'HeLa_01'."""
+    base = os.path.basename(str(path).replace("\\", "/"))
+    return base.split(".")[0]
+
+
+def read_table(path):
+    pd = require("pandas", "reading search reports")
+    if str(path).endswith(".parquet"):
+        require("pyarrow", "reading parquet reports")
+        return pd.read_parquet(path)
+    sep = "\t" if str(path).endswith((".tsv", ".txt", ".xls")) else ","
+    return pd.read_csv(path, sep=sep, low_memory=False)
+
+
+def read_report(path, q=0.01):
+    """Target precursors at q <= `q` from a DIA-NN, Spectronaut or fastdia report, as a standard table."""
+    pd = require("pandas", "reading search reports")
+    np = require("numpy", "reading search reports")
+    df = read_table(path)
+    cols = set(df.columns)
+    if "Precursor.Id" in cols:  # DIA-NN
+        out = pd.DataFrame({
+            "run": df["Run"].map(run_name) if "Run" in cols else run_name(path),
+            "precursor_id": df["Precursor.Id"],
+            "q": df["Q.Value"] if "Q.Value" in cols else 0.0,
+            "rt": df["RT"] if "RT" in cols else np.nan,
+            "irt": df["iRT"] if "iRT" in cols else np.nan,
+        })
+        if "Decoy" in cols:
+            out = out[df["Decoy"].values == 0]
+    elif "precursor_id" in cols and "qvalue" in cols:  # fastdia report
+        out = pd.DataFrame({
+            "run": df["run"].map(run_name) if "run" in cols else run_name(path),
+            "precursor_id": df["precursor_id"],
+            "q": df["qvalue"],
+            "rt": df["rt_obs"] if "rt_obs" in cols else np.nan,
+            "irt": np.nan,
+        })
+        if "decoy" in cols:
+            out = out[df["decoy"].values == 0]
+    elif "EG.PrecursorId" in cols:  # Spectronaut
+        qcol = "EG.Qvalue" if "EG.Qvalue" in cols else None
+        rtcol = next((c for c in ("EG.ApexRT", "EG.RTEmpirical", "EG.MeanApexRT") if c in cols), None)
+        irtcol = next((c for c in ("EG.iRTEmpirical", "EG.iRTPredicted") if c in cols), None)
+        runcol = next((c for c in ("R.FileName", "R.Label") if c in cols), None)
+        out = pd.DataFrame({
+            "run": df[runcol].map(run_name) if runcol else run_name(path),
+            "precursor_id": df["EG.PrecursorId"].map(spectronaut_to_diann),
+            "q": df[qcol] if qcol else 0.0,
+            "rt": df[rtcol] if rtcol else np.nan,
+            "irt": df[irtcol] if irtcol else np.nan,
+        })
+        out = out[out["precursor_id"].notna()]
+    else:
+        sys.exit(f"error: {path}: not a DIA-NN, Spectronaut or fastdia report (no Precursor.Id or EG.PrecursorId)")
+    out = out[out["q"] <= q]
+    return out.drop_duplicates(["run", "precursor_id"])

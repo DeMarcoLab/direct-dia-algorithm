@@ -521,6 +521,55 @@ expand set, calibration reuse, library filtering, gene grouping) and runs in CI.
 and the log lines `Optimised mass accuracy`, `Recommended MS1 mass accuracy setting` and `Scan window radius set to`
 are read for stage 2. Results so far: [docs/diann-scout-results.md](diann-scout-results.md).
 
+## 10. HeLa QC mode (`fastdia qc`)
+
+For instrument QC with a known digest (HeLa): a fully analysed run in seconds, with a QC verdict. Instead of
+the whole predicted library and classifiers trained on each run, `fastdia qc` searches a fixed **panel** of
+precursors seen in most earlier QC runs and scores them with a **frozen network** trained on those runs. This is
+the one place fastdia uses a model trained by us (docs/goals.md R7a); the normal `search` is unchanged. Design
+and open risks: [proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md).
+
+**Once, from earlier QC runs** (say 30-500 runs of one instrument, with DIA-NN and/or Spectronaut reports):
+
+```bash
+# 1. the panel: precursors at 1% in >= 50% of the runs, with their median iRT
+python tools/qc/build_panel.py --reports diann/*.parquet --min-frac 0.5 --out panel.tsv
+# 2. the panel library: those precursors and their decoys from the normal library, empirical RT
+fastdia subset-lib --lib ~/.fastdia/libraries/human.fdlib --keep panel.tsv --out-lib hela_panel.fdlib --label HeLa-QC
+# 3. training data: fastdia's candidates of each run (no --model = per-run classifiers), labelled by the reports
+fastdia qc --lib hela_panel.fdlib --run RUN.mzML --dump-features train/RUN.features.tsv
+python tools/qc/make_training_set.py --features train/RUN.features.tsv \
+    --labels diann/report.parquet spectronaut/RUN_Report.tsv --mode consensus --out train/RUN.npz
+# 4. train, holding out whole runs (e.g. another month or the Astral runs), and write the model
+python tools/qc/train_qc_model.py --data train/*.npz --test-frac 0.2 --label "HeLa-QC Exploris 250pg" --out hela_qc.fdqc
+# 5. reference: QC metrics of runs you consider good, and the entrapment result (R12)
+for f in good/*.mzML; do fastdia qc --lib hela_panel.fdlib --model hela_qc.fdqc --run "$f" --out good/qc.tsv; done
+                                                                                  # writes good/<run>.qc.json
+python tools/qc/add_reference.py --model hela_qc.fdqc --qc-json good/*.qc.json \
+    --set entrapment="real FDR x% at 1%, Arabidopsis, n runs"
+```
+
+**Every QC run:**
+
+```bash
+fastdia qc --lib hela_panel.fdlib --model hela_qc.fdqc --run QC_2026-12-21.mzML --out qc_report.tsv
+```
+
+It writes the usual precursor report and `QC_2026-12-21.qc.json` (or `--qc-json FILE`): `metrics` (precursors,
+peptides, protein_groups and genes at 1 %, panel_fraction, MS2/MS1 mass error median and MAD and the calibrated
+tolerances, RT error and the RT at 10/50/90 % of the library scale, median FWHM in cycles and seconds, cycle time,
+quantity, MS1/MS2 TIC, spectra counts, acquisition length, windows), `reference` with z-scores against the
+model's training runs, `flags` for |z| > 3, `status` (`ok`, `check`, or `no reference`) and `timing_s`.
+
+Labels (step 3): a positive is a target precursor reported by the label tools (all of them with `--mode
+consensus`) at the candidate closest to its reported RT; negatives are all decoy candidates and wrong peaks of
+labelled precursors; other target candidates are left out, because the tools may have missed real peptides. The
+network never sees which precursor a candidate is, only its signal, so decoys stay comparable to targets and
+the q-values keep their meaning; the entrapment check (step 5) is what shows that. A model can only use the
+features fastdia computes before any classification (no protein-evidence or ratio-vs-expected scores); `fastdia
+qc` refuses a model that asks for others. On simulated runs (`python tools/qc/test_qc_workflow.py
+build/fastdia`, run in CI) the frozen model gives the same IDs as the per-run classifiers.
+
 ## Current limitations
 
 - Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
