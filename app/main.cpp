@@ -83,7 +83,7 @@ search / bench options:
   --no-protein-evidence skip the classification with the protein-evidence score (confident
                         precursors of the same protein, like DIA-NN's default q-value refinement):
                         ~+6% IDs at a real 1% FDR, ~40 s slower (docs/scores.md)
-  --no-stage2           skip the final boosted-tree rescoring of the peaks kept to q 0.5
+  --no-stage2           skip the final boosted-tree rescoring of the top-3 peaks of precursors kept to q 0.8
                         (~13% fewer IDs, docs/scores.md).
   --no-protein-expectation  skip the expected-protein-intensity scores
   --no-matched-filter       skip the MS1+MS2 matched-filter scores
@@ -375,7 +375,7 @@ int search_cmd(const Args& a) {
   auto append = [&](const Library& used, const DiaRun& run, const RunResult& r) {
     const std::string tmp = out + ".part";
     write_report(tmp, used, run, r, sp.report_fdr);
-    const GroupFdr pg = group_fdr(used, r.score, false), gg = group_fdr(used, r.score, true);
+    const GroupFdr pg = group_fdr(used, r.score, false, &r.qvalue), gg = group_fdr(used, r.score, true, &r.qvalue);
     std::cerr << "  " << n_reported(pg, used, r.qvalue, sp.report_fdr) << " protein groups, "
               << n_reported(gg, used, r.qvalue, sp.report_fdr) << " genes at " << 100 * sp.report_fdr
               << "% FDR (picked protein/gene q-value and precursor q-value)\n";

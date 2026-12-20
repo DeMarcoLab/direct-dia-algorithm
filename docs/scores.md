@@ -589,3 +589,26 @@ Run 01 only, on top of the four: cascade (refit on the remainder) 18,150; elutio
 stage-1 ensemble 18,430 (+70 s); stage-1b shallow trees (100 x 15) 17,760. Ratio models (CV RMS of log MS2/MS1 on
 15.6k confident IDs, raw sd 0.68): linear 0.67, + composition 0.63, boosted trees 0.61.
 Alex chose (2026-12-19) the four plus the ratio as defaults; `FASTDIA_S1_REF` stays opt-in.
+
+## 2026-12-20: stage-2 top-3 peaks, network feature set, protein FDR
+
+Same entrapment set-up (Arabidopsis, real 1%, mean of seeds 7 and 11). Baseline = 2026-12-19 defaults.
+
+| Setting | Run 01 | Run 02 | Run 03 | Wall time |
+|---|---|---|---|---|
+| 2026-12-19 defaults | 18,380 | 17,250 | 15,980 | 183 s |
+| network without matched counts and cross-candidate deltas, intensity scores back in | 18,650 | 17,420 | 16,130 | 195 s |
+| + stage 2 on the top-3 peaks per precursor, handoff q 0.8 (**new defaults**) | 18,810 | 17,590 | 16,480 | 230 s |
+| DIA-NN 2.7, same library, one run per search | 22,300 | 19,390 | 18,580 | 590 s |
+
+Also tested on run 01 (no gain): correlations at 0.45x/0.2x ppm (`FASTDIA_TIGHT`, DIA-NN 1.7.12 idea) +0.2%;
+top-3 at q 0.5 +0.8%; top-3 at q 1.0 out of memory (1.3M rows); minimum ppm 3 instead of 4: -2.7%; leaving
+one feature group out of the network: no group clearly noise (detection -2.4%, fragment correlations -1.6%).
+Note: `FASTDIA_NN_DROP` replaces `nn_exclude`, so these runs also had the intensity scores back in the network.
+
+**Protein-group FDR.** At nominal 1% the real protein-group FDR was 0.9-1.4% (entrapment groups = groups of
+Arabidopsis proteins only, r = 0.874 from library groups, groups explained by I/L-identical human peptides not
+counted). Every false group had one precursor. Two fixes: decoys take their target's proteins (11% of predicted
+decoys carried none and dropped out), and q-values are computed separately for one- and multi-precursor groups.
+Real protein FDR now 0.78 / 0.20 / 0.82% with 3,555 / 3,165 / 3,155 groups (DIA-NN 0.56 / 0.81 / 1.00% with
+3,848 / 3,716 / 3,630, same estimator).

@@ -33,10 +33,12 @@ struct FdrParams {
   int nn_batch = 128;
   int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)
   uint64_t seed = 7;
-  // Absolute-intensity scores are kept out of the network (Alex, 2026-12-16): trained on confident,
-  // mostly abundant IDs, it otherwise lets a peak with 2 strong fragments beat one with 5 weak ones.
-  // HeLa entrapment: 7,999 -> 8,658 precursors at the same FDP (docs/scores.md).
-  std::vector<std::string> nn_exclude = {"selection_score", "log_area", "hyperscore", "ms1_log_int"};
+  // Feature names (prefixes) the network does not see. 2026-12-16 to 12-19 these were the absolute-
+  // intensity scores (Alex: many weak fragments should beat 2 strong ones). Since 2026-12-20 the
+  // intensity scores are back in and the matched-fragment counts and cross-candidate deltas are out:
+  // with today's feature set that gave +2.5% at a real 1% FDR on runs 01-03 together with stage 2 on
+  // the top-3 peaks (docs/scores.md, Alex chose it as default).
+  std::vector<std::string> nn_exclude = {"matched", "frac_lib", "x_"};
 };
 
 // The features of stage 1 (all classifier features: the MS2 and MS1 scores).

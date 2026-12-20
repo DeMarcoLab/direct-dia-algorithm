@@ -293,15 +293,15 @@ void stage2_cascade(const Library& lib, const std::vector<int64_t>& rows, const 
 // by target/decoy pair, with the stage-1 score as one input. They rank above all other peaks; q-values
 // are recomputed over everything, so the FDR stays decoys / targets.
 void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candidates& c, const Scores& s,
-            const ScoringParams& sc, bool ext, double st2_q, FdrResult& f) {
+            const ScoringParams& sc, bool ext, double st2_q, int top_n, FdrResult& f) {
   std::vector<int> fs;
   for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
   std::vector<int64_t> rows, rcand;  // precursor and candidate of each stage-2 row
   // Experiment FASTDIA_ST2_TOP=N (Alex, 2026-12-19, run B): each kept precursor brings its N best
   // stage-1 candidates, all get the extended scores, the trees train on the stage-1 winners only and
   // then pick each precursor's peak (DIA-NN 1.7.12 scores every peak with its full score set).
-  int top_n = 1;
-  if (const char* e = std::getenv("FASTDIA_ST2_TOP")) top_n = std::max(1, std::atoi(e));
+  if (const char* e = std::getenv("FASTDIA_ST2_TOP")) top_n = std::atoi(e);  // developer aid
+  top_n = std::max(1, top_n);
   if (top_n > 1) {
     std::vector<std::vector<int64_t>> cand_of(lib.size());
     for (int64_t k = 0; k < s.n; ++k) {
@@ -482,7 +482,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (st2_q > 0) {
     bool ext = p.ext_features;
     if (const char* e = std::getenv("FASTDIA_EXT")) ext = std::atoi(e) != 0;  // 1 all, 2 compact (default)
-    stage2(lib, run, q, r.candidates, r.scores, sc, ext, st2_q, f);
+    stage2(lib, run, q, r.candidates, r.scores, sc, ext, st2_q, p.stage2_top, f);
   }
   if (times) times->fdr += seconds_since(t);
   if (trace_path) dump_trace(trace_path, lib, run, r.candidates, r.scores, trace, f);
@@ -714,7 +714,7 @@ void write_report(const std::string& path, const Library& lib, const DiaRun& run
   o.precision(8);
   o << "run\tmodified_sequence\tstripped_sequence\tcharge\tprecursor_id\tmz\tdecoy\tproteins\trt_pred_norm\trt_obs"
        "\tscore\tqvalue\tquantity\tprotein_group\tpg_qvalue\tgenes\tgg_qvalue\n";
-  const GroupFdr pg = group_fdr(lib, r.score, false), gg = group_fdr(lib, r.score, true);
+  const GroupFdr pg = group_fdr(lib, r.score, false, &r.qvalue), gg = group_fdr(lib, r.score, true, &r.qvalue);
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (r.qvalue[i] > fdr) continue;
     const std::string mod = diann_style(lib.sequence[i]);

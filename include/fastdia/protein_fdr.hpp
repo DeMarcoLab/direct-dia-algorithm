@@ -24,7 +24,13 @@ struct GroupFdr {
 
 // score: per library row, higher is better (-inf or NaN = no peak group).
 // genes = false: protein groups; true: gene groups.
-GroupFdr group_fdr(const Library& lib, const std::vector<float>& score, bool genes);
+// precursor_q (optional): per library row. Then q-values are computed separately for groups with one
+// and with two or more precursors at q <= strat_q (counted on the winning side, target or decoy).
+// False protein IDs are almost all one-precursor groups: pooled with the multi-precursor groups, which
+// are nearly all true, their error is diluted (HeLa + Arabidopsis entrapment, 2026-12-20: real protein
+// FDR 0.9-1.4% at nominal 1% pooled, 0.2-0.8% stratified). Separate FDR for single-hit proteins.
+GroupFdr group_fdr(const Library& lib, const std::vector<float>& score, bool genes,
+                   const std::vector<float>* precursor_q = nullptr, double strat_q = 0.01);
 
 // Target groups with group q <= fdr that also have a target precursor with precursor q <= fdr
 // (the same double filter as DIA-NN's PG.Q.Value + Q.Value).
