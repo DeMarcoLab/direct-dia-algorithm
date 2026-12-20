@@ -2,6 +2,12 @@
 #include "fastdia/gbt.hpp"
 
 #include <algorithm>
+#include <chrono>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+#include <cstdint>
+#include <cstring>
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -14,8 +20,34 @@ namespace fastdia {
 std::vector<float> qvalues(const std::vector<float>& score, const std::vector<uint8_t>& is_decoy) {
   const size_t n = score.size();
   std::vector<size_t> o(n);
-  std::iota(o.begin(), o.end(), 0);
-  std::stable_sort(o.begin(), o.end(), [&](size_t a, size_t b) { return score[a] > score[b]; });
+  if (n < (size_t{1} << 32)) {
+    // Same order as a stable sort by descending score (ties by index), via 64-bit keys
+    // (order-preserving float bits, inverted, then the index) sorted in parallel chunks and merged.
+    std::vector<uint64_t> key(n);
+#pragma omp parallel for schedule(static)
+    for (int64_t i = 0; i < static_cast<int64_t>(n); ++i) {
+      const float v = score[i] == 0.f ? 0.f : score[i];  // -0 sorts with +0, as the comparison does
+      uint32_t b;
+      std::memcpy(&b, &v, 4);
+      b = (b & 0x80000000u) ? ~b : (b | 0x80000000u);  // ascending with the score
+      key[i] = (static_cast<uint64_t>(~b) << 32) | static_cast<uint64_t>(i);
+    }
+    int chunks = 1;
+#ifdef _OPENMP
+    if (n > 200000) chunks = std::max(1, std::min(omp_get_max_threads(), 64));
+#endif
+    std::vector<size_t> cut(chunks + 1);
+    for (int c = 0; c <= chunks; ++c) cut[c] = n * c / chunks;
+#pragma omp parallel for schedule(static, 1)
+    for (int c = 0; c < chunks; ++c) std::sort(key.begin() + cut[c], key.begin() + cut[c + 1]);
+    for (int w = 1; w < chunks; w *= 2)
+      for (int c = 0; c + w < chunks; c += 2 * w)
+        std::inplace_merge(key.begin() + cut[c], key.begin() + cut[c + w], key.begin() + cut[std::min(chunks, c + 2 * w)]);
+    for (size_t k = 0; k < n; ++k) o[k] = static_cast<size_t>(key[k] & 0xffffffffu);
+  } else {
+    std::iota(o.begin(), o.end(), 0);
+    std::stable_sort(o.begin(), o.end(), [&](size_t a, size_t b) { return score[a] > score[b]; });
+  }
   std::vector<float> fdr(n), q(n, 1.f);
   double t = 0, d = 0;
   for (size_t k = 0; k < n; ++k) {
@@ -68,6 +100,22 @@ std::vector<int> linear_feature_default() {
 
 namespace {
 
+// Dense layer y = b + x W (W input-major, n_in x n_out), each output summed over inputs in order.
+// On x86-64 Linux with GCC an AVX2 copy is chosen at run time (8 outputs per instruction instead of 4).
+// AVX2 without FMA keeps every multiply and add separately rounded, so results are bit-identical to
+// the default copy; other compilers and platforms use the default copy.
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__)
+__attribute__((target_clones("avx2", "default")))
+#endif
+void dense(const float* x, const float* W, const float* b, float* y, int n_in, int n_out) {
+  for (int j = 0; j < n_out; ++j) y[j] = b[j];
+  for (int i = 0; i < n_in; ++i) {
+    const float xi = x[i];
+    const float* w = W + static_cast<size_t>(i) * n_out;
+    for (int j = 0; j < n_out; ++j) y[j] += w[j] * xi;
+  }
+}
+
 // ---- stage 2: a small MLP (K -> h1 -> h2 -> 1, ReLU, logistic loss, Adam) -----------------
 struct Mlp {
   int K = 0, H1 = 0, H2 = 0;
@@ -92,19 +140,9 @@ struct Mlp {
   // Weights are stored input-major (w1[i * H1 + j]), so the inner loops run over the output units
   // and vectorise; each unit still sums its inputs in order 0..K-1, as a plain dot product would.
   float forward(const float* x, float* a1, float* a2) const {
-    std::copy(b1.begin(), b1.end(), a1);
-    for (int i = 0; i < K; ++i) {
-      const float xi = x[i];
-      const float* w = &w1[static_cast<size_t>(i) * H1];
-      for (int j = 0; j < H1; ++j) a1[j] += w[j] * xi;
-    }
+    dense(x, w1.data(), b1.data(), a1, K, H1);
     for (int j = 0; j < H1; ++j) a1[j] = a1[j] > 0 ? a1[j] : 0.f;
-    std::copy(b2.begin(), b2.end(), a2);
-    for (int i = 0; i < H1; ++i) {
-      const float ai = a1[i];
-      const float* w = &w2[static_cast<size_t>(i) * H2];
-      for (int j = 0; j < H2; ++j) a2[j] += w[j] * ai;
-    }
+    dense(a1, w2.data(), b2.data(), a2, H1, H2);
     for (int j = 0; j < H2; ++j) a2[j] = a2[j] > 0 ? a2[j] : 0.f;
     float o = b3;
     for (int i = 0; i < H2; ++i) o += w3[i] * a2[i];
@@ -185,6 +223,14 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   FdrResult r;
   r.cand_score.assign(n, 0.f);
   r.weights.assign(K, 0.f);
+  const bool timing = std::getenv("FASTDIA_TIMING") != nullptr && n > 1000000;
+  auto tp = std::chrono::steady_clock::now();
+  auto lap = [&](const char* what) {
+    if (!timing) return;
+    const auto now = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "    classify %s %.2f s\n", what, std::chrono::duration<double>(now - tp).count());
+    tp = now;
+  };
   // standardise
   std::vector<double> mean(K, 0), sd(K, 0);
   for (int64_t k = 0; k < n; ++k)
@@ -194,9 +240,30 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     for (int f = 0; f < K; ++f) sd[f] += (s.at(k, f) - mean[f]) * (s.at(k, f) - mean[f]);
   for (int f = 0; f < K; ++f) sd[f] = std::sqrt(sd[f] / std::max<int64_t>(1, n)) + 1e-9;
   auto z = [&](int64_t k, int f) { return (s.at(k, f) - mean[f]) / sd[f]; };
+  lap("standardise");
 
+  // Candidates come grouped by query in increasing order (select_candidates); then each query's
+  // best is found in parallel, scanning its own candidates in order (same result as one pass).
+  bool grouped = true;
+  for (int64_t k = 1; k < n && grouped; ++k) grouped = c.query[k] >= c.query[k - 1];
+  std::vector<int64_t> qstart;
+  if (grouped) {
+    qstart.assign(n_queries + 1, n);
+    for (int64_t k = n; k-- > 0;) qstart[c.query[k]] = k;
+    for (int64_t i = n_queries; i-- > 0;) qstart[i] = std::min(qstart[i], qstart[i + 1]);
+  }
   auto pick_best = [&]() {
     r.best.assign(n_queries, -1);
+    if (grouped) {
+#pragma omp parallel for schedule(static, 4096)
+      for (int64_t i = 0; i < n_queries; ++i) {
+        int64_t b = -1;
+        for (int64_t k = qstart[i]; k < qstart[i + 1]; ++k)
+          if (b < 0 || r.cand_score[k] > r.cand_score[b]) b = k;
+        r.best[i] = b;
+      }
+      return;
+    }
     for (int64_t k = 0; k < n; ++k) {
       int64_t& b = r.best[c.query[k]];
       if (b < 0 || r.cand_score[k] > r.cand_score[b]) b = k;
@@ -233,6 +300,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
   for (int64_t k = 0; k < n; ++k) r.cand_score[k] = best_sign * s.at(k, best_f);
   pick_best();
   best_q();
+  lap("round 0");
 
   const std::vector<int> fi = p.linear_features.empty() ? linear_feature_default() : p.linear_features;
   const int m = static_cast<int>(fi.size());
@@ -246,15 +314,30 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       else if (r.qvalue[i] <= p.train_q) pos.push_back(r.best[i]);
     }
     if (pos.size() < 10 || neg.size() < 10) break;
-    for (int64_t k : pos) { for (int a = 0; a < m; ++a) mu_t[a] += z(k, fi[a]); ++nt; }
-    for (int64_t k : neg) { for (int a = 0; a < m; ++a) mu_d[a] += z(k, fi[a]); ++nd; }
+    nt = static_cast<int64_t>(pos.size());
+    nd = static_cast<int64_t>(neg.size());
+#pragma omp parallel for schedule(dynamic, 1)
+    for (int a = 0; a < m; ++a) {  // each mean summed over rows in order, as before
+      for (int64_t k : pos) mu_t[a] += z(k, fi[a]);
+      for (int64_t k : neg) mu_d[a] += z(k, fi[a]);
+    }
     for (int a = 0; a < m; ++a) { mu_t[a] /= nt; mu_d[a] /= nd; }
-    std::vector<double> cen(m);
+    // Covariance: rows in blocks; within a block each thread owns whole rows a of S and adds the
+    // rows k in order, so every S[a][b] is summed in the same order as a single pass.
+    constexpr int64_t kBlock = 8192;
+    std::vector<double> cen(static_cast<size_t>(kBlock) * m);
     auto acc = [&](const std::vector<int64_t>& set, const std::vector<double>& mu) {
-      for (int64_t k : set) {
-        for (int a = 0; a < m; ++a) cen[a] = z(k, fi[a]) - mu[a];
+      for (size_t b0 = 0; b0 < set.size(); b0 += kBlock) {
+        const int64_t nb = static_cast<int64_t>(std::min<size_t>(kBlock, set.size() - b0));
+#pragma omp parallel for schedule(static)
+        for (int64_t u = 0; u < nb; ++u)
+          for (int a = 0; a < m; ++a) cen[u * m + a] = z(set[b0 + u], fi[a]) - mu[a];
+#pragma omp parallel for schedule(dynamic, 1)
         for (int a = 0; a < m; ++a)
-          for (int b = 0; b <= a; ++b) S[a * m + b] += cen[a] * cen[b];
+          for (int64_t u = 0; u < nb; ++u) {
+            const double* cu = &cen[u * m];
+            for (int b = 0; b <= a; ++b) S[a * m + b] += cu[a] * cu[b];
+          }
       }
     };
     acc(pos, mu_t);
@@ -280,6 +363,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     best_q();
   }
 
+  lap("LDA");
   // ---- stage 2: MLP with 3-fold cross-validation
   if (!p.nonlinear) return r;
   std::vector<int> all;
@@ -356,11 +440,13 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     // result does not depend on the number of threads)
     const int E = std::max(1, p.nn_ensemble), J = 3 * E;
     std::vector<Mlp> nets(J);
+    const auto t_train = std::chrono::steady_clock::now();
 #pragma omp parallel for schedule(dynamic, 1)
     for (int jb = 0; jb < J; ++jb) {
       const int fold = jb / E, e = jb % E;
       nets[jb] = train_mlp(Xs[fold], ys[fold], KA, p, p.seed + 7919 * (1000 * round + 10 * fold + e) + 1);
     }
+    const auto t_pred = std::chrono::steady_clock::now();
       std::vector<float> next(n, 0.f);
 #pragma omp parallel
     {
@@ -374,6 +460,10 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
         next[k] = sum / E;
       }
     }
+    if (std::getenv("FASTDIA_TIMING"))
+      std::fprintf(stderr, "    nn round %d: train %.1f s (%zu+%zu+%zu rows), predict %.1f s (%lld rows)\n", round,
+                   std::chrono::duration<double>(t_pred - t_train).count(), ys[0].size(), ys[1].size(), ys[2].size(),
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pred).count(), (long long)n);
     r.cand_score.swap(next);
     pick_best();
     best_q();
