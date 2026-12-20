@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -447,18 +448,43 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       nets[jb] = train_mlp(Xs[fold], ys[fold], KA, p, p.seed + 7919 * (1000 * round + 10 * fold + e) + 1);
     }
     const auto t_pred = std::chrono::steady_clock::now();
+    // Speed experiment FASTDIA_NN_TOP=N (2026-12-20): the networks score only each query's N best
+    // candidates by the current score; the others keep their order below every scored candidate.
+    int nn_top = 0;
+    if (const char* e = std::getenv("FASTDIA_NN_TOP")) nn_top = std::atoi(e);
+    std::vector<uint8_t> scored;
+    std::vector<int32_t> crank;
+    if (nn_top > 0 && grouped) {
+      scored.assign(n, 0);
+      crank.assign(n, 0);
+#pragma omp parallel for schedule(static, 4096)
+      for (int64_t i = 0; i < n_queries; ++i)
+        for (int64_t k = qstart[i]; k < qstart[i + 1]; ++k) {
+          int32_t rk = 0;
+          for (int64_t u = qstart[i]; u < qstart[i + 1]; ++u)
+            rk += r.cand_score[u] > r.cand_score[k] || (r.cand_score[u] == r.cand_score[k] && u < k);
+          crank[k] = rk;
+          scored[k] = rk < nn_top;
+        }
+    }
       std::vector<float> next(n, 0.f);
 #pragma omp parallel
     {
       std::vector<float> x(KA), a1(p.nn_hidden1), a2(p.nn_hidden2);
 #pragma omp for schedule(static)
       for (int64_t k = 0; k < n; ++k) {
+        if (!scored.empty() && !scored[k]) continue;
         const int fold = fold_of(c.query[k]);
         zrow(k, x.data());
         float sum = 0;
         for (int e = 0; e < E; ++e) sum += nets[fold * E + e].forward(x.data(), a1.data(), a2.data());
         next[k] = sum / E;
       }
+    }
+    if (!scored.empty()) {
+      float lo = std::numeric_limits<float>::infinity();
+      for (int64_t k = 0; k < n; ++k) if (scored[k]) lo = std::min(lo, next[k]);
+      for (int64_t k = 0; k < n; ++k) if (!scored[k]) next[k] = lo - 1.f - 0.01f * crank[k];
     }
     if (std::getenv("FASTDIA_TIMING"))
       std::fprintf(stderr, "    nn round %d: train %.1f s (%zu+%zu+%zu rows), predict %.1f s (%lld rows)\n", round,

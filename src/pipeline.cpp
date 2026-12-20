@@ -323,6 +323,12 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   }
   std::vector<uint8_t> train(rows.size());
   for (size_t k = 0; k < rows.size(); ++k) train[k] = rcand[k] == f.best[rows[k]];
+  // speed experiments (2026-12-20): folds, trees and learning rate of the stage-2 trees
+  int n_folds = 5;
+  if (const char* e = std::getenv("FASTDIA_ST2_FOLDS")) n_folds = std::max(2, std::atoi(e));
+  GbtParams gp;
+  if (const char* e = std::getenv("FASTDIA_ST2_TREES")) gp.trees = std::max(1, std::atoi(e));
+  if (const char* e = std::getenv("FASTDIA_ST2_LR")) gp.learning_rate = std::atof(e);
   std::vector<float> E;
   std::vector<int> ecols;  // extended features used: the scalar ones (FASTDIA_EXT=1: all)
   if (ext) {
@@ -355,11 +361,11 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
     y[k] = !lib.decoy[i];
     npos += y[k] && train[k];
     const int64_t key = lib.pair[i] >= 0 ? std::min(i, lib.pair[i]) : i;
-    fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 5);
+    fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % n_folds);
   }
   if (npos < 200 || static_cast<int64_t>(rows.size()) - npos < 50) return;
   const auto tg = std::chrono::steady_clock::now();
-  const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{},
+  const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, n_folds, gp,
                                       top_n > 1 ? &train : nullptr);
   if (std::getenv("FASTDIA_TIMING"))
     std::fprintf(stderr, "  stage 2 trees %.1f s (%zu rows x %d)\n", seconds_since(tg), rows.size(), D);
