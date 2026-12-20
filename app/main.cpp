@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 
+#include "fastdia/apd.hpp"
 #include "fastdia/library_io.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
@@ -32,6 +33,9 @@ const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
 usage:
   fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
   fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [--predictor TEXT] [filters]
+  fastdia predict-lib --fasta FILE --out-lib FILE.fdlib [--model FILE] [--instrument NAME] [--nce X]
+                     [--decoys predicted|mutated] [--label NAME] [--threads N] [digest options]
+                     steps 1-4 in fastdia, spectra and RT from AlphaPeptDeep's pre-trained models
   fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
   fastdia qc         --lib PANEL.fdlib --model MODEL.fdqc --run FILE.mzML [--run ...] [--qc-json FILE] [options]
@@ -60,6 +64,14 @@ library:
   --predictor TEXT      import-lib: which predictor made the table (stored in the .fdlib, e.g.
                         "AlphaPeptDeep 1.5.1 pretrained, nce 28, QE"); default "imported table"
   --out FILE            digest: the precursor table to write
+  --model FILE          predict-lib: AlphaPeptDeep weights converted by tools/apd_weights.py (default
+                        $FASTDIA_MODEL_DIR or ~/.fastdia/models/alphapeptdeep-v3.fdmodel)
+  --instrument NAME     predict-lib: instrument for the MS2 model, as AlphaPeptDeep groups them (default
+                        Lumos; Exploris/Exploris480/QEHF -> QE, Astral/Eclipse/Fusion -> Lumos, timsTOF,
+                        SciexTOF, ThermoTOF; other names -> Lumos)
+  --nce X               predict-lib: normalised collision energy (default 30, as AlphaPeptDeep)
+  --decoys MODE         predict-lib: predicted (default: a shuffled copy of the FASTA, predicted by the
+                        same model, docs/goals.md R18) or mutated (DIA-NN-style residue mutation)
 
   An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
   made. It does not depend on the gradient: retention times are relative and are calibrated per
@@ -129,8 +141,8 @@ Args parse_args(int argc, char** argv, int from) {
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
       "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
-      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "qc-json", "dump-features",
-      "keep", "seed"};
+      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "instrument", "nce",
+      "decoys", "in", "qc-json", "dump-features", "keep", "seed"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -349,6 +361,91 @@ int digest_cmd(const Args& a) {
   write_precursor_table(get(a, "out", ""), lib);
   std::cerr << "digest: " << lib.n_targets() << " target precursors from " << lib.protein_names.size()
             << " proteins -> " << get(a, "out", "") << " (" << secs(t0) << " s)\n";
+  return 0;
+}
+
+// Steps 1-4 with AlphaPeptDeep's pre-trained models run inside fastdia (docs/goals.md R7): digest,
+// predict targets, predict the shuffled decoy proteome with the same model (R18), flatten, save.
+int predict_lib_cmd(const Args& a) {
+  if (!a.count("fasta") || !a.count("out-lib")) throw std::runtime_error("predict-lib needs --fasta and --out-lib");
+  set_threads(a);
+  const auto t0 = Clock::now();
+  const std::string model_path = get(a, "model", default_apd_model_path());
+  const ApdModel model(model_path);
+  const int top_k = std::stoi(get(a, "top-fragments", "12"));
+  const ApdPredictor pred(model, std::stod(get(a, "nce", "30")), get(a, "instrument", "Lumos"), top_k);
+  const std::string decoys = get(a, "decoys", "predicted");
+  if (decoys != "predicted" && decoys != "mutated") throw std::runtime_error("--decoys must be predicted or mutated");
+  const auto proteins = read_fasta(get(a, "fasta", ""));
+  const DigestParams dp = digest_params(a);
+  FragmentParams fp;
+  Library lib = digest(proteins, dp);
+  auto t = Clock::now();
+  pred.predict(lib, fp);
+  std::cerr << "predict-lib: " << lib.size() << " target precursors from " << proteins.size() << " proteins predicted ("
+            << secs(t) << " s, " << pred.description() << ")\n";
+  if (decoys == "predicted") {
+    Library dec = digest(shuffled_decoy_proteins(proteins), dp);
+    t = Clock::now();
+    pred.predict(dec, fp);
+    const int64_t paired = add_predicted_decoys(lib, dec);
+    std::cerr << "  decoys: " << dec.size() << " shuffled-proteome precursors predicted (" << secs(t) << " s), " << paired
+              << " paired with a target of the same composition and charge\n";
+    lib.set_info("decoys", "predicted (shuffled FASTA, seed 20261216, same model)");
+  } else {
+    add_decoys(lib, fp);
+  }
+  const int64_t ng = annotate_genes(lib, proteins);
+  FlattenParams flat;
+  flat.top_k = top_k;
+  flatten(lib, flat);
+  stamp_library(lib, a, get(a, "fasta", ""), pred.description());
+  for (const auto& kv : model.info())
+    if (kv.rfind("sha256=", 0) == 0 || kv.rfind("source=", 0) == 0) lib.set_info("model-" + kv.substr(0, kv.find('=')), kv.substr(kv.find('=') + 1));
+  save_library(get(a, "out-lib", ""), lib);
+  std::cerr << "wrote " << get(a, "out-lib", "") << ": " << lib.n_targets() << " targets + " << lib.size() - lib.n_targets()
+            << " decoys, gene names for " << ng << " proteins (" << secs(t0) << " s)\n";
+  return 0;
+}
+
+// Developer check against peptdeep (tools/apd_check.py): reads "sequence<TAB>charge" lines (fastdia notation),
+// writes sequence, charge, RT and the raw (L-1) x 4 MS2 intensities.
+int apd_check_cmd(const Args& a) {
+  set_threads(a);
+  const ApdModel model(get(a, "model", default_apd_model_path()));
+  std::ifstream in(get(a, "in", ""));
+  if (!in) throw std::runtime_error("apd-check needs --in FILE");
+  std::vector<std::string> seqs;
+  std::vector<int> z;
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    seqs.push_back(line.substr(0, tab));
+    z.push_back(std::stoi(line.substr(tab + 1)));
+  }
+  const auto t0 = Clock::now();
+  const std::vector<float> rt = model.predict_rt(seqs);
+  const double t_rt = secs(t0);
+  const int inst = ApdModel::instrument_index(get(a, "instrument", "QE"));
+  const double nce = std::stod(get(a, "nce", "30"));
+  std::vector<std::vector<float>> ms2(seqs.size());
+  const auto t1 = Clock::now();
+  const int64_t n = static_cast<int64_t>(seqs.size());
+#pragma omp parallel for schedule(dynamic, 16)
+  for (int64_t i = 0; i < n; ++i) {
+    std::vector<std::vector<float>> o;
+    model.predict_ms2_batch({&seqs[i]}, {z[i]}, nce, inst, o);
+    ms2[i] = std::move(o[0]);
+  }
+  std::cerr << "apd-check: " << n << " peptides, RT " << t_rt << " s, MS2 " << secs(t1) << " s (batch 1)\n";
+  std::ofstream out(get(a, "out", "apd_check.tsv"));
+  out.precision(7);
+  for (int64_t i = 0; i < n; ++i) {
+    out << seqs[i] << '\t' << z[i] << '\t' << rt[i] << '\t';
+    for (size_t k = 0; k < ms2[i].size(); ++k) out << (k ? "," : "") << ms2[i][k];
+    out << '\n';
+  }
   return 0;
 }
 
@@ -654,6 +751,8 @@ int main(int argc, char** argv) {
     if (cmd == "digest") return digest_cmd(a);
     if (cmd == "qc") return qc_cmd(a);
     if (cmd == "subset-lib") return subset_lib_cmd(a);
+    if (cmd == "predict-lib") return predict_lib_cmd(a);
+    if (cmd == "apd-check") return apd_check_cmd(a);
     std::cerr << kUsage;
     return 2;
   } catch (const std::exception& e) {

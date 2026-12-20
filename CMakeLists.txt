@@ -24,6 +24,7 @@ set_target_properties(fastdia_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(fastdia_core STATIC
   src/library.cpp
+  src/apd.cpp
   src/mzml.cpp
   src/library_io.cpp
   src/scout.cpp
@@ -51,6 +52,10 @@ if(MSVC)
 else()
   # -Wno-unknown-pragmas: OpenMP pragmas are expected to be ignored in builds without OpenMP
   target_compile_options(fastdia_core PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
+endif()
+if(NOT MSVC)
+  # Lets the compiler vectorise the branch-free exp/erf of the AlphaPeptDeep inference; no value changes.
+  set_source_files_properties(src/apd.cpp PROPERTIES COMPILE_OPTIONS "-fno-trapping-math")
 endif()
 if(FASTDIA_WERROR)
   target_compile_options(fastdia_core PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
@@ -98,7 +103,7 @@ if(FASTDIA_TESTS)
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
                                tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
                                tests/test_protein_fdr.cpp
-                               tests/test_ms1_mlp.cpp tests/test_qc.cpp)
+                               tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()

@@ -1,25 +1,14 @@
-# direct-dia-algorithm
+<p align="center"><img src="docs/logo.png" alt="fastdia logo" width="360"></p>
 
-Speed-up attempt to perform directDIA.
+# fastdia
 
-A plain-language, step-by-step description of what a **library-free (direct-DIA, FASTA-only) search** does,
-written as a starting point for building a faster implementation.
+A fast, open, library-free (direct-DIA, FASTA-only) search engine for DIA proteomics, written in C++17 as one
+binary. It started as a speed-up attempt for direct-DIA searches with DIA-NN; the repository was called
+`direct-dia-algorithm` until 2026-12-20.
 
-It is based on two engines:
+## The engine
 
-- **DIA-NN**: closed source. Described here from its public papers, its README and its release notes.
-- **AlphaDIA**: open source (Apache-2.0). Described here from its code: the Python orchestrator
-  [`MannLabs/alphadia`](https://github.com/MannLabs/alphadia) and its Rust compute backend
-  [`MannLabs/alphadia-search-rs`](https://github.com/MannLabs/alphadia-search-rs), pinned to the commits read
-  on 2026-12-14 (see [docs/sources.md](docs/sources.md)).
-
-This is the **high-level** version. Every step names the AlphaDIA file or function that implements it, so each
-step can be expanded into a detailed spec later.
-
-## fastdia: the engine (C++)
-
-This repository also holds **fastdia**, a from-scratch C++17 implementation of the pipeline below, built
-step by step. **Goals and rules every change is checked against: [docs/goals.md](docs/goals.md)**
+**fastdia** is a from-scratch C++17 implementation of the pipeline described below, built step by step. **Goals and rules every change is checked against: [docs/goals.md](docs/goals.md)**
 (latest audit: [docs/audit.md](docs/audit.md)). **Install and run: [docs/usage.md](docs/usage.md)** (incl. Thermo .raw → mzML and the DIA-NN
 comparison wrapper). Plan, status per step and benchmark: **[docs/architecture.md](docs/architecture.md)**.
 
@@ -38,6 +27,22 @@ search the top N peptides per protein first, then every peptide of the proteins 
 The engine needs no third-party libraries; OpenMP is used when the compiler provides it. The conda environment
 ([environment.yml](environment.yml)) is optional for the engine but gives the Python helpers everything they import.
 Without conda, see [docs/usage.md](docs/usage.md) section 1, option B.
+
+## Background: what a direct-DIA search does
+
+A plain-language, step-by-step description of what a **library-free (direct-DIA, FASTA-only) search** does,
+written as a starting point for building a faster implementation.
+
+It is based on two engines:
+
+- **DIA-NN**: closed source. Described here from its public papers, its README and its release notes.
+- **AlphaDIA**: open source (Apache-2.0). Described here from its code: the Python orchestrator
+  [`MannLabs/alphadia`](https://github.com/MannLabs/alphadia) and its Rust compute backend
+  [`MannLabs/alphadia-search-rs`](https://github.com/MannLabs/alphadia-search-rs), pinned to the commits read
+  on 2026-12-14 (see [docs/sources.md](docs/sources.md)).
+
+This is the **high-level** version. Every step names the AlphaDIA file or function that implements it, so each
+step can be expanded into a detailed spec later.
 
 ## How to read the claims
 

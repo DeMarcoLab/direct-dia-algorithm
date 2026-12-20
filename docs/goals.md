@@ -32,14 +32,18 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
   scout search of G3, where DIA-NN does the searching), converting its `.parquet` library and comparing reports are
   done by Python scripts in `tools/`, because they orchestrate
   another program and read a format that would need a large C++ dependency. The search itself (steps 1-13 of
-  [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.)
+  [pipeline.md](pipeline.md)) runs in the C++ binary. (Confirmed by Alex, 2026-12-14.) Converting AlphaPeptDeep's
+  released PyTorch weights into fastdia's `.fdmodel` (`tools/apd_weights.py`, once) is such a helper too; running the
+  model is not: it is in the binary (R7). (2026-12-20)
 
 ### Reuse and licensing
 
 - **R4. Keep what exists and works; write the slow parts fresh.** Candidate selection and scoring (the hotspots in
   [hotspots.md](hotspots.md)) are written from scratch for speed. (2026-12-14)
 - **R5. AlphaDIA (Apache-2.0) may be reused or ported, with attribution** in `NOTICE` and in the header of every
-  file that contains ported code. (2026-12-14)
+  file that contains ported code. (2026-12-14) The same holds for AlphaPeptDeep (Apache-2.0): `src/apd.cpp`
+  reimplements its model architectures and loads its released weights, attributed in its header and in `NOTICE`.
+  (2026-12-20)
 - **R6. DIA-NN: cite every idea, copy no closed code.** DIA-NN 2.x is closed; only methods from its papers and
   documentation are used from it. The one engine file DIA-NN ever published, `src/diann.cpp` of DIA-NN 1.7.12
   (vdemichev/DiaNN commit cff04086, 2020, removed in f2c8a78f), was licensed CC BY 4.0: ideas from it may be
@@ -50,12 +54,16 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
 ### Predicted library
 
 - **R7. No predictor of our own, no training.** Spectra, RT (and IM) come from a library predicted once by a
-  published **pre-trained** predictor and imported into fastdia. The user chooses it (`--predictor`): **DIA-NN's**
-  built-in predictor (default) or **AlphaPeptDeep** (MannLabs, Apache-2.0, its released models), which may suit
-  PTMs better. Only step 2 changes: steps 1, 3 and 4 run in fastdia for both (with AlphaPeptDeep, step 1 is
-  `fastdia digest`), and AlphaPeptDeep runs as a Python helper (R3) in its own pinned environment (R16).
-  (2026-12-14; AlphaPeptDeep added 2026-12-16, Alex: "provide a choice between DIA-NN and AlphaPeptDeep which may
-  be better for PTMs".)
+  published **pre-trained** predictor. The user chooses it (`--predictor`): **DIA-NN's** built-in predictor
+  (default; its library is imported into fastdia) or **AlphaPeptDeep** (MannLabs, Apache-2.0, its released models),
+  which may suit PTMs better. AlphaPeptDeep's models run **inside fastdia** (`fastdia predict-lib`, a C++
+  reimplementation of their inference with the released weights, no PyTorch), so a library can be made without
+  DIA-NN; results must match peptdeep to float rounding (`tools/apd_check.py`, run in CI). peptdeep itself remains
+  available as a Python helper (`--apd-backend python`, R3) in its own pinned environment (R16). Weights are never
+  changed: no fine-tuning, no training. (2026-12-14; AlphaPeptDeep added 2026-12-16, Alex: "provide a choice
+  between DIA-NN and AlphaPeptDeep which may be better for PTMs"; inference moved into fastdia 2026-12-20, Alex:
+  "go ahead with coding it and deploy the code. if it is much worse we will keep the option to use DIANN open
+  anyway".)
 - **R7a. Exception: the HeLa QC mode (`fastdia qc`) may use a scoring network trained by us.** Only for QC runs
   of a known digest (HeLa) on known instruments: a fixed panel library built from many earlier runs, and one
   frozen network, trained offline (`tools/qc/`, R3) on DIA-NN/Spectronaut results of those runs and shipped as a

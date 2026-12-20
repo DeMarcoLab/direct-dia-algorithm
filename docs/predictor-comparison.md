@@ -127,3 +127,22 @@ diann --lib apd.tsv                 --f HeLa_250pg_01.mzML --threads 4 --out out
 conda run -n fastdia-apd python feasibility/score_predictors.py out_diann/report.parquet out_apd/report.parquet \
     diann.parquet apd.tsv HeLa_250pg_01.mzML score
 ```
+
+## AlphaPeptDeep inside fastdia (2026-12-20)
+
+`fastdia predict-lib` runs AlphaPeptDeep's released MS2 and RT models in C++ (`src/apd.cpp`), so the PyTorch
+environment is no longer needed to make an AlphaPeptDeep library. Agreement with peptdeep 1.5.1
+(`tools/apd_check.py`, random peptides with carbamidomethyl C and oxidised M, charges 1-4): RT within 1.1e-6,
+b/y intensities within 2.3e-5 (scaled to the largest b/y ion), cosine 1.000000.
+
+Speed on the same synthetic FASTA (2,000 proteins, 179,078 target precursors), cloud VM with 4 cores (AVX-512):
+
+| | Targets | Notes |
+|---|---|---|
+| peptdeep, 4 worker processes (`tools/alphapeptdeep_library.py`) | 121 s (+ TSV import) | PyTorch CPU |
+| fastdia predict-lib, 4 threads | 97 s, digest and RT included | one step to `.fdlib` |
+
+About 1.3x faster than PyTorch and no table conversion; the decoys (shuffled FASTA) take as long again in both.
+At this rate the 3.5 M-precursor human UniProtKB library would take ~30 min for targets on 4 cores, against
+~18 min for DIA-NN's predictor; it scales with cores. ID counts with an AlphaPeptDeep library searched by fastdia
+are not measured yet (the DIA-NN search above found 3.3 % fewer precursors with it).
