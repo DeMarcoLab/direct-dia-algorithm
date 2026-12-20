@@ -49,7 +49,9 @@ double detectability(const std::string& pep) {
   s -= 0.15 * std::abs(static_cast<double>(n) - 13.0);
   s -= 1.0 * (mz2 < 400 || mz2 > 1000);
   s += 0.5 * std::clamp(kd, -2.0, 1.0);
-  return s;
+  // Rounded so that ties do not depend on the compiler (FMA contraction changes the last bits)
+  // and tools/diann_scout.py, which ports this function, picks the same peptides.
+  return std::round(s * 1e9) / 1e9;
 }
 
 std::vector<int64_t> scout_rows(const Library& lib, int top_n) {

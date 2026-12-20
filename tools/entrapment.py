@@ -23,6 +23,7 @@ import argparse
 import csv
 import os
 import random
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -61,6 +62,18 @@ def shuffle_tryptic(seq, rng):
     return "".join(out + seg)
 
 
+def entrap_header(name, k):
+    """UniProt-style header so DIA-NN reads accession and gene per entry: without it DIA-NN takes the
+    second word as the gene of every entrapment protein ('entrapment'), making them all one gene."""
+    first = name.split()[0] if name.split() else name
+    parts = first.split("|")
+    acc, entry = (parts[1], parts[2]) if len(parts) >= 3 and parts[0] in ("sp", "tr") else (first, first)
+    m = re.search(r"\bGN=(\S+)", name)
+    gene = m.group(1) if m else acc
+    p = f"{PREFIX}{k}_"
+    return f"tr|{p}{acc}|{p}{entry} entrapment (shuffled) OS=entrapment GN={p}{gene}"
+
+
 def make(a):
     prots = read_fasta(a.fasta)
     rng = random.Random(a.seed)
@@ -69,8 +82,7 @@ def make(a):
             f.write(f">{name}\n{seq}\n")
         for k in range(a.ratio):
             for name, seq in prots:
-                acc = name.split()[0]
-                f.write(f">{PREFIX}{k}_{acc} entrapment (shuffled)\n{shuffle_tryptic(seq, rng)}\n")
+                f.write(f">{entrap_header(name, k)}\n{shuffle_tryptic(seq, rng)}\n")
     print(f"wrote {a.out}: {len(prots)} proteins + {a.ratio * len(prots)} entrapment proteins (r = {a.ratio})")
 
 
@@ -99,7 +111,8 @@ def load_report(path):
         d = pd.read_parquet(path)
         if "Decoy" in d.columns:
             d = d[d["Decoy"] == 0]
-        return list(zip(d["Protein.Ids"].astype(str), d["Q.Value"].astype(float)))
+        qcol = "Scout.Q.Value" if "Scout.Q.Value" in d.columns else "Q.Value"  # tools/diann_scout.py result
+        return list(zip(d["Protein.Ids"].astype(str), d[qcol].astype(float)))
     with open(path, newline="") as f:
         rd = csv.DictReader(f, delimiter="\t")
         rows = []
@@ -108,8 +121,10 @@ def load_report(path):
                 if x.get("decoy", "0") == "1":
                     continue
                 rows.append((x["proteins"], float(x["qvalue"])))
-            else:  # DIA-NN tsv
-                rows.append((x["Protein.Ids"], float(x["Q.Value"])))
+            else:  # DIA-NN tsv (or tools/diann_scout.py result)
+                if x.get("Decoy", "0") in ("1", "1.0"):
+                    continue
+                rows.append((x["Protein.Ids"], float(x.get("Scout.Q.Value") or x["Q.Value"])))
         return rows
 
 

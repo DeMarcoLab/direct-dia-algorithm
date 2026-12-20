@@ -6,6 +6,7 @@ workflow makes: predicting a library from a FASTA (it copies the simulated 'true
 and converting a library to .parquet. Needs pandas + pyarrow.
 
   python3 tools/test_workflow.py build/fastdia
+  python3 tools/test_workflow.py build/fastdia --apd-python PATH   # also step 2 with real AlphaPeptDeep
 """
 import os
 import shutil
@@ -36,7 +37,21 @@ def fake_diann(argv):
     if "--fasta-search" in flags:  # predict: write <out-lib stem>.predicted.speclib
         out = args["--out-lib"]
         spec = out[: -len(".parquet")] + ".predicted.speclib"
-        shutil.copyfile(truth, spec)  # stands in for DIA-NN's binary format
+        if args.get("--fasta", "").endswith(".decoys.fasta"):  # --decoys predicted: a decoy-like library
+            t = pd.read_csv(truth, sep="\t")
+            t = t[~t["Modified.Sequence"].str.contains("(", regex=False)].copy()
+
+            def rev(s):  # pseudo-reverse: same composition, last residue kept
+                return s[-2::-1] + s[-1] if len(s) > 2 else s
+
+            t["Modified.Sequence"] = t["Modified.Sequence"].map(rev)
+            if "Stripped.Sequence" in t:
+                t["Stripped.Sequence"] = t["Stripped.Sequence"].map(rev)
+            t["Precursor.Id"] = t["Modified.Sequence"] + t["Precursor.Charge"].astype(str)
+            t["Product.Mz"] = t["Product.Mz"] + 7.31  # fragments that match nothing in the simulated run
+            t.to_csv(spec, sep="\t", index=False)
+        else:
+            shutil.copyfile(truth, spec)  # stands in for DIA-NN's binary format
         return 0
     if "--lib" in args and "--out-lib" in args:  # convert
         pd.read_csv(args["--lib"], sep="\t").to_parquet(args["--out-lib"])
@@ -50,7 +65,13 @@ def main():
     require("pyarrow", "the workflow test")
     if len(sys.argv) > 1 and sys.argv[1] == "--fake-diann":
         sys.exit(fake_diann(sys.argv[2:]))
-    fastdia = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/fastdia")
+    argv = sys.argv[1:]
+    apd = None
+    if "--apd-python" in argv:
+        i = argv.index("--apd-python")
+        apd = argv[i + 1]
+        del argv[i:i + 2]
+    fastdia = os.path.abspath(argv[0] if argv else "build/fastdia")
     d = tempfile.mkdtemp()
     fasta, mzml, lib = (os.path.join(d, f) for f in ("syn.fasta", "syn.mzML", "truth.tsv"))
     subprocess.check_call([fastdia, "simulate", "--proteins", "300", "--out-mzml", mzml, "--out-fasta", fasta,
@@ -98,7 +119,35 @@ def main():
     # 6. an unknown label fails with a hint
     p = subprocess.run(reuse[:3] + ["nope"] + reuse[4:], env=libs2, capture_output=True, text=True)
     assert p.returncode != 0 and "--list" in p.stderr, p.stderr
+    if apd:
+        test_alphapeptdeep(fastdia, apd, fasta, mzml, d, env)
     print(f"workflow test passed ({n} precursors at 1% FDR with the imported library)")
+
+
+def test_alphapeptdeep(fastdia, apd, fasta, mzml, d, env):
+    """7. --predictor alphapeptdeep: fastdia digests, AlphaPeptDeep predicts, fastdia imports and searches.
+    The synthetic run was made with the stand-in predictor, so only the plumbing is checked, not IDs."""
+    env = dict(env, FASTDIA_LIB_DIR=os.path.join(d, "libs-apd"), FAKE_DIANN_LIBRARY="/nonexistent")
+    run = [sys.executable, os.path.join(HERE, "fastdia_run.py"), "--fasta", fasta, "--run", mzml, "--fastdia", fastdia,
+           "--yes", "--predictor", "alphapeptdeep", "--apd-python", apd, "--threads", "2"]
+    subprocess.check_call(run + ["--generate", "--label", "apd", "--out", os.path.join(d, "r5.tsv")], env=env)
+    libs = os.listdir(env["FASTDIA_LIB_DIR"])
+    fd = [f for f in libs if f.endswith(".fdlib")]
+    assert len(fd) == 1 and not any(f.endswith(".precursors.tsv") for f in libs), libs
+    info = subprocess.run([fastdia, "lib-info", os.path.join(env["FASTDIA_LIB_DIR"], fd[0])], capture_output=True,
+                          text=True, check=True).stdout
+    assert "predictor=AlphaPeptDeep" in info.replace(": ", "="), info
+    digest = os.path.join(d, "digest.tsv")
+    subprocess.check_call([fastdia, "digest", "--fasta", fasta, "--out", digest])
+    n_digest = sum(1 for _ in open(digest)) - 1
+    n_lib = int(info.split("n_targets=")[1].split()[0])
+    assert n_lib == n_digest, (n_lib, n_digest)  # every digested precursor got a prediction
+    # the AlphaPeptDeep library is found again by its own key; the DIA-NN one is not mixed up with it
+    p = subprocess.run(run + ["--out", os.path.join(d, "r6.tsv")], env=env, capture_output=True, text=True)
+    assert p.returncode == 0 and "--generate" not in p.stderr, p.stderr
+    p = subprocess.run(run[:-6] + ["--out", os.path.join(d, "r7.tsv")], env=env, capture_output=True, text=True)
+    assert p.returncode != 0 and "No DIA-NN-predicted library" in p.stderr, p.stderr
+    print(f"AlphaPeptDeep workflow ok ({n_lib} precursors predicted and imported)")
 
 
 if __name__ == "__main__":

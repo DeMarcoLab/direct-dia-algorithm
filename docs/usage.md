@@ -24,7 +24,14 @@ silicon, macOS 11 or newer) and Windows.
    python tools/check_env.py                # lists what is installed and what is missing
    ```
 
-3. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
+3. Optional, to predict libraries with AlphaPeptDeep instead of DIA-NN (section 4): a second environment,
+   because AlphaPeptDeep needs older numpy and pandas than the main one.
+
+   ```bash
+   conda env create -f environment-alphapeptdeep.yml   # env "fastdia-apd", ~1.5 GB with CPU PyTorch, once
+   ```
+
+4. Optional, for Thermo `.raw` conversion on Linux or Intel macOS (adds ThermoRawFileParser and mono):
 
    ```bash
    conda env update -n fastdia -f environment-raw.yml
@@ -126,10 +133,13 @@ or `conda env update -n fastdia -f environment-raw.yml` on Linux and Intel macOS
 fastdia needs:
 
 ```bash
-ThermoRawFileParser -i=run1.raw -o=mzml/ -f=1          # one file
-ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=1       # a whole folder
+ThermoRawFileParser -i=run1.raw -o=mzml/ -f=2          # one file
+ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=2       # a whole folder
 ```
 
+Use **`-f=2` (indexed mzML)**, not `-f=1` (plain mzML): DIA-NN skips mzML without an index ("No index list offset
+found") and still finishes without an error. fastdia reads both. A plain mzML can be fixed afterwards with
+`python3 tools/mzml_index.py plain.mzML indexed.mzML`, and `tools/diann_scout.py` does that by itself.
 Don't use `-g` (gzip) or `-p` (no peak picking).
 
 **Option B: msconvert** (ProteoWizard; Windows, or its Docker image on Linux/macOS):
@@ -150,8 +160,16 @@ A UniProt FASTA works as is. Contaminants can be appended to the same file.
 ## 4. The predicted library (once per FASTA and settings)
 
 fastdia does not predict spectra and retention times itself, and **nothing has to be trained**: it searches a
-library predicted once by DIA-NN's built-in, pre-trained deep-learning predictor. The library depends only on the
-FASTA and the digest settings, so it is made once and reused for every run and every experiment with that FASTA.
+library predicted once by a pre-trained deep-learning predictor. You choose which one with `--predictor`:
+
+| `--predictor` | What runs | Needs |
+|---|---|---|
+| `diann` (default) | DIA-NN digests the FASTA and predicts (`diann --fasta-search --predictor --gen-spec-lib`) | the DIA-NN binary (`--diann`) |
+| `alphapeptdeep` | `fastdia digest` writes fastdia's own precursors, AlphaPeptDeep's released models predict RT and b/y fragment intensities (`tools/alphapeptdeep_library.py`) | the `fastdia-apd` environment (section 1, step 3) |
+
+Both libraries go through the same import (decoys, top fragments) and the same search. The library depends only on
+the FASTA, the digest settings and the predictor, so it is made once and reused for every run and every
+experiment with that FASTA.
 
 `tools/fastdia_run.py` handles this for you:
 
@@ -173,12 +191,65 @@ python3 tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --run mzml
    decoys added, loads in seconds). The next run finds the `.fdlib` and starts searching immediately.
 4. Then it runs `fastdia search --lib <library>.fdlib ...`.
 
-Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`) or `--library FILE`, else
-it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
+Without a terminal (scripts, clusters), it never asks: pass `--generate` (with `--diann`, or with
+`--predictor alphapeptdeep`) or `--library FILE`, else it stops with a message. `python3 tools/diann_library.py --fasta human.fasta --diann ... --generate` prepares the
 library without searching.
 
 Converting `.parquet` needs pandas and pyarrow (in the conda environment, section 1). DIA-NN is only needed to generate a library or to convert a
-`.speclib`; a `.tsv` or `.parquet` library can be imported without it.
+`.speclib`; a `.tsv` or `.parquet` library can be imported without it (but see decoys below).
+
+### Decoys: predicted by DIA-NN (default) or mutated
+
+By default (`--decoys predicted`) the wrapper also writes a shuffled copy of the FASTA (residues shuffled inside
+each tryptic segment, K/R kept at the end, accessions prefixed `DECOY_`) and has DIA-NN predict it with the same
+settings. fastdia imports that as the decoy set (`fastdia import-lib --lib targets.tsv --decoy-lib decoys.tsv`):
+each decoy is paired with a target of the same composition and charge and counts under that target's proteins.
+The result is `<fasta name>.<key>.pdecoy.fdlib`; the decoy table is kept as `<key>.decoys.tsv`.
+
+Why: fastdia's own decoys (`--decoys mutated`: two residues of each target mutated, the target's predicted
+intensities and RT kept) are easier to reject than real false peptides. In an entrapment test on a HeLa run they
+gave a real FDR of 2.0 % (precursors) and 3.2 % (genes) at a reported 1 %; DIA-NN-predicted decoys gave 1.3 % and
+1.1 %, with 14 % fewer precursors ([fastdia-id-gap.md](fastdia-id-gap.md)). Cost: DIA-NN predicts twice as many
+peptides once per FASTA + settings (about +20 min for Swiss-Prot on 4 cores), and the import takes twice as long.
+Searches are not slower. `--decoys predicted` needs `--fasta` and `--diann`; with a ready `.fdlib` the decoys inside
+it are used (`fastdia lib-info` shows which).
+
+### Predicting with AlphaPeptDeep
+
+```bash
+conda activate fastdia
+python tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --predictor alphapeptdeep --generate \
+    --apd-python "$(conda run -n fastdia-apd python -c 'import sys; print(sys.executable)')" \
+    --apd-instrument Exploris480 --apd-nce 28 --threads 16 --label HeLa-APD --out report.tsv
+```
+
+- `--apd-python`: the python of the `fastdia-apd` environment (or set `FASTDIA_APD_PYTHON` once). Without it the
+  workflow uses `conda run -n fastdia-apd python`.
+- `--apd-instrument` and `--apd-nce`: the MS2 model is conditioned on instrument type and collision energy. Use the
+  values of your method (Thermo writes the collision energy into the mzML: `collision energy` under each
+  spectrum's precursor). Instruments AlphaPeptDeep knows: Lumos, QE, Exploris480 (= QE model), Astral, Eclipse,
+  timsTOF, SciexTOF, ThermoTOF. Defaults: Lumos, 30.
+- `--apd-device`: `cpu` (default), `gpu` (CUDA) or `mps` (Apple silicon GPU). On CPU the workflow runs
+  `--threads` worker processes (AlphaPeptDeep's multiprocessing), about 1.5x faster than one process. On CPU it is several times slower
+  than DIA-NN's predictor (see `docs/predictor-comparison.md`); this is a one-off per FASTA and settings.
+- The pretrained models (~30 MB) are downloaded once from the AlphaPeptDeep GitHub release into `~/peptdeep`.
+- The AlphaPeptDeep library is stored next to the DIA-NN one under its own key (the predictor, instrument and NCE
+  are part of the key), so both can be kept and compared; `--list` shows which predictor made each library and
+  `fastdia lib-info` stores it as `predictor=`.
+
+By hand, the three steps are:
+
+```bash
+build/fastdia digest --fasta human.fasta --out human.precursors.tsv          # step 1 (digest options as for search)
+conda run -n fastdia-apd python tools/alphapeptdeep_library.py \
+    --precursors human.precursors.tsv --out human.apd.tsv --instrument Exploris480 --nce 28   # step 2
+build/fastdia import-lib --lib human.apd.tsv --out-lib human.apd.fdlib --predictor "AlphaPeptDeep"  # steps 3-4
+```
+
+**PTMs.** AlphaPeptDeep predicts any modification it has in its UniMod table (phospho, acetyl, GlyGly, ...) and the
+predictor script accepts them in `Modified.Sequence` (`PEPT(UniMod:21)IDEK`). fastdia itself still digests and
+imports only carbamidomethyl C and oxidised M, so other PTMs need engine work (digest variants, import, decoys,
+site localisation) before they can be searched.
 
 ### Reuse a ready library: steps 1-4 skipped
 
@@ -247,6 +318,19 @@ precursors at 1 % FDR.
 | `--min-mz X`, `--max-mz X` | 400, 1200 | precursor m/z; set to your DIA isolation range |
 | `--var-mods N` | 1 | max oxidised Met per peptide (0 = no variable mods) |
 | `--top-fragments N` | 12 | fragments per precursor |
+| `--second-pass` | off | refit RT and mass on all IDs and search again (~7% more IDs, ~1.7x the time) |
+| `--no-deconvolve` | on | local deconvolution of overlapping precursors |
+| `--no-protein-evidence` | on | second classification with evidence from other precursors of the same protein (+6% at a real 1% FDR) |
+| `--no-stage2` | on | final boosted-tree rescoring of the peaks kept to q 0.5 |
+| `--no-protein-expectation` | on | intensity expected from the protein's confident peptides |
+| `--no-matched-filter` | on | MS1+MS2 matched filter against the predicted spectrum |
+| `--no-ladder` | on | b/y ladder continuity |
+| `--no-ratio-dev` | on | MS2/MS1 ratio against the ratio expected for the peptide |
+| `--no-detection-features` | on | one-scan-peak scores (AlphaDIA ideas) |
+| `--no-ext-features` | on | DIA-NN 1.7.12-style extended scores in stage 2 |
+
+The `--no-...` options turn off parts of the scoring that are on by default; what each adds is in
+[scores.md](scores.md). Environment variables starting with `FASTDIA_` are for experiments only.
 
 Fixed modification: carbamidomethyl C. `fastdia help` prints the same list.
 
@@ -273,7 +357,22 @@ proteins the scout found and how big the expanded search was.
 
 `run`, `modified_sequence` (DIA-NN style, e.g. `M(UniMod:35)`), `stripped_sequence`, `charge`, `precursor_id`
 (modified sequence + charge, same as DIA-NN's `Precursor.Id`), `mz`, `decoy`, `proteins`, `rt_pred_norm`,
-`rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas).
+`rt_obs` (minutes), `score`, `qvalue`, `quantity` (sum of the 3 largest fragment areas), `protein_group`,
+`pg_qvalue`, `genes`, `gg_qvalue`.
+
+**Protein and gene lists.** `qvalue` controls precursors only. A protein or gene list made from all precursors at
+1 % is not controlled (on the HeLa entrapment test it was at 5.7 %, see [fastdia-id-gap.md](fastdia-id-gap.md)).
+Filter on both, as with DIA-NN's `PG.Q.Value`/`GG.Q.Value`: `qvalue <= 0.01` and `pg_qvalue <= 0.01` for protein
+groups, `qvalue <= 0.01` and `gg_qvalue <= 0.01` for genes. The log prints both counts.
+
+- `protein_group`: the library proteins of the precursor, `;`-separated (like DIA-NN's `Protein.Ids`, no parsimony).
+- `genes`: their gene names. They come from the FASTA's `GN=` fields (digesting a FASTA, or `--lib ... --fasta FILE`)
+  or from a DIA-NN library's `Genes` column; a protein without a known gene counts under its accession.
+- `pg_qvalue`, `gg_qvalue`: picked target-decoy q-values (Savitski et al. 2015): each group is scored by its best
+  precursor, only the better of the group's target and decoy is kept, and q = decoys / targets above the score.
+
+Libraries saved before this (`.fdlib` version 2) still load; they have no gene names, so pass `--fasta` with `--lib`
+or re-import them to get gene groups.
 
 ## 6. Compare with DIA-NN
 
@@ -337,10 +436,96 @@ build/fastdia simulate --proteins 500 --out-mzml syn.mzML --out-fasta syn.fasta 
 The synthetic data come from a random proteome and fastdia's stand-in predictor, so they test the program, not its
 real-world sensitivity.
 
+## 9. Scout-then-expand with DIA-NN only (no fastdia)
+
+`tools/diann_scout.py` runs the same scout-then-expand idea with **DIA-NN as the search engine**: two ordinary
+DIA-NN runs, no fastdia binary. It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested with
+DIA-NN 2.7.0 Academia on Linux) and, for `.parquet` reports, pandas + pyarrow from `environment.yml`. DIA-NN has
+no macOS build: on a Mac, run it on a Linux or Windows machine (or a Linux container).
+
+```bash
+python3 tools/diann_scout.py --diann /path/to/diann --fasta human.fasta \
+    --run run1.raw --run run2.raw --scout-top 3 --threads 16 --out-dir scout_out --compare-full
+```
+
+What it does:
+
+1. **Digest and rank** (Python, seconds): the FASTA is digested with the same rules as DIA-NN gets
+   (`K*,R*,!*P`, settings from section 4) and every protein's proteotypic peptides are ranked with the same
+   detectability rules as `fastdia --scout-top N`. A unit test in each language checks that both pick the same
+   peptides. The unit is the **gene** by default (`--scout-by gene`: UniProt `GN=`, so isoforms and TrEMBL fragments
+   of one gene share their top N, which is how DIA-NN counts proteotypic peptides); `--scout-by protein` takes the top
+   N per FASTA entry, as fastdia does. With a FASTA that includes TrEMBL, per entry is a bad choice: in a test with
+   the 264k-entry human UniProtKB FASTA it put 17 % of all peptides into the scout, mostly from fragments, and
+   DIA-NN's mass-accuracy optimisation on that scout failed (1.8 ppm chosen instead of 5, 117 IDs). `--scores file.tsv` (peptide, score) replaces the rules with any ranking, for example a model trained on
+   your own past runs (see the [feasibility test](../feasibility/README.md)).
+2. **Stage 1, scout**: DIA-NN predicts a library for the top N peptides per gene (`stage1/scout_peptides.txt`)
+   and searches all runs with it, with `--qvalue` = `--scout-q` (default 0.05) and `--report-decoys`. Prediction and
+   search are separate DIA-NN calls, as DIA-NN 2.x requires.
+3. **Gate**: a protein is "seen" when any of its proteotypic precursors passes `--scout-q` in any run, **target or
+   decoy** (goals R10, R11). The tool stops if the report has no decoys or their protein IDs do not match the FASTA,
+   because then the gate would not be symmetric.
+4. **Stage 2, expand**: DIA-NN predicts and searches every peptide of the seen genes (`stage2/expand_peptides.txt`) at `--fdr`
+   (default 0.01). By default it reuses the MS2/MS1 mass accuracies and scan window that DIA-NN reported at the end of
+   stage 1 (`--mass-acc`, `--mass-acc-ms1`, `--window`), so it skips that optimisation;
+   `--no-reuse-calibration` turns this off.
+5. **Result: `<out-dir>/report.parquet`**, DIA-NN's stage-2 report plus a `Scout.Q.Value` column: for precursors of
+   scout peptides the larger of their stage-1 and stage-2 q-values, for the others stage 2's. **Filter precursors on
+   `Scout.Q.Value`**, not `Q.Value`: stage 2 searches the scout peptides again among mostly present proteins and in
+   an entrapment test promoted false scout hits (see [diann-scout-results.md](diann-scout-results.md)).
+   `tools/entrapment.py evaluate` uses the column when it is there.
+6. `--compare-full` also runs the normal full search with the same settings and reports time and IDs of both.
+
+How DIA-NN is limited to a peptide subset (`--via`):
+
+| `--via` | How | When |
+|---|---|---|
+| `fasta-filter` (default) | DIA-NN's own `--fasta-filter peptides.txt`: DIA-NN digests the **full** FASTA and keeps only the listed peptides. Protein annotation, proteotypicity, decoys and protein inference are exactly DIA-NN's, as in a normal library-free run. DIA-NN predicts spectra only for the kept peptides, in each stage. | First choice: closest to a normal DIA-NN run, no library editing. |
+| `library` | The full predicted library (made once per FASTA + settings in `~/.fastdia/libraries`, section 4; `--generate` to make it, `--library FILE` to use one) is filtered to the subset, keeping column types and fragment order as the DIA-NN README requires, and given with `--lib`. | Same FASTA searched again and again: no prediction per stage. |
+
+A FASTA made of the peptides themselves is deliberately not used: DIA-NN would treat every entry as a protein, which
+changes protein annotation, proteotypicity and protein-level FDR, and digesting joined peptides creates
+false junction peptides.
+
+Plain (non-indexed) mzML files are silently skipped by DIA-NN ("No index list offset found"). The tool checks every
+`.mzML` run and, if needed, writes an indexed copy to `<out-dir>/mzml_indexed/` (same file name) and searches that.
+`python3 tools/mzml_index.py plain.mzML indexed.mzML` does the same on its own, and `--check` only reports.
+
+Other options: `--expand-extra "--reanalyse"` (MBR, stage 2 and the full search only), `--diann-extra "..."` (every
+search), `--dry-run` (write the scout list and print the stage-1 command, run nothing), and the digest options of
+section 4.
+
+Output in `--out-dir`: `stage1/`, `stage2/` (peptide lists, filtered libraries with `--via library`, DIA-NN
+report and log), `full/` with `--compare-full`, `summary.md` and `summary.tsv` (search-space sizes, proteins seen by
+target and only by decoy, time per stage, IDs, speed-up).
+
+With an entrapment FASTA, `summary.md` gives the entrapment share of what stage 2 searched: use it as `--ratio`,
+because the gate keeps only a few entrapment proteins, so r = 1 would understate the error. (A finer split, scout
+peptides with r of the scout and new peptides with r of the rest, is in the results page.)
+
+**FDR: not trusted yet.** Stage 2 searches a subset chosen from the same data, so its q-values can be optimistic
+(proposal, risks 1 to 4: subset-search inflation, data used twice, protein-level FDR). Run the entrapment check of
+section 7 on it before using the results (goals R12):
+
+```bash
+python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta
+python3 tools/diann_scout.py --diann /path/to/diann --fasta human_entrap.fasta --run run1.raw --scout-top 3 \
+    --out-dir entrap_scout --compare-full
+python3 tools/entrapment.py evaluate --report entrap_scout/report.parquet --ratio R   # R from summary.md
+python3 tools/entrapment.py evaluate --report entrap_scout/full/report.parquet     # the normal search, for reference
+```
+
+Tests: `python3 tools/diann_scout.py --self-test` drives a fake DIA-NN through both `--via` modes (symmetric gate,
+expand set, calibration reuse, library filtering, gene grouping) and runs in CI. Checked on a real DIA-NN 2.7.0:
+`--fasta-filter` keeps exactly the listed peptides, decoy rows carry `Protein.Ids` (so the symmetric gate works),
+and the log lines `Optimised mass accuracy`, `Recommended MS1 mass accuracy setting` and `Scan window radius set to`
+are read for stage 2. Results so far: [docs/diann-scout-results.md](diann-scout-results.md).
+
 ## Current limitations
 
 - Predictions come from DIA-NN's library; fastdia's own `--fasta` mode uses a rule-based stand-in and is for
   testing only. The import is tested with simulated data and a fake DIA-NN (`tools/test_workflow.py`), not yet with
   a real DIA-NN binary: the first real run should check the import log (columns used, precursors skipped).
-- No MS1 scoring, no MBR, no protein inference or protein FDR, no cross-run normalisation yet.
+- No MBR and no cross-run normalisation yet. Protein inference is the simple shared-protein grouping of the picked
+  protein FDR (docs/usage.md, report columns).
 - Input: centroided mzML only (no Thermo .raw, Bruker .d, Sciex .wiff); the whole mzML is read into memory.
