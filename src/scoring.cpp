@@ -17,7 +17,7 @@ const char* feature_name(int f) {
       "ms1_corr02", "ms1_apex_lag", "frag_apex_lag", "sharpness", "fwhm",
       "apex_surprise", "apex_surprise_w", "x_corr_delta", "x_matched_delta", "x_angle_delta",
       "x_surprise_delta", "x_rank", "dec_neigh", "dec_share", "dec_cos", "dec_resid", "prot_evidence",
-      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev", "width_sigma", "width_spread", "width_dev", "ref_corr", "capped_angle"};
+      "det_faint_hits", "det_faint_miss", "claim_rarity", "scan_log_cands", "win_share", "win_share_rank", "win_share_z", "prot_abund_dev", "prot_graded", "mf_ms2", "mf_ms1", "mf_total", "mf_coherence", "mf_ratio", "ladder_pairs", "ladder_frac", "ladder_run", "ratio_dev", "ratio_abs_dev", "width_sigma", "width_spread", "width_dev", "ref_corr", "capped_angle", "tight_corr1", "tight_corr2", "tight_frac", "ms1_tight1", "ms1_tight2"};
   return (f >= 0 && f < kNumFeatures) ? names[f] : "?";
 }
 
@@ -31,6 +31,7 @@ bool is_classifier_feature(int f) {
   // optional score groups (docs/scores.md) are classifier inputs only when switched on
   const FeatureSwitches& s = g_switches;
   if ((f == kRefCorr || f == kCappedAngle) && !s.s1_ref) return false;
+  if (f >= kTightCorr1 && f <= kMs1Tight2 && !s.tight) return false;
   if (f >= kWidthSigma && f <= kWidthDev && !s.width) return false;
   if ((f == kRatioDev || f == kRatioAbsDev) && !s.ratio_dev) return false;
   if ((f == kProtAbundDev || f == kProtGraded) && !s.protein_expectation) return false;
@@ -269,7 +270,8 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
 
 #pragma omp parallel
   {
-    std::vector<float> xic, macc, total(W), m0(W), m1(W), m2(W), a0(W);
+    std::vector<float> xic, macc, total(W), m0(W), m1(W), m2(W), a0(W), tx(W);
+    const bool tight = g_switches.tight;
     std::vector<double> area;
     std::vector<float> flank(W + 2 * std::max(0, p.flank));
 #pragma omp for schedule(dynamic, 256)
@@ -362,6 +364,24 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
         }
         const double cc = (cnl > 0 && cno > 0) ? std::min(1.0, cdot / std::sqrt(cnl * cno)) : 0.0;
         feat[kCappedAngle] = static_cast<float>(1.0 - 2.0 * std::acos(cc) / 3.14159265358979);
+      }
+      if (tight) {  // experiment FASTDIA_TIGHT: only extracted when switched on (costs time)
+        const int n6 = std::min(F, 6);
+        double r1 = 0, r2 = 0, a_full = 0, a_tight = 0;
+        for (int f = 0; f < n6; ++f) {
+          const double mzc = q.frag_mz[fs + f] * (1.0 + off);
+          for (int pass = 0; pass < 2; ++pass) {
+            const double tt = tol * (pass ? 0.2 : 0.45);
+            std::fill(tx.begin(), tx.end(), 0.f);
+            run.xic(q.window[i], mzc * (1 - tt), mzc * (1 + tt), c0, c0 + W, tx.data());
+            const double r = pearson(tx.data(), total.data(), W);
+            (pass ? r2 : r1) += r;
+            if (pass) for (int t = 0; t < W; ++t) { a_tight += tx[t]; a_full += X(f)[t]; }
+          }
+        }
+        feat[kTightCorr1] = static_cast<float>(n6 ? r1 / n6 : 0.0);
+        feat[kTightCorr2] = static_cast<float>(n6 ? r2 / n6 : 0.0);
+        feat[kTightFrac] = static_cast<float>(a_full > 0 ? a_tight / a_full : 0.0);
       }
       double tot_area = 0;
       for (int t = 0; t < W; ++t) tot_area += total[t];
@@ -456,6 +476,14 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
           const double expect = mz0 * z * 0.000555;
           const double obs = m1[tt] / top;
           feat[kMs1IsoDev] = static_cast<float>(std::min(5.0, std::abs(std::log((obs + 1e-3) / expect))));
+        }
+        if (tight) {
+          for (int pass = 0; pass < 2; ++pass) {
+            const double tt = tol1 * (pass ? 0.2 : 0.45);
+            std::fill(tx.begin(), tx.end(), 0.f);
+            ms1->xic(0, mzc * (1 - tt), mzc * (1 + tt), c0, c0 + W, tx.data());
+            feat[pass ? kMs1Tight2 : kMs1Tight1] = static_cast<float>(pearson(tx.data(), total.data(), W));
+          }
         }
         feat[kMs1Corr01] = static_cast<float>(pearson(m0.data(), m1.data(), W));
         feat[kMs1RefCorr] = static_cast<float>(pearson(m0.data(), total.data(), W));

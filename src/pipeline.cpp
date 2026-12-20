@@ -297,8 +297,32 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   std::vector<int> fs;
   for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
   std::vector<int64_t> rows, rcand;  // precursor and candidate of each stage-2 row
-  for (int64_t i = 0; i < lib.size(); ++i)
-    if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) { rows.push_back(i); rcand.push_back(f.best[i]); }
+  // Experiment FASTDIA_ST2_TOP=N (Alex, 2026-12-19, run B): each kept precursor brings its N best
+  // stage-1 candidates, all get the extended scores, the trees train on the stage-1 winners only and
+  // then pick each precursor's peak (DIA-NN 1.7.12 scores every peak with its full score set).
+  int top_n = 1;
+  if (const char* e = std::getenv("FASTDIA_ST2_TOP")) top_n = std::max(1, std::atoi(e));
+  if (top_n > 1) {
+    std::vector<std::vector<int64_t>> cand_of(lib.size());
+    for (int64_t k = 0; k < s.n; ++k) {
+      const int64_t i = c.query[k];
+      if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) cand_of[i].push_back(k);
+    }
+    for (int64_t i = 0; i < lib.size(); ++i) {
+      auto& v = cand_of[i];
+      if (v.empty()) continue;
+      std::stable_sort(v.begin(), v.end(), [&](int64_t a, int64_t b) {
+        if ((a == f.best[i]) != (b == f.best[i])) return a == f.best[i];
+        return f.cand_score[a] > f.cand_score[b];
+      });
+      for (size_t z = 0; z < v.size() && z < static_cast<size_t>(top_n); ++z) { rows.push_back(i); rcand.push_back(v[z]); }
+    }
+  } else {
+    for (int64_t i = 0; i < lib.size(); ++i)
+      if (f.best[i] >= 0 && f.qvalue[i] <= st2_q) { rows.push_back(i); rcand.push_back(f.best[i]); }
+  }
+  std::vector<uint8_t> train(rows.size());
+  for (size_t k = 0; k < rows.size(); ++k) train[k] = rcand[k] == f.best[rows[k]];
   std::vector<float> E;
   std::vector<int> ecols;  // extended features used: the scalar ones (FASTDIA_EXT=1: all)
   if (ext) {
@@ -329,22 +353,31 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
     X[k * D + NF] = f.cand_score[ck];
     for (int a = 0; a < NE; ++a) X[k * D + NF + 1 + a] = E[k * NE + a];
     y[k] = !lib.decoy[i];
-    npos += y[k];
+    npos += y[k] && train[k];
     const int64_t key = lib.pair[i] >= 0 ? std::min(i, lib.pair[i]) : i;
     fold[k] = static_cast<int>((static_cast<uint64_t>(key) * 0x9E3779B97F4A7C15ull >> 33) % 5);
   }
   if (npos < 200 || static_cast<int64_t>(rows.size()) - npos < 50) return;
   const auto tg = std::chrono::steady_clock::now();
-  const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{});
+  const auto pred = gbt_cross_predict(X, y, fold, static_cast<int64_t>(rows.size()), D, 5, GbtParams{},
+                                      top_n > 1 ? &train : nullptr);
   if (std::getenv("FASTDIA_TIMING"))
     std::fprintf(stderr, "  stage 2 trees %.1f s (%zu rows x %d)\n", seconds_since(tg), rows.size(), D);
+  if (top_n > 1) {  // each precursor's peak = its candidate with the highest stage-2 score
+    std::vector<double> bestp(lib.size(), -std::numeric_limits<double>::infinity());
+    int64_t moved = 0;
+    for (size_t k = 0; k < rows.size(); ++k)
+      if (pred[k] > bestp[rows[k]]) { bestp[rows[k]] = pred[k]; f.best[rows[k]] = rcand[k]; }
+    for (size_t k = 0; k < rows.size(); ++k) moved += !train[k] && rcand[k] == f.best[rows[k]];
+    if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  stage 2 top-%d: %lld precursors changed peak\n", top_n, (long long)moved);
+  }
   float lo = std::numeric_limits<float>::infinity(), hi = -lo;
   for (size_t k = 0; k < rows.size(); ++k) lo = std::min(lo, static_cast<float>(pred[k]));
   for (int64_t i = 0; i < lib.size(); ++i) if (f.best[i] >= 0) hi = std::max(hi, f.cand_score[f.best[i]]);
   for (size_t k = 0; k < rows.size(); ++k)  // shift above every stage-1 score
-    f.cand_score[rcand[k]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
+    if (rcand[k] == f.best[rows[k]]) f.cand_score[rcand[k]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
   requalify(lib, f);
-  if (env_flag("FASTDIA_CASCADE")) stage2_cascade(lib, rows, rcand, X, y, fold, D, hi, f);
+  if (env_flag("FASTDIA_CASCADE") && top_n == 1) stage2_cascade(lib, rows, rcand, X, y, fold, D, hi, f);
 }
 
 }  // namespace
@@ -366,6 +399,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   env_bool("FASTDIA_RATIO_DEV", fsw.ratio_dev);
   env_bool("FASTDIA_WIDTH", fsw.width);
   env_bool("FASTDIA_S1_REF", fsw.s1_ref);
+  env_bool("FASTDIA_TIGHT", fsw.tight);
   set_feature_switches(fsw);
   SelectionParams sp = p.selection;
   if (const char* e = std::getenv("FASTDIA_N_CAND")) sp.n_candidates = std::atoi(e);

@@ -98,6 +98,14 @@ enum Feature : int {
                      // correlated with the rest), instead of vs the summed trace
   kCappedAngle,      // spectral angle after capping each fragment's area at 3x the area expected from
                      // the median observed / library ratio (interference cannot inflate one channel)
+  // --- tight-tolerance co-elution (DIA-NN 1.7.12 pTightCorrOne/Two, pMs1TightOne/Two, src/diann.cpp
+  //     commit cff04086, CC BY 4.0; experiment FASTDIA_TIGHT=1): traces re-extracted at 0.45x and 0.2x
+  //     the ppm tolerance; a peak that co-elutes only in the wide window is interference ---
+  kTightCorr1,       // mean r of the top-6 fragment traces at 0.45x tolerance vs the summed (full) trace
+  kTightCorr2,       // same at 0.2x
+  kTightFrac,        // share of the top-6 fragment area that stays inside the 0.2x window
+  kMs1Tight1,        // r of the MS1 M0 trace at 0.45x tolerance vs the summed fragment trace
+  kMs1Tight2,        // same at 0.2x
   kNumFeatures
 };
 
@@ -115,6 +123,7 @@ struct FeatureSwitches {
   bool ratio_dev = true;            // kRatioDev, kRatioAbsDev
   bool width = false;               // kWidth* (experiment, FASTDIA_WIDTH)
   bool s1_ref = false;              // kRefCorr, kCappedAngle (experiment, FASTDIA_S1_REF)
+  bool tight = false;               // kTightCorr*, kTightFrac, kMs1Tight* (experiment, FASTDIA_TIGHT)
 };
 void set_feature_switches(const FeatureSwitches& s);
 const FeatureSwitches& feature_switches();
