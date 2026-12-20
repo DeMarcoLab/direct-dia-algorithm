@@ -136,6 +136,50 @@ calls an ID. L2 gets the benefit with extraction as a fixed front end.
 3. Separate QC tool first (recommended), or amend R7 now?
 4. ~~GPU?~~ Answered: A6000 workstation or Slurm cluster.
 
+## 9. First pilot: 3 HeLa runs, leave-one-out (2026-12-20)
+
+Alex approved a first try on the three HeLa 250 pg runs (Exploris 480, FAIMS, 25 min) to measure speed on real
+files and test the plumbing. **Two training runs are far too few to judge the accuracy of a pretrained model**;
+the numbers below are a plumbing and speed check.
+
+Setup: library = human Swiss-Prot + Arabidopsis (entrapment), predicted by DIA-NN 2.7 with predicted decoys
+(4.1 M precursors). Labels = DIA-NN 2.7 (same library, 3 runs) ∩ Spectronaut (Alex's batch report). Per fold: panel =
+precursors DIA-NN reported in either training run (~21-22k), observed RT scaled per run; plus as many
+Arabidopsis-only precursors (predicted RT) for entrapment; model trained on the 2 runs (48 features, 64-32 MLP,
+20 epochs), tested on the third. 4 threads, cloud VM.
+
+| Test run | 01 | 02 | 03 |
+|---|---|---|---|
+| DIA-NN, full library | 19,905 | 18,634 | 17,216 |
+| DIA-NN IDs that are in the panel | 17,354 | 17,029 | 16,157 |
+| fastdia `search`, full library (human) | 16,869 (200 s) | 15,939 (199 s) | 14,526 (190 s) |
+| `fastdia qc`, per-run classifiers on the panel | 18,563 (26 s) | 18,522 (28 s) | 17,966 (28 s) |
+| **`fastdia qc`, frozen model** (human) | **17,737 (7.9 s)** | **17,441 (8.1 s)** | **16,902 (8.0 s)** |
+| Frozen: entrapment FDP at 1 % (precursors) | 0.53 % | 0.50 % | 0.52 % |
+| Frozen: shared with DIA-NN | 16,375 | 15,894 | 15,112 |
+
+Timing of the frozen run: read + index 0.2-0.3 s, **calibration 6.4-6.6 s**, selection + scoring 0.9 s, frozen
+classification ~0.3 s. The per-run classifiers take 18-21 s on the same panel; the frozen model removes that.
+Calibration is now ~80 % of the time.
+
+What this shows and does not show:
+
+- Speed: a full HeLa run in ~8 s on 4 cores, end to end, vs ~200 s for the normal fastdia search and ~10 min for
+  DIA-NN here. With empirical RT, calibration could start narrow and be cut further.
+- IDs: the frozen model (2 training runs) gives 4-6 % fewer precursors than per-run classifiers on the same panel,
+  as expected with so little training data; whether ~40-500 runs close or reverse that gap is the open question.
+  The panel caps IDs at precursors seen before (by design for QC).
+- Precursor FDR: entrapment at 0.5 % for 1 % nominal. Caveat: the Arabidopsis precursors have predicted RT while
+  the human panel has empirical RT, so they may be easier to reject than a real absent HeLa precursor; the real
+  FDR could be higher than this estimate.
+- **Protein level is not yet trustworthy in QC mode**: 4.5k protein groups at 1 % vs 3.2-3.6k for the full search,
+  with 0.8-1.0 % of the reported groups Arabidopsis-only, so the real protein FDR is at or above 1 % (against the
+  rule that it never exceeds 1 %). The panel pre-selects proteins, which the picked protein FDR does not expect.
+  To fix before protein counts are used for QC.
+- Fixed during the pilot: DIA-NN 2.x writes the library iRT in its report's iRT column (identical in every run),
+  so the panel now uses observed RT scaled per run (frozen IDs 16.9-17.0k -> 16.9-17.7k with observed RT);
+  Spectronaut decoy rows are now dropped from labels.
+
 ## References
 
 - DIA-BERT: pre-trained end-to-end transformer models for enhanced DIA proteomics data analysis. Nat Commun 16 (2025).

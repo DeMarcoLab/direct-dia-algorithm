@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--q", type=float, default=0.01)
     ap.add_argument("--rt-tol", type=float, default=0.3, help="minutes between candidate apex and reported RT (0.3)")
     ap.add_argument("--run-name", default=None)
+    ap.add_argument("--exclude", default=None, help="file with Precursor.Ids to leave out (e.g. entrapment peptides)")
     ap.add_argument("--out", required=True, help=".npz with X, y, feature names, precursor, run")
     a = ap.parse_args()
     np = require("numpy", "make_training_set.py")
@@ -59,6 +60,9 @@ def main():
     label_rt = lab.median(axis=1, skipna=True)
 
     d = d[d["entrap"] == 0].copy()
+    if a.exclude:
+        drop = {ln.strip() for ln in open(a.exclude) if ln.strip()}
+        d = d[~d["prec"].isin(drop) | (d["decoy"] == 1)].copy()  # decoys stay: they are the negatives
     d["label_rt"] = d["prec"].map(label_rt)
     d["dist"] = (d["apex_rt"] - d["label_rt"]).abs()
     y = np.full(len(d), -1, dtype=np.int8)

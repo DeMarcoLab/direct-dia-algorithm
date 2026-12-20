@@ -4,9 +4,9 @@
     python tools/qc/build_panel.py --reports diann/*.parquet [--min-frac 0.5] [--q 0.01] --out panel.tsv
 
 Reports can be DIA-NN, Spectronaut or fastdia (one file with many runs, or one file per run). A precursor
-enters the panel when it is reported at q <= --q in at least --min-frac of the runs. Its RT is the median
-iRT over those runs (DIA-NN's iRT column), or, without iRT, the median of RT scaled to each run's range of
-reported RTs (so runs of different gradient lengths can be pooled). Then:
+enters the panel when it is reported at q <= --q in at least --min-frac of the runs. Its RT is the median of
+the observed RT scaled to each run's range of reported RTs (so runs of different gradient lengths can be
+pooled). DIA-NN's iRT column is not used by default: DIA-NN 2.x reports the library iRT there. Then:
 
     fastdia subset-lib --lib HUMAN.fdlib --keep panel.tsv --out-lib hela_panel.fdlib --label HeLa-QC
 """
@@ -24,6 +24,10 @@ def main():
     ap.add_argument("--reports", nargs="+", required=True, help="report files or glob patterns")
     ap.add_argument("--q", type=float, default=0.01, help="precursor q-value cut-off (default 0.01)")
     ap.add_argument("--min-frac", type=float, default=0.5, help="share of runs a precursor must be seen in (default 0.5)")
+    ap.add_argument("--rt", choices=["observed", "irt"], default="observed",
+                    help="observed (default): each run's RT scaled to its range of reported RTs; irt: the report's iRT "
+                         "column (DIA-NN 2.x writes the library iRT there, the same in every run, so it is not empirical)")
+    ap.add_argument("--runs", nargs="*", default=None, help="only these runs (names without extension), e.g. the training runs")
     ap.add_argument("--out", required=True, help="panel TSV (Precursor.Id, iRT, n_runs, frac)")
     a = ap.parse_args()
     pd = require("pandas", "build_panel.py")
@@ -31,11 +35,15 @@ def main():
     df = pd.concat([read_report(p, a.q) for p in paths], ignore_index=True)
     if df.empty:
         sys.exit("error: no precursors at this q-value in the reports")
+    if a.runs:
+        df = df[df["run"].isin(set(a.runs))]
     df = df.drop_duplicates(["run", "precursor_id"])
     n_runs = df["run"].nunique()
-    if df["irt"].notna().mean() > 0.9:
+    if a.rt == "irt":
+        if df["irt"].notna().mean() < 0.9:
+            sys.exit("error: --rt irt, but the reports have no iRT column")
         df["t"] = df["irt"]
-        scale = "median DIA-NN iRT"
+        scale = "median iRT column"
     else:
         lo = df.groupby("run")["rt"].transform("min")
         hi = df.groupby("run")["rt"].transform("max")

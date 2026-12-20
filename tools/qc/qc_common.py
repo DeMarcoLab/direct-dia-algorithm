@@ -90,6 +90,8 @@ def read_report(path, q=0.01):
             "rt": df[rtcol] if rtcol else np.nan,
             "irt": df[irtcol] if irtcol else np.nan,
         })
+        if "EG.IsDecoy" in cols:
+            out = out[~df["EG.IsDecoy"].astype(str).str.lower().isin(["true", "1"]).values]
         out = out[out["precursor_id"].notna()]
     else:
         sys.exit(f"error: {path}: not a DIA-NN, Spectronaut or fastdia report (no Precursor.Id or EG.PrecursorId)")
