@@ -4,8 +4,9 @@
     python tools/qc/test_qc_workflow.py build/fastdia
 
 Simulates 4 runs of one proteome, searches them normally (their fastdia reports stand in for the
-DIA-NN/Spectronaut labels), builds the panel and the panel library, dumps training data, trains a model on
-3 runs, searches the 4th with `fastdia qc --model`, adds a reference and checks the QC report.
+DIA-NN/Spectronaut labels), then runs tools/qc/train_pipeline.py end to end (panel, panel library, training
+data, training on 3 runs, test on the 4th, reference) and checks the model, the QC report, resuming and the
+Slurm scripts.
 """
 import json
 import os
@@ -43,37 +44,33 @@ def main():
         for k, mz in enumerate(runs):
             run([exe, "search", "--lib", j("full.fdlib"), "--run", mz, "--out", j(f"labels{k}.tsv"), "--threads", "2"])
             reports.append(j(f"labels{k}.tsv"))
-        run([py, os.path.join(HERE, "build_panel.py"), "--reports", *reports, "--min-frac", "0.25", "--out", j("panel.tsv")])
-        out = run([exe, "subset-lib", "--lib", j("full.fdlib"), "--keep", j("panel.tsv"), "--out-lib", j("panel.fdlib"),
-                   "--label", "test-panel"])
-        assert "empirical RT for" in out, out
-        for k, mz in enumerate(runs):
-            run([exe, "qc", "--lib", j("panel.fdlib"), "--run", mz, "--out", j(f"qc_train{k}.tsv"),
-                 "--dump-features", j(f"run{k}.features.tsv"), "--threads", "2"])
-            run([py, os.path.join(HERE, "make_training_set.py"), "--features", j(f"run{k}.features.tsv"),
-                 "--labels", reports[k], "--out", j(f"run{k}.npz")])
-        out = run([py, os.path.join(HERE, "train_qc_model.py"), "--data", *[j(f"run{k}.npz") for k in range(4)],
-                   "--test-runs", "run3", "--epochs", "4", "--label", "test-model", "--out", j("m.fdqc")])
-        print(out)
-        out = run([exe, "qc", "--lib", j("panel.fdlib"), "--model", j("m.fdqc"), "--run", runs[3],
-                   "--out", j("qc3.tsv"), "--threads", "2"])
-        print(out)
-        rep = json.load(open(j("run3.qc.json")))
+        # the training pipeline, as a user runs it (fastdia's reports stand in for DIA-NN/Spectronaut labels)
+        cfg = {"fastdia": exe, "library": j("full.fdlib"), "runs": [j("run*.mzML")], "labels": reports,
+               "label_mode": "consensus", "entrapment_ids": "", "test_runs": ["run3"], "panel_min_frac": 0.25,
+               "workdir": j("work"), "threads": 2, "jobs": 2, "model_name": "m", "label": "test-model",
+               "train": {"epochs": 4}}
+        with open(j("qc_train.json"), "w") as f:
+            json.dump(cfg, f)
+        pipe = os.path.join(HERE, "train_pipeline.py")
+        print(run([py, pipe, "--config", j("qc_train.json"), "all"]))
+        rep = json.load(open(j("work", "test", "run3.qc.json")))
         ids_qc = rep["metrics"]["precursors"]
         ids_label = sum(1 for _ in open(reports[3])) - 1
         print(f"run3: qc model {ids_qc} precursors, normal search on the full library {ids_label}")
-        assert rep["status"] == "no reference", rep["status"]
         assert ids_qc > 0.5 * ids_label, (ids_qc, ids_label)
-        for k in range(3):
-            run([exe, "qc", "--lib", j("panel.fdlib"), "--model", j("m.fdqc"), "--run", runs[k],
-                 "--out", j(f"qcref{k}.tsv"), "--qc-json", j(f"ref{k}.qc.json"), "--threads", "2"])
-        run([py, os.path.join(HERE, "add_reference.py"), "--model", j("m.fdqc"),
-             "--qc-json", *[j(f"ref{k}.qc.json") for k in range(3)], "--set", "entrapment=none (simulated test)"])
-        run([exe, "qc", "--lib", j("panel.fdlib"), "--model", j("m.fdqc"), "--run", runs[3], "--out", j("qc3b.tsv"),
+        model = j("work", "model", "m.fdqc")
+        assert "reference " in open(model).read(), "reference metrics missing from the model"
+        # every QC run afterwards
+        run([exe, "qc", "--lib", j("work", "panel.fdlib"), "--model", model, "--run", runs[3], "--out", j("qc3.tsv"),
              "--threads", "2"])
         rep = json.load(open(j("run3.qc.json")))
         assert rep["status"] in ("ok", "check") and rep["reference"], rep
         print(f"status {rep['status']}, flags {rep['flags']}")
+        # resumable: a second run of the pipeline skips finished runs
+        out = run([py, pipe, "--config", j("qc_train.json"), "dump"])
+        assert out.count("done before") == 4, out
+        out = run([py, pipe, "--config", j("qc_train.json"), "slurm"])
+        assert os.path.exists(j("work", "slurm", "submit.sh")), out
     print("QC workflow test passed")
 
 

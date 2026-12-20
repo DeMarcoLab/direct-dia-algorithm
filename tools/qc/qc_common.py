@@ -58,7 +58,12 @@ def read_report(path, q=0.01):
     np = require("numpy", "reading search reports")
     df = read_table(path)
     cols = set(df.columns)
-    if "Precursor.Id" in cols:  # DIA-NN
+    if {"run", "precursor_id", "q", "rt"} <= cols:  # already standard (labels split per run by train_pipeline.py)
+        out = df[["run", "precursor_id", "q", "rt"] + (["irt"] if "irt" in cols else [])].copy()
+        if "irt" not in cols:
+            out["irt"] = np.nan
+        out["run"] = out["run"].astype(str)
+    elif "Precursor.Id" in cols:  # DIA-NN
         out = pd.DataFrame({
             "run": df["Run"].map(run_name) if "Run" in cols else run_name(path),
             "precursor_id": df["Precursor.Id"],
@@ -97,3 +102,20 @@ def read_report(path, q=0.01):
         sys.exit(f"error: {path}: not a DIA-NN, Spectronaut or fastdia report (no Precursor.Id or EG.PrecursorId)")
     out = out[out["q"] <= q]
     return out.drop_duplicates(["run", "precursor_id"])
+
+
+def read_ids(path):
+    """One precursor id per line (e.g. entrapment precursors from entrapment_ids.py)."""
+    with open(path) as f:
+        return {ln.strip() for ln in f if ln.strip()}
+
+
+def entrapment_fdp(report, entrap_ids, r, q=0.01):
+    """Foreign-proteome entrapment on a fastdia report (Wen et al., Nat Methods 2025, combined estimator):
+    FDP = N_entrapment * (1 + 1/r) / N, over target precursors at q <= q; r = entrapment / sample precursors searched.
+    Returns (n_reported, n_entrapment, fdp)."""
+    d = read_table(report)
+    d = d[(d["decoy"] == 0) & (d["qvalue"] <= q)]
+    n = len(d)
+    ne = int(d["precursor_id"].isin(entrap_ids).sum())
+    return n, ne, (ne * (1 + 1 / r) / n if n and r > 0 else float("nan"))

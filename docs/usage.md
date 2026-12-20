@@ -529,7 +529,9 @@ precursors seen in most earlier QC runs and scores them with a **frozen network*
 the one place fastdia uses a model trained by us (docs/goals.md R7a); the normal `search` is unchanged. Design
 and open risks: [proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md).
 
-**Once, from earlier QC runs** (say 30-500 runs of one instrument, with DIA-NN and/or Spectronaut reports):
+**Once, from earlier QC runs** (say 30-500 runs of one instrument, with DIA-NN and/or Spectronaut reports).
+`tools/qc/train_pipeline.py` runs all of this from one config file, on a workstation or a Slurm cluster, and
+resumes after interruptions: step-by-step instructions in [qc-training.md](qc-training.md). The steps it runs:
 
 ```bash
 # 1. the panel: precursors at 1% in >= 50% of the runs, with their median iRT

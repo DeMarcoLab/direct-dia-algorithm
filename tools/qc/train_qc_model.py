@@ -24,7 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qc_common import EXCLUDED_FEATURES, require  # noqa: E402
 
 
-def load(paths, np):
+def load(paths, np, test, neg_ratio, rng):
+    """Concatenate the runs. In training runs, keep at most neg_ratio x positives negatives (random), so hundreds
+    of runs fit in memory; test runs are kept whole (their ID count needs every decoy)."""
     Xs, ys, precs, decoys, runs, names = [], [], [], [], [], None
     for p in paths:
         z = np.load(p, allow_pickle=False)
@@ -33,10 +35,22 @@ def load(paths, np):
             names = f
         elif f != names:
             sys.exit(f"error: {p} has different feature columns than {paths[0]} (dumped by another fastdia version?)")
-        Xs.append(z["X"]); ys.append(z["y"]); precs.append(z["prec"]); decoys.append(z["decoy"])
-        runs.append(np.full(len(z["y"]), str(z["run"]), dtype=object))
+        X, y, r = z["X"], z["y"], str(z["run"])
+        keep = np.arange(len(y))
+        if neg_ratio > 0 and r not in test:
+            pos, neg = np.where(y > 0)[0], np.where(y == 0)[0]
+            m = int(neg_ratio * max(1, len(pos)))
+            if len(neg) > m:
+                neg = np.sort(rng.choice(neg, m, replace=False))
+            keep = np.sort(np.concatenate([pos, neg]))
+        Xs.append(X[keep]); ys.append(y[keep]); precs.append(z["prec"][keep]); decoys.append(z["decoy"][keep])
+        runs.append(np.full(len(keep), r, dtype=object))
     return (np.concatenate(Xs), np.concatenate(ys).astype(np.float32), np.concatenate(precs), np.concatenate(decoys),
             np.concatenate(runs), names)
+
+
+def run_names(paths, np):
+    return [str(np.load(p, allow_pickle=False)["run"]) for p in paths]
 
 
 class Mlp:
@@ -105,6 +119,8 @@ def main():
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--l2", type=float, default=1e-5)
+    ap.add_argument("--neg-ratio", type=float, default=5.0,
+                    help="negatives kept per positive in each training run (random; 0 = all). Default 5")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--label", default="HeLa-QC", help="name stored in the model (shown by fastdia qc)")
     ap.add_argument("--note", default="", help="free text stored in the model (instrument, load, gradient, labels)")
@@ -113,24 +129,29 @@ def main():
     np = require("numpy", "train_qc_model.py")
 
     paths = sorted({p for pat in a.data for p in (glob.glob(pat) or [pat])})
-    X, y, prec, decoy, run, names = load(paths, np)
-    keep_cols = [j for j, n in enumerate(names) if n not in EXCLUDED_FEATURES]
-    X = np.where(np.isfinite(X), X, np.nan)
-    mean = np.nanmean(X, axis=0)
-    X = np.where(np.isnan(X), mean, X).astype(np.float32)
-    sd = X.std(axis=0)
-    keep_cols = [j for j in keep_cols if sd[j] > 1e-8]  # constant columns: score groups switched off in fastdia
-    names = [names[j] for j in keep_cols]
-    X, mean, sd = X[:, keep_cols], mean[keep_cols], sd[keep_cols]
-    Z = ((X - mean) / sd).astype(np.float32)
-
-    runs = sorted(set(run))
     rng = np.random.default_rng(a.seed)
+    runs = sorted(set(run_names(paths, np)))
     if a.test_runs is not None:
         test = set(a.test_runs)
     else:
         n_test = max(1, int(round(a.test_frac * len(runs)))) if len(runs) > 1 else 0
         test = set(rng.permutation(runs)[:n_test])
+    X, y, prec, decoy, run, names = load(paths, np, test, a.neg_ratio, rng)
+    keep_cols = [j for j, n in enumerate(names) if n not in EXCLUDED_FEATURES]
+    X[~np.isfinite(X)] = np.nan
+    mean = np.nanmean(X, axis=0)
+    bad = np.isnan(X)
+    X[bad] = np.take(mean, np.where(bad)[1])
+    del bad
+    sd = X.std(axis=0)
+    keep_cols = [j for j in keep_cols if sd[j] > 1e-8]  # constant columns: score groups switched off in fastdia
+    names = [names[j] for j in keep_cols]
+    Z = X[:, keep_cols]
+    del X
+    mean, sd = mean[keep_cols], sd[keep_cols]
+    Z -= mean
+    Z /= sd
+
     is_test = np.array([r in test for r in run])
     tr = np.where(~is_test)[0]
     if len(tr) == 0:
@@ -174,7 +195,7 @@ def main():
             f"training_run_names={','.join(r for r in runs if r not in test)}",
             f"test_runs={' '.join(report)}",
             f"candidates={len(tr)} positives={int(npos)}",
-            f"layers={'-'.join(map(str, sizes))} epochs={a.epochs} lr={a.lr} seed={a.seed}"]
+            f"layers={'-'.join(map(str, sizes))} epochs={a.epochs} lr={a.lr} seed={a.seed} neg_ratio={a.neg_ratio}"]
     if a.note:
         info.append(f"note={a.note}")
     with open(a.out, "w") as o:
