@@ -56,6 +56,15 @@ Alex: "can we also do the speedup by only running DIA-NN with the scouting appro
   `fastdia digest`), and AlphaPeptDeep runs as a Python helper (R3) in its own pinned environment (R16).
   (2026-12-14; AlphaPeptDeep added 2026-12-16, Alex: "provide a choice between DIA-NN and AlphaPeptDeep which may
   be better for PTMs".)
+- **R7a. Exception: the HeLa QC mode (`fastdia qc`) may use a scoring network trained by us.** Only for QC runs
+  of a known digest (HeLa) on known instruments: a fixed panel library built from many earlier runs, and one
+  frozen network, trained offline (`tools/qc/`, R3) on DIA-NN/Spectronaut results of those runs and shipped as a
+  `.fdqc` file, scores the candidates instead of the per-run classifiers. The predicted library itself still comes
+  from R7, the normal `search` is untouched, and the QC mode keeps target-decoy q-values on decoys scored by the
+  same network (G2, R10-R12): no QC model is trusted until an entrapment run shows its real FDR. The model file
+  records its training runs, labels and entrapment result. (2026-12-20, Alex: "i know it is in contrast with R7,
+  but this would be a very specific use"; goal: "a fully analyzed Hela digest run within seconds, as we use this
+  to evaluate how is the mass spec doing".)
 - **R8. One library per FASTA + settings, in a default location** (`~/.fastdia/libraries` or `$FASTDIA_LIB_DIR`).
   The workflow looks there first; if the library is missing it **asks** whether to generate it with DIA-NN or to
   import an existing one, and never silently searches without it. (2026-12-14)

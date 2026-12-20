@@ -25,7 +25,7 @@ LIBS = [("pandas", "parquet libraries and reports"), ("pyarrow", "parquet librar
 # import name -> conda package name in environment.yml
 CONDA_NAME = {"sklearn": "scikit-learn"}
 LOCAL = {"_deps", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow",
-         "alphapeptdeep_library", "diann_scout", "mzml_index"}
+         "alphapeptdeep_library", "diann_scout", "mzml_index", "qc_common"}
 # helpers that run in an optional environment of their own instead of environment.yml
 OWN_ENV = {"alphapeptdeep_library.py": "environment-alphapeptdeep.yml",
            "score_predictors.py": "environment-alphapeptdeep.yml"}
@@ -50,7 +50,7 @@ def check_imports(root):
     main_env = declared_in(os.path.join(root, "environment.yml"))
     std = set(sys.stdlib_module_names)
     missing = []
-    for path in sorted(glob.glob(os.path.join(root, "tools", "*.py")) + glob.glob(os.path.join(root, "feasibility", "*.py"))):
+    for path in sorted(glob.glob(os.path.join(root, "tools", "*.py")) + glob.glob(os.path.join(root, "tools", "qc", "*.py")) + glob.glob(os.path.join(root, "feasibility", "*.py"))):
         env_file = OWN_ENV.get(os.path.basename(path), "environment.yml")
         declared = main_env if env_file == "environment.yml" else declared_in(os.path.join(root, env_file))
         with open(path) as f:

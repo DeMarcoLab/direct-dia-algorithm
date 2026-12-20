@@ -13,6 +13,8 @@
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/protein_fdr.hpp"
+#include "fastdia/qc.hpp"
+#include "fastdia/qc_model.hpp"
 #include "fastdia/scout.hpp"
 #include "fastdia/synthetic.hpp"
 
@@ -32,11 +34,14 @@ usage:
   fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [--predictor TEXT] [filters]
   fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
+  fastdia qc         --lib PANEL.fdlib --model MODEL.fdqc --run FILE.mzML [--run ...] [--qc-json FILE] [options]
+  fastdia subset-lib --lib FILE.fdlib --keep PANEL.tsv --out-lib PANEL.fdlib [--label NAME]
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
   fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
 
 simulation: --protein-fraction = share of proteins in the sample (default 1),
-            --present = share of their precursors that elute (default 0.3)
+            --present = share of their precursors that elute (default 0.3),
+            --seed N = noise and presence draw (default 7; another N = another run of the same proteome)
   fastdia version | help
 
 library:
@@ -59,6 +64,18 @@ library:
   An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
   made. It does not depend on the gradient: retention times are relative and are calibrated per
   run, so one .fdlib serves every gradient length and every run of that FASTA.
+
+HeLa QC mode (docs/goals.md R7a, docs/usage.md "HeLa QC mode"):
+  qc                    searches a fixed panel library with a frozen network trained on earlier runs
+                        (tools/qc/), instead of training classifiers on each run, and writes a QC report.
+  --model FILE          the frozen network (.fdqc). Without it, qc uses the normal per-run classifiers
+                        (training-data mode: use it with --dump-features to make training data).
+  --qc-json FILE        QC report (default: <run name>.qc.json next to --out); metrics, timings, z-scores
+                        against the training runs and flags
+  --dump-features FILE  write every candidate's features (TSV) for tools/qc/make_training_set.py; with
+                        several runs, the run name is added before the extension
+  subset-lib            keeps the precursors listed in --keep (Precursor.Id, optional iRT column with
+                        empirical RTs) and their decoys; the panel RTs replace the predicted ones
 
 search / bench options:
   --out FILE            report (default report.tsv; one file for all runs)
@@ -112,7 +129,8 @@ Args parse_args(int argc, char** argv, int from) {
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
       "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
-      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev"};
+      "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "qc-json", "dump-features",
+      "keep", "seed"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -437,6 +455,130 @@ int search_cmd(const Args& a) {
   return 0;
 }
 
+std::string run_stem(const std::string& path) {
+  std::string base = path.substr(path.find_last_of("/\\") + 1);
+  const size_t dot = base.find('.');
+  return dot == std::string::npos ? base : base.substr(0, dot);
+}
+
+std::string dir_of(const std::string& path) {
+  const size_t s = path.find_last_of("/\\");
+  return s == std::string::npos ? std::string() : path.substr(0, s + 1);
+}
+
+// "a/b/f.tsv" + "run1" -> "a/b/f.run1.tsv"
+std::string with_tag(const std::string& path, const std::string& tag) {
+  const size_t slash = path.find_last_of("/\\");
+  const size_t dot = path.find_last_of('.');
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return path + "." + tag;
+  return path.substr(0, dot) + "." + tag + path.substr(dot);
+}
+
+int subset_lib_cmd(const Args& a) {
+  if (!a.count("lib") || !a.count("keep") || !a.count("out-lib"))
+    throw std::runtime_error("subset-lib needs --lib, --keep and --out-lib");
+  const auto t0 = Clock::now();
+  const Library lib = library_from_file(get(a, "lib", ""), a);
+  const PanelSpec panel = read_panel(get(a, "keep", ""));
+  PanelStats st;
+  Library out = panel_library(lib, panel, &st);
+  out.set_info("source", get(a, "lib", "") + " + panel " + get(a, "keep", ""));
+  out.set_info("created", now_utc());
+  if (a.count("label")) out.set_info("label", get(a, "label", ""));
+  save_library(get(a, "out-lib", ""), out);
+  std::cerr << "panel: " << st.found << " of " << st.asked << " precursors found in the library, " << st.decoys
+            << " decoys kept, " << st.unpaired_decoys_dropped << " unpaired decoys dropped";
+  if (st.rt_replaced)
+    std::cerr << "; empirical RT for " << st.rt_replaced << " targets (library RT = " << st.rt_intercept << " + "
+              << st.rt_slope << " x panel RT)";
+  std::cerr << "\nwrote " << get(a, "out-lib", "") << " (" << secs(t0) << " s)\n";
+  if (st.found < st.asked)
+    std::cerr << "  " << st.asked - st.found << " panel precursors are not in the library (other mods, charge or m/z "
+              << "limits, or a different FASTA)\n";
+  return 0;
+}
+
+int qc_cmd(const Args& a) {
+  set_threads(a);
+  if (!a.count("lib") || !a.count("run")) throw std::runtime_error("qc needs --lib (the panel library) and --run");
+  const auto t_all = Clock::now();
+  const Library lib = library_from_file(get(a, "lib", ""), a);
+  QcModel model;
+  const bool frozen = a.count("model") > 0;
+  if (frozen) {
+    model = load_qc_model(get(a, "model", ""));
+    const std::string label = model.info_value("label");
+    std::cerr << "QC model " << get(a, "model", "") << (label.empty() ? "" : " [" + label + "]") << ": "
+              << model.features.size() << " features, " << model.layers.size() << " layers, "
+              << model.reference.size() << " reference metrics\n";
+    if (model.info_value("entrapment").empty())
+      std::cerr << "  warning: this model records no entrapment result; its q-values are not validated (docs/goals.md R12)\n";
+  } else {
+    std::cerr << "no --model: per-run classifiers (training-data mode)\n";
+  }
+  SearchParams sp = search_params(a);
+  if (frozen) sp.qc_model = &model;
+  const std::string out = get(a, "out", "report.tsv");
+  std::vector<std::string> runs;
+  for (auto it = a.equal_range("run").first; it != a.equal_range("run").second; ++it) runs.push_back(it->second);
+  std::ofstream(out).close();
+  bool first = true;
+  int n_flags = 0;
+  for (const auto& path : runs) {
+    const auto t_run = Clock::now();
+    const RawRun raw = read_run(path);
+    const RawStats rs = raw_stats(raw);
+    const DiaRun run = index_run(raw, IndexParams{});
+    const double t_read = secs(t_run);
+    std::cerr << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
+              << run.n_cycles() << " cycles (read + index " << t_read << " s)\n";
+    if (a.count("dump-features"))
+      sp.dump_features = runs.size() == 1 ? get(a, "dump-features", "") : with_tag(get(a, "dump-features", ""), run_stem(path));
+    Calibration cal;
+    StepTimes t;
+    const RunResult r = search_run(lib, run, sp, &cal, &t);
+    if (!sp.dump_features.empty()) {  // the features a QC model may use with these settings (tools/qc/)
+      std::ofstream ff(sp.dump_features + ".qcfeatures.txt");
+      for (int f : qc_feature_default()) ff << feature_name(f) << '\n';
+    }
+    const auto metrics = qc_metrics(lib, run, cal, r, rs, sp.report_fdr);
+    const std::string tmp = out + ".part";
+    write_report(tmp, lib, run, r, sp.report_fdr);
+    {
+      std::ifstream in(tmp);
+      std::ofstream o(out, std::ios::app);
+      std::string line;
+      bool header = true;
+      while (std::getline(in, line)) {
+        if (header && !first) { header = false; continue; }
+        header = false;
+        o << line << '\n';
+      }
+    }
+    std::remove(tmp.c_str());
+    first = false;
+    const double t_total = secs(t_run);
+    const std::vector<std::pair<std::string, double>> timing = {
+        {"read_index", t_read}, {"calibration", t.calibration}, {"selection", t.selection}, {"scoring", t.scoring},
+        {"classification", t.fdr}, {"total", t_total}};
+    std::string json = get(a, "qc-json", "");
+    if (json.empty()) json = dir_of(out) + run_stem(path) + ".qc.json";
+    else if (runs.size() > 1) json = with_tag(json, run_stem(path));
+    const int nf = write_qc_json(json, run.name, path, get(a, "model", ""), frozen ? &model : nullptr, metrics, timing);
+    n_flags += nf;
+    auto metric = [&](const char* name) {
+      for (const auto& kv : metrics)
+        if (kv.first == name) return kv.second;
+      return 0.0;
+    };
+    std::cerr << "  " << metric("precursors") << " precursors, " << metric("protein_groups") << " protein groups at "
+              << 100 * sp.report_fdr << "% FDR; MS2 " << metric("ms2_ppm_median") << " ppm, FWHM "
+              << metric("fwhm_median_s") << " s; " << nf << " flags -> " << json << " (" << t_total << " s)\n";
+  }
+  std::cerr << "report: " << out << " (total " << secs(t_all) << " s)\n";
+  return 0;
+}
+
 int bench(const Args& a) {
   set_threads(a);
   const int n_prot = std::stoi(get(a, "proteins", "2000"));
@@ -476,6 +618,7 @@ int simulate_cmd(const Args& a) {
   if (!a.count("out-mzml") || !a.count("out-fasta")) throw std::runtime_error("simulate needs --out-mzml and --out-fasta");
   const int n_prot = std::stoi(get(a, "proteins", "500"));
   SimParams sim;
+  sim.seed = std::stoull(get(a, "seed", std::to_string(sim.seed)));  // another run of the same sample
   sim.present_fraction = std::stod(get(a, "present", "0.3"));
   sim.protein_fraction = std::stod(get(a, "protein-fraction", "1"));
   const auto proteome = random_proteome(n_prot, 350, 11);
@@ -509,6 +652,8 @@ int main(int argc, char** argv) {
     if (cmd == "simulate") return simulate_cmd(a);
     if (cmd == "import-lib") return import_cmd(a);
     if (cmd == "digest") return digest_cmd(a);
+    if (cmd == "qc") return qc_cmd(a);
+    if (cmd == "subset-lib") return subset_lib_cmd(a);
     std::cerr << kUsage;
     return 2;
   } catch (const std::exception& e) {
