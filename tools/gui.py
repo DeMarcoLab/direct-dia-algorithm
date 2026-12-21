@@ -44,6 +44,37 @@ if os.path.basename(PYTHON).lower() == "pythonw.exe" and os.path.isfile(os.path.
     PYTHON = os.path.join(os.path.dirname(PYTHON), "python.exe")
 # Started without a console (the installed icons): child programs must not open console windows of their own.
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+# A job runs in its own process group, so Stop ends it together with everything it started (fastdia, DIA-NN,
+# peptdeep workers), not just the Python wrapper.
+JOB_GROUP = ({"creationflags": 0x08000000 | 0x00000200} if os.name == "nt"  # + CREATE_NEW_PROCESS_GROUP
+             else {"start_new_session": True})
+
+
+def kill_tree(proc, grace=5.0):
+    """Stop proc and all its children: SIGTERM to the group, SIGKILL after `grace` s (Windows: taskkill /T)."""
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, **NO_WINDOW)
+        return
+    import signal
+    try:
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+
+    def finish():
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+        try:  # children may outlive the wrapper; the group is killed either way
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    threading.Thread(target=finish, daemon=True).start()
 SESSION = os.path.join(os.path.expanduser("~"), ".fastdia", "gui-session.json")
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -506,7 +537,7 @@ class State:
         for job in self.jobs.values():
             if job["proc"] and job["proc"].poll() is None:
                 job["status"] = "stopping"
-                job["proc"].terminate()
+                kill_tree(job["proc"])
 
     def _work(self, job):
         env = dict(os.environ, PYTHONUNBUFFERED="1")
@@ -520,7 +551,7 @@ class State:
             try:
                 job["proc"] = subprocess.Popen(argv, cwd=self.workdir, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True, bufsize=1,
-                                               env=env, encoding="utf-8", errors="replace", **NO_WINDOW)
+                                               env=env, encoding="utf-8", errors="replace", **JOB_GROUP)
             except OSError as e:
                 job["lines"].append(f"could not start {argv[0]}: {e}")
                 code = -1
@@ -676,7 +707,7 @@ def make_handler(state, token):
                     if job and job["status"] == "running":
                         job["status"] = "stopping"
                         if job["proc"] and job["proc"].poll() is None:
-                            job["proc"].terminate()
+                            kill_tree(job["proc"])
                     return self.send(200, {"ok": True})
                 if u.path == "/api/input":
                     job = state.jobs.get(int(b.get("id", 0)))
