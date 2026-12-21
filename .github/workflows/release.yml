@@ -1,0 +1,271 @@
+name: release
+
+# Ready-to-run downloads and installers (docs/install.md).
+#  - Pushing a tag vX.Y.Z (X.Y.Z must equal project(VERSION) in CMakeLists.txt) builds everything, attaches it
+#    to a DRAFT GitHub release (nothing is public until someone presses "Publish release") and pushes the
+#    container image ghcr.io/demarcolab/fastdia:X.Y.Z and :latest.
+#  - "Run workflow" (workflow_dispatch) on any branch builds and tests everything and keeps the files as
+#    workflow artifacts only: no release, no image push.
+# Every package contains the fastdia binary (runtimes linked in, no compiler or conda needed) and AlphaPeptDeep's
+# pre-trained model converted to .fdmodel (Apache-2.0, see NOTICE). Installers are unsigned (Alex, 2026-12-21:
+# "the warning is annoying but we can live with it").
+#  - A pull request into main that changes the packaging runs the builds and tests too (when opened, reopened or
+#    marked ready, as build.yml; no release, no image push).
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
+    paths: [".github/workflows/release.yml", "packaging/**", "Dockerfile", ".dockerignore", "CMakeLists.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MODEL: alphapeptdeep-v3.fdmodel
+
+jobs:
+  # Version from CMakeLists.txt; on a tag, the tag must match it. Converts AlphaPeptDeep's released weights once.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          version=$(sed -n 's/^project(fastdia VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ -n "$version" ] || { echo "::error::no project(VERSION) in CMakeLists.txt"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match project(VERSION) $version in CMakeLists.txt"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Convert AlphaPeptDeep's pre-trained models (tools/apd_weights.py)
+        run: |
+          python -m pip install --quiet "numpy>=2,<3"
+          python tools/apd_weights.py --out model/${{ env.MODEL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model
+          path: model/${{ env.MODEL }}
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: model
+          path: model
+      - name: Build (fully static) and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFASTDIA_STATIC=ON -DFASTDIA_WERROR=ON \
+                -DFASTDIA_MODEL_FILE=$PWD/model/$MODEL | tee configure.log
+          grep -q "fastdia: OpenMP enabled" configure.log
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix stage --strip
+      - name: Check the binary is self-contained and finds its bundled model
+        run: |
+          file stage/bin/fastdia | tee /dev/stderr | grep -q "statically linked"
+          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}"
+      - name: Package (.tar.gz, AppImage)
+        run: |
+          curl -sSL -o /usr/local/bin/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /usr/local/bin/appimagetool
+          packaging/linux/build-appimage.sh "${{ needs.prepare.outputs.version }}" stage dist
+          bash packaging/smoke-test.sh "dist/fastdia-${{ needs.prepare.outputs.version }}-linux-x86_64.AppImage --appimage-extract-and-run" "${{ needs.prepare.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: model
+          path: model
+      # MinGW-w64 GCC (UCRT): with -static the .exe carries its C++ and OpenMP runtimes, so it needs no
+      # Visual C++ redistributable or extra DLL.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            zip
+      - name: Build (static) and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTDIA_STATIC=ON -DFASTDIA_WERROR=ON \
+                -DFASTDIA_MODEL_FILE="$PWD/model/$MODEL" | tee configure.log
+          grep -q "fastdia: OpenMP enabled" configure.log
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix stage --strip
+      - name: Check the .exe needs only Windows' own DLLs and finds its bundled model
+        run: |
+          objdump -p stage/bin/fastdia.exe | grep "DLL Name" | tee dlls.txt
+          if grep -viE "DLL Name: (KERNEL32|USER32|ADVAPI32|SHELL32|WS2_32|msvcrt|api-ms-win-[a-z0-9-]+)\.dll" dlls.txt; then
+            echo "::error::fastdia.exe depends on a DLL that Windows does not ship"; exit 1
+          fi
+          bash packaging/smoke-test.sh stage/bin/fastdia.exe "${{ needs.prepare.outputs.version }}"
+      - name: Package (.zip)
+        run: |
+          name=fastdia-${{ needs.prepare.outputs.version }}-windows-x64
+          mkdir -p dist && cp -r stage "$name" && zip -qr "dist/$name.zip" "$name"
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=${{ needs.prepare.outputs.version }}" `
+            "/DStageDir=$PWD\stage" "/DOutDir=$PWD\dist" packaging\windows\fastdia.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Install silently, run the installed fastdia, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/DIR=$env:RUNNER_TEMP\fastdia-inst" -Wait
+          $exe = "$env:RUNNER_TEMP\fastdia-inst\bin\fastdia.exe"
+          & $exe version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $path = (Get-ItemProperty HKCU:\Environment).Path
+          if ($path -notlike "*fastdia-inst\bin*") { Write-Error "installer did not add fastdia to the user PATH"; exit 1 }
+          Start-Process "$env:RUNNER_TEMP\fastdia-inst\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  macos:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-latest
+          - arch: x86_64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: model
+          path: model
+      - name: Install libomp
+        run: brew install libomp
+      # Homebrew's static libomp.a is linked in, so no libomp.dylib is needed on the user's Mac.
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFASTDIA_STATIC=ON -DFASTDIA_WERROR=ON \
+                -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DFASTDIA_MODEL_FILE=$PWD/model/$MODEL | tee configure.log
+          grep -q "fastdia: OpenMP enabled" configure.log
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix stage --strip
+      - name: Check the binary needs only system libraries and finds its bundled model
+        run: |
+          otool -L stage/bin/fastdia | tee libs.txt
+          if tail -n +2 libs.txt | grep -vE "^\s*/usr/lib/|^\s*/System/"; then
+            echo "::error::fastdia links a library macOS does not ship"; exit 1
+          fi
+          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: stage/bin/fastdia
+
+  # One universal binary (Apple silicon + Intel), a .tar.gz and an installer package.
+  macos-package:
+    needs: [prepare, macos]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{model,macos-*}"
+      - name: Package (.tar.gz, .pkg)
+        run: packaging/macos/build-pkg.sh "${{ needs.prepare.outputs.version }}" macos-arm64/fastdia macos-x86_64/fastdia model/$MODEL dist
+      - name: Install the .pkg, run the installed fastdia
+        run: |
+          sudo installer -pkg dist/*.pkg -target /
+          bash packaging/smoke-test.sh /usr/local/bin/fastdia "${{ needs.prepare.outputs.version }}"
+          arch -x86_64 /usr/local/bin/fastdia version || echo "(Rosetta not available on this runner; x86_64 slice tested in the macos job)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  # Container image for servers and Slurm clusters (Docker, or Apptainer: apptainer pull docker://...).
+  docker:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the image
+        run: |
+          docker build -t fastdia:test .
+          docker run --rm fastdia:test version | tee v.txt
+          grep -q "fastdia ${{ needs.prepare.outputs.version }}" v.txt
+          printf ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTFISLLFLFSSAYSRGVFRRDAHKSEVAHRFKDLGEENFKALVLIAFAQYLQQCPFEDHVKLVNEVTEFAKTCVADESAENCDKSLHTLFGDKLCTVATLRETYGEMADCCAKQEPERNECFLQHKDDNPNLPRLVRPEVDVMCTAFHDNEETFLKKYLYEIARRHPYFYAPELLFFAKRYKAAFTECCQAADKAACLLPKLDELRDEGKASSAKQRLKCASLQKFGERAFKAWAVARLSQRFPKAEFAEVSKLVTDLTKVHTECCHGDLLECADDRADLAKYICENQDSISSKLKECCEKPLLEKSHCIAEVENDEMPADLPSLAADFVESKDVCKNYAEAKDVFLGMFLYEYARRHPDYSVVLLLRLAKTYETTLEKCCAAADPHECYAKVFDEFKPLVEEPQNLIKQNCELFEQLGEYKFQNALLVRYTKKVPQVSTPTLVEVSRNLGKVGSKCCKHPEAKRMPCAEDYLSVVLNQLCVLHEKTPVSDRVTKCCTESLVNRRPCFSALEVDETYVPKEFNAETFTFHADICTLSEKERQIKKQTALVELVKHKPKATKEQLKAVMDDFAAFVEKCCKADDKETCFAEEGKKLVAASQAALGL\n" > t.fasta
+          docker run --rm -v "$PWD":/data fastdia:test predict-lib --fasta t.fasta --out-lib t.fdlib
+      - name: Push ghcr.io image (tags only)
+        if: github.ref_type == 'tag'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          docker tag fastdia:test "$image:${{ needs.prepare.outputs.version }}"
+          docker tag fastdia:test "$image:latest"
+          docker push "$image:${{ needs.prepare.outputs.version }}"
+          docker push "$image:latest"
+
+  # Draft release with every download and a SHA256SUMS file (tags only). Publishing it is a manual step.
+  release:
+    if: github.ref_type == 'tag'
+    needs: [prepare, linux, windows, macos-package, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
+          v=${{ needs.prepare.outputs.version }}
+          sed "s/@VERSION@/$v/g; s#@IMAGE@#ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')#g" \
+            packaging/release-notes.md > notes.md
+          gh release create "${GITHUB_REF_NAME}" --draft --title "fastdia $v" --notes-file notes.md dist/*

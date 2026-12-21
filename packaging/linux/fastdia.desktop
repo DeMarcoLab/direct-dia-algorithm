@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=fastdia
+Comment=Library-free (direct-DIA) proteomics search
+Exec=fastdia
+Icon=fastdia
+Terminal=true
+Categories=Science;Biology;

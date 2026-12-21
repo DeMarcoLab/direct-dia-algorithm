@@ -1,0 +1,12 @@
+*
+!CMakeLists.txt
+!LICENSE
+!NOTICE
+!README.md
+!app
+!include
+!src
+!tests
+!third_party
+!tools/apd_weights.py
+!tools/_deps.py

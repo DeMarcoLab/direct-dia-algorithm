@@ -13,6 +13,10 @@ flowchart TD
 
 ## 1. Install the tools
 
+> Only want to run searches? The [ready-made downloads](install.md) install fastdia with a double click,
+> with the AlphaPeptDeep predictor included, and skip steps 1 and 2. This guide also sets up the helper scripts,
+> the browser interface and the DIA-NN route.
+
 1. Install **Miniforge** (a small, free Python installer): https://github.com/conda-forge/miniforge#install
 2. On Windows only: install the free **Visual Studio Build Tools** and tick "Desktop development with C++".
 3. Download fastdia (green "Code" button on GitHub, then "Download ZIP", or `git clone`). Open a terminal in its

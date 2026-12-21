@@ -28,7 +28,11 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
-const char* kUsage = R"(fastdia 0.0.1 - library-free (direct-DIA) search
+#ifndef FASTDIA_VERSION
+#define FASTDIA_VERSION "0.0.0-dev"  // set by CMake from project(VERSION)
+#endif
+
+const char* kUsage = "fastdia " FASTDIA_VERSION R"( - library-free (direct-DIA) search
 
 usage:
   fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
@@ -65,7 +69,8 @@ library:
                         "AlphaPeptDeep 1.5.1 pretrained, nce 28, QE"); default "imported table"
   --out FILE            digest: the precursor table to write
   --model FILE          predict-lib: AlphaPeptDeep weights converted by tools/apd_weights.py (default
-                        $FASTDIA_MODEL_DIR or ~/.fastdia/models/alphapeptdeep-v3.fdmodel)
+                        $FASTDIA_MODEL_DIR or ~/.fastdia/models/alphapeptdeep-v3.fdmodel, else the copy
+                        that the release packages install with fastdia, docs/install.md)
   --instrument NAME     predict-lib: instrument for the MS2 model, as AlphaPeptDeep groups them (default
                         Lumos; Exploris/Exploris480/QEHF -> QE, Astral/Eclipse/Fusion -> Lumos, timsTOF,
                         SciexTOF, ThermoTOF; other names -> Lumos)
@@ -206,7 +211,7 @@ std::string now_utc() {
 // Records how a library was made, so a saved .fdlib can be checked before reuse.
 void stamp_library(Library& lib, const Args& a, const std::string& source, const std::string& predictor) {
   const DigestParams dp = digest_params(a);
-  lib.set_info("fastdia", "0.0.1");
+  lib.set_info("fastdia", FASTDIA_VERSION);
   lib.set_info("created", now_utc());
   lib.set_info("source", source);
   lib.set_info("predictor", predictor);
@@ -741,7 +746,7 @@ int main(int argc, char** argv) {
   try {
     const std::string cmd = argv[1];
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { std::cout << kUsage; return 0; }
-    if (cmd == "version" || cmd == "--version") { std::cout << "fastdia 0.0.1\n"; return 0; }
+    if (cmd == "version" || cmd == "--version") { std::cout << "fastdia " FASTDIA_VERSION "\n"; return 0; }
     if (cmd == "lib-info") return lib_info_cmd(argc, argv);
     const Args a = parse_args(argc, argv, 2);
     if (cmd == "search") return search_cmd(a);

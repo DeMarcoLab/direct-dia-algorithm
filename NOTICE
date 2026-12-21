@@ -29,7 +29,10 @@ Methods reimplemented:
   pre-trained MS2 model (ModelMS2Bert) and RT model (ModelRT_LSTM) as defined in peptdeep/model/building_block.py,
   ms2.py and rt.py (layer structure, input features, output scaling); no Python code is included. The weights are
   AlphaPeptDeep's released pre-trained models (pretrained_models_v3.zip, Apache-2.0), downloaded and converted on
-  the user's machine by tools/apd_weights.py; they are not distributed with fastdia. The shuffled-decoy generator
+  the user's machine by tools/apd_weights.py. The source code does not contain them; the release packages and
+  the container image (docs/install.md) include the converted file share/fastdia/models/alphapeptdeep-v3.fdmodel,
+  which holds the same weight values in fastdia's file format (the only change), under the Apache License 2.0
+  (copy: third_party/alphapeptdeep/LICENSE, installed as share/doc/fastdia/LICENSE-alphapeptdeep). The shuffled-decoy generator
   reproduces Python's random.Random (MT19937, Matsumoto & Nishimura 1998) to match tools/entrapment.py.
 - CHIMERYS (Frejno et al., Nature Methods 2025, doi 10.1038/s41592-025-02663-w). The idea of
   explaining chimeric spectra as a non-negative sum of predicted spectra is used, in a local
