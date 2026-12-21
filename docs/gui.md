@@ -22,7 +22,9 @@ conda activate fastdia
 python tools/gui.py
 ```
 
-Your browser opens the page. Keep the terminal window open while you use it; close it (or press Ctrl+C) to stop.
+Your browser opens the page. Keep the terminal window open while you use it; close it, press Ctrl+C or click
+**Quit fastdia** in the left menu to stop. The installed packages start it with `--quiet` instead: no terminal
+window, messages in `~/.fastdia/gui.log`, and it stops by itself a few minutes after the last tab is closed.
 If the browser does not open, copy the link the terminal prints (it starts with `http://127.0.0.1`).
 
 ## What is on the page

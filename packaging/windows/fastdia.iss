@@ -44,12 +44,13 @@ Source: "{#StageDir}\bin\fastdia.exe"; DestDir: "{app}\bin"; Flags: ignoreversio
 Source: "{#StageDir}\share\*"; DestDir: "{app}\share"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-; The fastdia icon: opens the browser interface. Its console window keeps the interface running; close it to stop.
-Name: "{group}\fastdia"; Filename: "{app}\share\fastdia\python\python.exe"; \
-  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+; The fastdia icon: opens the browser interface, with no console window (pythonw.exe, --quiet). It stops with Quit
+; on the page, or by itself a few minutes after the last browser tab is closed. Messages: %USERPROFILE%\.fastdia\gui.log
+Name: "{group}\fastdia"; Filename: "{app}\share\fastdia\python\pythonw.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --quiet --fastdia ""{app}\bin\fastdia.exe"""; \
   WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"; Comment: "Open fastdia in your browser"
-Name: "{autodesktop}\fastdia"; Filename: "{app}\share\fastdia\python\python.exe"; \
-  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+Name: "{autodesktop}\fastdia"; Filename: "{app}\share\fastdia\python\pythonw.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --quiet --fastdia ""{app}\bin\fastdia.exe"""; \
   WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"; Comment: "Open fastdia in your browser"; Tasks: desktopicon
 Name: "{group}\fastdia command prompt"; Filename: "{cmd}"; Parameters: "/K ""{app}\bin\fastdia.exe"" help"; WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"
 Name: "{group}\fastdia documentation"; Filename: "https://github.com/DeMarcoLab/fastdia/blob/main/docs/getting-started.md"
@@ -68,8 +69,8 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
   Check: IsAdminInstallMode and NeedsAddPath(ExpandConstant('{app}\bin')); Tasks: addtopath
 
 [Run]
-Filename: "{app}\share\fastdia\python\python.exe"; \
-  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+Filename: "{app}\share\fastdia\python\pythonw.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --quiet --fastdia ""{app}\bin\fastdia.exe"""; \
   WorkingDir: "{userdocs}"; Description: "Open fastdia now"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
