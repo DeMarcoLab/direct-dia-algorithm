@@ -91,7 +91,7 @@ struct SearchParams {
                                  // +6% at a real 1% FDR on in-protein entrapment (docs/reports/scores.md)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
-  // HeLa QC mode (docs/goals.md R7a): a frozen network scores the candidates; the per-run classifiers,
+  // HeLa QC mode: a frozen network scores the candidates; the per-run classifiers,
   // protein evidence and stage 2 are skipped. Calibration still uses the linear discriminant.
   const QcModel* qc_model = nullptr;
   std::string dump_features;  // non-empty: write every candidate's features here (training data for tools/qc/)

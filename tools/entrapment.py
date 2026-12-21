@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Entrapment check of the false discovery rate (docs/goals.md R12).
+"""Entrapment check of the false discovery rate.
 
 Entrapment = add proteins that cannot be in the sample to the FASTA, search, and count how
 many of them are reported. Following Wen et al. (Nature Methods 2025), with r = entrapment /

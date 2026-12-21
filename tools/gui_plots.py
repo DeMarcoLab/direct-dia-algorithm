@@ -1,5 +1,5 @@
 """Plot data for the browser interface (tools/gui.py): reads fastdia reports, DIA-NN comparisons and QC reports and
-returns small JSON summaries that the page draws. Python standard library only (docs/goals.md R3).
+returns small JSON summaries that the page draws. Python standard library only.
 
 Every plot is a dict: {"id", "title", "note", "kind": bars|lines|scatter|stacked|zbars, "x", "y", ...data}.
 """

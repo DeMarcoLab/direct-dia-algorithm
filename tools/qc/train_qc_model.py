@@ -12,7 +12,7 @@ precursor, target-decoy q-values) next to the number of labelled precursors.
 
 The model records its training runs and labels. It has no entrapment result yet: run fastdia qc with it on
 an entrapment library and record the result with tools/qc/add_reference.py --set entrapment=... before
-trusting its q-values (docs/goals.md R7a, R12).
+trusting its q-values.
 """
 import argparse
 import datetime

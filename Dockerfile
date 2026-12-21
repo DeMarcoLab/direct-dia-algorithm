@@ -6,7 +6,7 @@
 #
 # The build needs network access only for the model stage (AlphaPeptDeep's release zip from GitHub).
 
-# 1. Convert AlphaPeptDeep's released weights (Apache-2.0) into fastdia's .fdmodel (tools/apd_weights.py, R3).
+# 1. Convert AlphaPeptDeep's released weights (Apache-2.0) into fastdia's .fdmodel (tools/apd_weights.py).
 FROM python:3.12-slim AS model
 RUN pip install --no-cache-dir "numpy>=2,<3"
 COPY tools/apd_weights.py tools/_deps.py /src/

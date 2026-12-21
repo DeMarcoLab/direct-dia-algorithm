@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert AlphaPeptDeep's released pre-trained models into one .fdmodel file for fastdia.
 
-fastdia runs AlphaPeptDeep's MS2 and RT models itself (`fastdia predict-lib`, docs/goals.md R7), so it
+fastdia runs AlphaPeptDeep's MS2 and RT models itself (`fastdia predict-lib`), so it
 needs their weights in a flat format a C++ program can read without PyTorch. This script reads the
 PyTorch `.pth` files from the AlphaPeptDeep release zip with the standard library and numpy only
 (no PyTorch needed) and writes:

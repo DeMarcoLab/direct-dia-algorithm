@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step 2 with AlphaPeptDeep: predict retention times and fragment spectra for a precursor list.
 
-The alternative to DIA-NN's built-in predictor (docs/goals.md R7). AlphaPeptDeep (MannLabs,
+The alternative to DIA-NN's built-in predictor. AlphaPeptDeep (MannLabs,
 Apache-2.0) is used with its published pre-trained models; nothing is trained. Steps 1, 3 and 4
 stay in fastdia: the precursors come from `fastdia digest`, and the table written here is turned
 into an .fdlib by `fastdia import-lib` like any DIA-NN library.

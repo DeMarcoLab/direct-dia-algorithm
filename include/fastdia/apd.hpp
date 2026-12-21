@@ -2,7 +2,7 @@
 //
 // AlphaPeptDeep (MannLabs, Apache-2.0; Zeng et al., Nat Commun 13, 7238, 2022) publishes pre-trained
 // PyTorch models. tools/apd_weights.py converts the released weights (pretrained_models_v3.zip) into one
-// .fdmodel file; this module reimplements the models' inference (no training, docs/goals.md R7):
+// .fdmodel file; this module reimplements the models' inference (no training):
 //   MS2 ("ModelMS2Bert"): residue embedding + modification-composition features + sinusoidal positions,
 //        charge / NCE / instrument features, a 4-layer BERT encoder (256 wide, 8 heads), a linear
 //        decoder to b+, b++, y+, y++ intensities per backbone bond.

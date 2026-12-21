@@ -6,7 +6,7 @@
 
 Everything runs on this computer. The page only talks to this program, which listens on 127.0.0.1 and asks
 for a secret token (in the link it opens), so other computers and other web pages cannot use it. Python
-standard library only (docs/goals.md R3). The forms for the Python tools are read from their own option
+standard library only. The forms for the Python tools are read from their own option
 lists when the page starts, so new options appear by themselves; the fastdia options are listed in
 FASTDIA_COMMANDS below (tools/test_gui.py checks that none is missing). Guide: docs/gui.md.
 """

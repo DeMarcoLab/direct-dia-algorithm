@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the entrapment precursors of a library made from a sample FASTA + a foreign proteome (docs/goals.md R12).
+"""List the entrapment precursors of a library made from a sample FASTA + a foreign proteome.
 
     python tools/qc/entrapment_ids.py --library human_ath.parquet --entrap-fasta arabidopsis.fasta --out entrap_ids.txt
 

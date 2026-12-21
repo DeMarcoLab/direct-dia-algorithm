@@ -6,8 +6,7 @@ earlier diagnosis is in [fastdia-id-gap.md](fastdia-id-gap.md).
 
 ## How it was measured
 
-- **Library**: Swiss-Prot plus a shuffled entrapment proteome of the same size, with decoys predicted by DIA-NN
-  (../goals.md R18).
+- **Library**: Swiss-Prot plus a shuffled entrapment proteome of the same size, with decoys predicted by DIA-NN.
 - **Search**: 4 threads, 1% precursor FDR.
 - **Real FDR**: entrapment FDP (combined estimator, Wen et al. 2025) at the precursor level, and at the gene level
   with the gene q-value filter. One run has only 20-40 entrapment hits, so an FDP differs by ±0.2 points between
@@ -182,7 +181,7 @@ interfering peak. Two answers, measured with seeds 7 and 11 on the same machine:
 
 ### Decoys, pooling and the missed-peak cluster (Alex, 2026-12-17)
 
-- **Decoys.** DIA-NN builds its decoys internally; fastdia uses DIA-NN-predicted shuffled decoys (R18). At the
+- **Decoys.** DIA-NN builds its decoys internally; fastdia uses DIA-NN-predicted shuffled decoys. At the
   same real 1% FDP (entrapment), mutated decoys give ~10,800 and predicted shuffled ~10,540: 2.5%, not the gap.
 - **In-protein entrapment.** Swiss-Prot entrapment proteins are separate proteins, so they cannot police a score
   that uses protein context. `sp_inprot`: each Swiss-Prot protein gets a shuffled copy of its own tryptic
@@ -311,7 +310,7 @@ decoys (median local FDR ~1). For a third of them fastdia's best peak is not at 
 DIA-NN's exported report scores do not separate them from its decoys either (UMAP, after dropping
 Quantity.Quality, which DIA-NN sets to 0 for all decoys): its separation comes from internal scores.
 
-Diagnostic (not shipped, goals R7): gradient-boosted trees on fastdia's best-peak features, labels =
+Diagnostic (not shipped): gradient-boosted trees on fastdia's best-peak features, labels =
 DIA-NN 1% IDs on the same peak vs fastdia decoys, trained on two runs and tested on the third:
 
 | Held-out run | IDs at 1% (entrapment FDP) | fastdia's own | DIA-NN |
@@ -329,7 +328,7 @@ dec_share, log_area, ms1_ppm_abs; no single feature dominates.
 ### DIA-NN 1.7.12 scores and the peak choice (Alex, 2026-12-17)
 
 `src/ext_features.cpp` reimplements the per-peak scores of DIA-NN 1.7.12 (`src/diann.cpp`, commit
-cff04086, CC BY 4.0; goals R6) that fastdia did not have: correlation of each fragment with the
+cff04086, CC BY 4.0) that fastdia did not have: correlation of each fragment with the
 best fragment and with the summed profile, residual correlation, cosine and cubed cosine against the
 predicted spectrum, MS1-MS2 profile correlation, RT position in the peak, peptide length, m/z, charge
 and modification count (77 values, 5 scans each side). Stage 2 uses the scalar ones (default on,
@@ -442,7 +441,7 @@ Calibration fits the MS1 mass offset and tolerance too (log line "MS1 ppm offset
    - Determinism: the networks train in parallel, each with its own seed, so results do not depend on the thread
      count.
 
-Written fresh, with no library (R1, R2). Its design follows the DIA-NN paper (linear classifier, then a neural
+Written fresh, with no library. Its design follows the DIA-NN paper (linear classifier, then a neural
 network ensemble) and Percolator/mokapot (cross-validation).
 
 ## Calibration and the optional second pass (`src/pipeline.cpp`)

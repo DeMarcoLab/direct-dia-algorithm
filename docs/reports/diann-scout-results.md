@@ -50,7 +50,7 @@ already predicted (`--via library`), the gain is only in searching: 364 s for th
    stage-1 and stage-2 q-values for scout precursors (stage 2's for the others). Filter on it. This cut the entrapment
    scout hits from 35 to 6, at the cost of 4 % of the IDs.
 
-## Entrapment (goals R12)
+## Entrapment
 
 Swiss-Prot + a shuffled copy of every protein (`tools/entrapment.py make`, r = 1), same run and settings.
 Combined estimator of Wen et al. 2025. Because the gate keeps only a few entrapment proteins, the newly searched
@@ -66,7 +66,7 @@ scout peptides are evaluated with the share in the scout (r = 1.02), where their
 
 So at the precursor level the scout result, filtered on `Scout.Q.Value`, looks as well controlled as the full
 search. The entrapment counts are small (3-7 hits), so the estimates are rough. **Not checked yet:** protein- and
-gene-level FDR (risk 1 in the proposal), more runs (the union over runs, R11), and other samples. Low-input runs
+gene-level FDR (risk 1 in the proposal), more runs (the union over runs), and other samples. Low-input runs
 like this one favour the scout, because few proteins are present.
 
 ## Reproduce

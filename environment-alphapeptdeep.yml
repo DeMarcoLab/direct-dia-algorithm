@@ -1,4 +1,4 @@
-# Optional: AlphaPeptDeep as the step 2 predictor (docs/goals.md R7, docs/usage.md section 4).
+# Optional: AlphaPeptDeep as the step 2 predictor (docs/usage.md section 4).
 # A separate environment, because AlphaPeptDeep needs numpy < 2 and pandas < 3 while the
 # main environment (environment.yml) uses numpy 2 and pandas 3.
 #
