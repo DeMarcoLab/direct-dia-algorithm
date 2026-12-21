@@ -34,14 +34,17 @@ OutputBaseFilename=fastdia-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\icons\fastdia.ico
+UninstallDisplayIcon={app}\fastdia.ico
 UninstallDisplayName=fastdia {#AppVersion}
 
 [Files]
+Source: "..\icons\fastdia.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\bin\fastdia.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\*"; DestDir: "{app}\share"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{group}\fastdia command prompt"; Filename: "{cmd}"; Parameters: "/K ""{app}\bin\fastdia.exe"" help"; WorkingDir: "{userdocs}"
+Name: "{group}\fastdia command prompt"; Filename: "{cmd}"; Parameters: "/K ""{app}\bin\fastdia.exe"" help"; WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"
 Name: "{group}\fastdia documentation"; Filename: "https://github.com/DeMarcoLab/fastdia/blob/main/docs/getting-started.md"
 Name: "{group}\Uninstall fastdia"; Filename: "{uninstallexe}"
 

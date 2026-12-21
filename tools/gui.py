@@ -29,6 +29,9 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
+# The fastdia logo in the page header and as the browser tab icon (packaging/icons, made from docs/logo.png).
+IMAGES = {"/logo.png": os.path.join(ROOT, "packaging", "icons", "logo-header.png"),
+          "/favicon.png": os.path.join(ROOT, "packaging", "icons", "fastdia-256.png")}
 sys.path.insert(0, TOOLS)
 import gui_plots  # noqa: E402
 
@@ -505,7 +508,7 @@ def make_handler(state, token):
             data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json"
                                                          else body).encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            self.send_header("Content-Type", ctype if ctype.startswith("image/") else ctype + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -526,6 +529,12 @@ def make_handler(state, token):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             if u.path == "/":
                 return self.send(200, PAGE, "text/html")
+            if u.path in IMAGES:
+                try:
+                    with open(IMAGES[u.path], "rb") as f:
+                        return self.send(200, f.read(), "image/png")
+                except OSError:
+                    return self.send(404, {"error": "no logo"})
             if not self.allowed():
                 return self.send(403, {"error": "forbidden"})
             if u.path == "/api/spec":
@@ -647,11 +656,12 @@ def main():
 PAGE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fastdia</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--muted:#5d6b7c;--line:#dde2e8;--acc:#1f6feb;--ok:#1a7f37;--warn:#b35900;--bad:#c62828}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line)}
-header h1{font-size:20px;margin:0}header .set{margin-left:auto;display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px}
+header h1{font-size:20px;margin:0;line-height:0}header h1 img{height:64px;width:auto}header .set{margin-left:auto;display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px}
 header input{width:280px}
 .wrap{display:grid;grid-template-columns:250px 1fr;min-height:calc(100vh - 56px)}
 nav{border-right:1px solid var(--line);padding:12px 10px;background:var(--card);overflow:auto}
@@ -695,7 +705,7 @@ pre.log{background:#0f1720;color:#d7e0ea;padding:12px;border-radius:8px;max-heig
 .modal .list div{padding:5px 10px;cursor:pointer;font-size:14px}.modal .list div:hover{background:#eef2f7}.modal .list div.sel{background:#dce8ff}
 .small{font-size:13px;color:var(--muted)}
 </style></head><body>
-<header><h1>fastdia</h1><span class="small">every command and option, in the browser</span>
+<header><h1><img src="/logo.png" alt="fastdia" onerror="this.replaceWith('fastdia')"></h1><span class="small">every command and option, in the browser</span>
 <div class="set">Work folder <input type="text" id="workdir" title="Commands run here; relative paths start here"><button id="wdBrowse">…</button>
 fastdia <input type="text" id="fastdia" style="width:220px"><button id="saveSet">Save</button><span id="setMsg"></span></div></header>
 <div class="wrap"><nav id="nav"></nav><main id="main"><p>Loading…</p></main></div>
