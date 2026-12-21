@@ -1,18 +1,28 @@
 #!/bin/sh
-# AppImage entry point: runs the bundled fastdia with the bundled AlphaPeptDeep model.
-#   ./fastdia-x86_64.AppImage search --fasta human.fasta --run run1.mzML --out report.tsv
-# Started with no arguments (for example by a double click) it prints the help and, when there is no
-# terminal to show it in, opens one if it can.
+# AppImage entry point.
+#   double-click, or no arguments   opens the fastdia browser interface (in a terminal window, which keeps it
+#                                   running; close that window to stop it)
+#   ./fastdia-x86_64.AppImage gui   the same, in this terminal
+#   ./fastdia-x86_64.AppImage search --lib human.fdlib --run run1.mzML ...   any fastdia command
 HERE="$(dirname "$(readlink -f "$0")")"
-if [ $# -eq 0 ] && [ ! -t 1 ] && [ -n "${APPIMAGE:-}" ]; then
-  for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do
-    if command -v "$term" >/dev/null 2>&1; then
-      case "$term" in
-        gnome-terminal) exec gnome-terminal -- sh -c "\"$APPIMAGE\" help; exec \"\${SHELL:-sh}\"" ;;
-        *) exec "$term" -e sh -c "\"$APPIMAGE\" help; exec \"\${SHELL:-sh}\"" ;;
-      esac
-    fi
-  done
+if [ "${1:-}" = gui ]; then
+  shift
+  exec "$HERE/usr/bin/fastdia-gui" "$@"
 fi
-[ $# -eq 0 ] && set -- help
+if [ $# -eq 0 ]; then
+  if [ -t 1 ]; then
+    exec "$HERE/usr/bin/fastdia-gui"
+  fi
+  if [ -n "${APPIMAGE:-}" ]; then
+    for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do
+      if command -v "$term" >/dev/null 2>&1; then
+        case "$term" in
+          gnome-terminal) exec gnome-terminal -- "$APPIMAGE" gui ;;
+          *) exec "$term" -e "$APPIMAGE" gui ;;
+        esac
+      fi
+    done
+  fi
+  exec "$HERE/usr/bin/fastdia-gui"
+fi
 exec "$HERE/usr/bin/fastdia" "$@"

@@ -37,3 +37,7 @@ Methods reimplemented:
 - CHIMERYS (Frejno et al., Nature Methods 2025, doi 10.1038/s41592-025-02663-w). The idea of
   explaining chimeric spectra as a non-negative sum of predicted spectra is used, in a local
   form, in deconvolve_candidates (src/scoring.cpp). No CHIMERYS code is public; written fresh.
+- Python (CPython, python-build-standalone builds), Copyright Python Software Foundation, PSF License Version 2.
+  The release packages (docs/install.md) include a trimmed copy of it to run the browser interface
+  (tools/gui.py); its license is kept in share/fastdia/python*/ (lib/python3.12/LICENSE.txt, or LICENSE.txt on
+  Windows). It is not part of the source code or the fastdia binary.

@@ -91,10 +91,17 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
           cmake --install build --prefix stage --strip
-      - name: Check the binary is self-contained and finds its bundled model
+      - uses: astral-sh/setup-uv@v6
+      - name: Add the browser interface and its Python (python-build-standalone via uv)
+        run: |
+          uv python install 3.12
+          py=$(uv python find --managed-python 3.12); pydir=$(dirname "$(dirname "$(readlink -f "$py")")")
+          packaging/add-gui.sh stage "$pydir"
+      - name: Check the binary is self-contained, finds its bundled model, and the interface route works
         run: |
           file stage/bin/fastdia | tee /dev/stderr | grep -q "statically linked"
-          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}"
+          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}" \
+            stage/share/fastdia/python/bin/python3 stage/share/fastdia/tools
       - name: Package (.tar.gz, AppImage)
         run: |
           curl -sSL -o /usr/local/bin/appimagetool \
@@ -141,13 +148,23 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
           cmake --install build --prefix stage --strip
-      - name: Check the .exe needs only Windows' own DLLs and finds its bundled model
+      - uses: astral-sh/setup-uv@v6
+      - name: Get Python for the browser interface (python-build-standalone via uv)
+        shell: pwsh
+        run: |
+          uv python install 3.12
+          $py = uv python find --managed-python 3.12
+          "PYDIR=$(Split-Path (Resolve-Path $py))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Add the browser interface
+        run: packaging/add-gui.sh stage "$(cygpath -u "$PYDIR")"
+      - name: Check the .exe needs only Windows' own DLLs, finds its bundled model, and the interface route works
         run: |
           objdump -p stage/bin/fastdia.exe | grep "DLL Name" | tee dlls.txt
           if grep -viE "DLL Name: (KERNEL32|USER32|ADVAPI32|SHELL32|WS2_32|msvcrt|api-ms-win-[a-z0-9-]+)\.dll" dlls.txt; then
             echo "::error::fastdia.exe depends on a DLL that Windows does not ship"; exit 1
           fi
-          bash packaging/smoke-test.sh stage/bin/fastdia.exe "${{ needs.prepare.outputs.version }}"
+          bash packaging/smoke-test.sh stage/bin/fastdia.exe "${{ needs.prepare.outputs.version }}" \
+            stage/share/fastdia/python/python.exe stage/share/fastdia/tools
       - name: Package (.zip)
         run: |
           name=fastdia-${{ needs.prepare.outputs.version }}-windows-x64
@@ -169,6 +186,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $path = (Get-ItemProperty HKCU:\Environment).Path
           if ($path -notlike "*fastdia-inst\bin*") { Write-Error "installer did not add fastdia to the user PATH"; exit 1 }
+          # The fastdia icon's command: the installed Python starts the interface (--help: no server, no browser).
+          & "$env:RUNNER_TEMP\fastdia-inst\share\fastdia\python\python.exe" -I -B "$env:RUNNER_TEMP\fastdia-inst\share\fastdia\tools\gui.py" --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\fastdia\fastdia.lnk" -ErrorAction SilentlyContinue
+          if (-not $lnk) { Write-Error "no fastdia icon in the Start menu"; exit 1 }
           Start-Process "$env:RUNNER_TEMP\fastdia-inst\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
       - uses: actions/upload-artifact@v4
         with:
@@ -212,10 +234,22 @@ jobs:
             echo "::error::fastdia links a library macOS does not ship"; exit 1
           fi
           bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}"
+      - uses: astral-sh/setup-uv@v6
+      - name: Python for the browser interface (python-build-standalone via uv), and the interface route
+        run: |
+          uv python install 3.12
+          py=$(uv python find --managed-python 3.12); pydir=$(cd "$(dirname "$(dirname "$py")")" && pwd -P)
+          (cd "$(dirname "$pydir")" && tar -czf "$GITHUB_WORKSPACE/python-${{ matrix.arch }}.tar.gz" \
+            -s "#^$(basename "$pydir")#python#" "$(basename "$pydir")")   # macOS tar: -s renames the folder
+          packaging/add-gui.sh stage "$pydir"
+          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}" \
+            stage/share/fastdia/python/bin/python3 stage/share/fastdia/tools
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: stage/bin/fastdia
+          path: |
+            stage/bin/fastdia
+            python-${{ matrix.arch }}.tar.gz
 
   # One universal binary (Apple silicon + Intel), a .tar.gz and an installer package.
   macos-package:
@@ -229,11 +263,17 @@ jobs:
         with:
           pattern: "{model,macos-*}"
       - name: Package (.tar.gz, .pkg)
-        run: packaging/macos/build-pkg.sh "${{ needs.prepare.outputs.version }}" macos-arm64/fastdia macos-x86_64/fastdia model/$MODEL dist
+        run: |
+          for a in arm64 x86_64; do mkdir -p py-$a && tar -C py-$a -xzf macos-$a/python-$a.tar.gz; done
+          packaging/macos/build-pkg.sh "${{ needs.prepare.outputs.version }}" macos-arm64/stage/bin/fastdia \
+            macos-x86_64/stage/bin/fastdia model/$MODEL dist py-arm64/python py-x86_64/python
       - name: Install the .pkg, run the installed fastdia
         run: |
           sudo installer -pkg dist/*.pkg -target /
-          bash packaging/smoke-test.sh /usr/local/bin/fastdia "${{ needs.prepare.outputs.version }}"
+          test -x /Applications/fastdia.app/Contents/MacOS/fastdia
+          test -f /Applications/fastdia.app/Contents/Resources/fastdia.icns
+          bash packaging/smoke-test.sh /usr/local/bin/fastdia "${{ needs.prepare.outputs.version }}" \
+            "/usr/local/share/fastdia/python-$(uname -m)/bin/python3" /usr/local/share/fastdia/tools
           arch -x86_64 /usr/local/bin/fastdia version || echo "(Rosetta not available on this runner; x86_64 slice tested in the macos job)"
       - uses: actions/upload-artifact@v4
         with:

@@ -1,7 +1,7 @@
 ; Windows installer for fastdia (Inno Setup 6). Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=1.2.3 /DStageDir=<cmake --install prefix> /DOutDir=dist packaging\windows\fastdia.iss
-; Per-user install (no administrator rights), adds fastdia to the user's PATH and a Start menu entry
-; that opens a command prompt ready for fastdia. Unsigned: Windows SmartScreen shows "Windows protected
+; Per-user install (no administrator rights): a fastdia icon (Start menu and desktop) that opens the browser
+; interface, a "fastdia command prompt" entry, and fastdia on the user's PATH. Unsigned: Windows SmartScreen shows "Windows protected
 ; your PC"; click "More info", then "Run anyway" (docs/install.md).
 
 #ifndef AppVersion
@@ -44,11 +44,19 @@ Source: "{#StageDir}\bin\fastdia.exe"; DestDir: "{app}\bin"; Flags: ignoreversio
 Source: "{#StageDir}\share\*"; DestDir: "{app}\share"; Flags: ignoreversion recursesubdirs
 
 [Icons]
+; The fastdia icon: opens the browser interface. Its console window keeps the interface running; close it to stop.
+Name: "{group}\fastdia"; Filename: "{app}\share\fastdia\python\python.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+  WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"; Comment: "Open fastdia in your browser"
+Name: "{autodesktop}\fastdia"; Filename: "{app}\share\fastdia\python\python.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+  WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"; Comment: "Open fastdia in your browser"; Tasks: desktopicon
 Name: "{group}\fastdia command prompt"; Filename: "{cmd}"; Parameters: "/K ""{app}\bin\fastdia.exe"" help"; WorkingDir: "{userdocs}"; IconFilename: "{app}\fastdia.ico"
 Name: "{group}\fastdia documentation"; Filename: "https://github.com/DeMarcoLab/fastdia/blob/main/docs/getting-started.md"
 Name: "{group}\Uninstall fastdia"; Filename: "{uninstallexe}"
 
 [Tasks]
+Name: desktopicon; Description: "Put a fastdia icon on the desktop"
 Name: addtopath; Description: "Add fastdia to PATH (lets you type fastdia in any terminal)"
 
 [Registry]
@@ -60,8 +68,12 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
   Check: IsAdminInstallMode and NeedsAddPath(ExpandConstant('{app}\bin')); Tasks: addtopath
 
 [Run]
-Filename: "{cmd}"; Parameters: "/K ""{app}\bin\fastdia.exe"" help"; WorkingDir: "{userdocs}"; \
-  Description: "Open a fastdia command prompt"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\share\fastdia\python\python.exe"; \
+  Parameters: "-I -B ""{app}\share\fastdia\tools\gui.py"" --packaged --fastdia ""{app}\bin\fastdia.exe"""; \
+  WorkingDir: "{userdocs}"; Description: "Open fastdia now"; Flags: postinstall nowait skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\share"
 
 [Code]
 function PathKey(): String;

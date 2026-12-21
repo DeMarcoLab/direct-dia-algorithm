@@ -1,9 +1,10 @@
 # Installing fastdia from a ready-made download
 
 No compiler, conda or Python needed. Each [release](https://github.com/DeMarcoLab/fastdia/releases) has a
-download for every system. Each one holds the `fastdia` program and AlphaPeptDeep's pre-trained model, so you can
-make a library and search straight away. To build from source instead, or for the helper scripts and the browser
-interface, see [Getting started](getting-started.md).
+download for every system. Each one holds the `fastdia` program, AlphaPeptDeep's pre-trained model and the
+[browser interface](gui.md) with its own small Python, so after installing you **click the fastdia icon** and
+analyse runs in your browser, without typing commands. To build from source instead, see
+[Getting started](getting-started.md).
 
 | System | Double-click installer | Or unpack and run |
 |---|---|---|
@@ -19,10 +20,11 @@ That is expected; the steps below get past it. `SHA256SUMS` in the release lists
 
 1. Double-click `fastdia-X.Y.Z-windows-x64-setup.exe`.
 2. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
-3. Click through the installer. It installs for your user only (no administrator rights needed) and adds
-   fastdia to your PATH.
-4. Start menu: **fastdia command prompt** opens a terminal where you can type `fastdia` commands. Any new terminal
-   works too.
+3. Click through the installer. It installs for your user only (no administrator rights needed), puts a
+   **fastdia** icon on the desktop and in the Start menu, and adds fastdia to your PATH.
+4. Double-click the **fastdia** icon: your browser opens the fastdia page. A black window opens too; keep it open
+   while you use fastdia and close it when you are done. **fastdia command prompt** in the Start menu opens a
+   terminal for `fastdia` commands.
 
 Uninstall from Settings > Apps, like any program. The `.zip` holds the same files: unpack it anywhere and run
 `bin\fastdia.exe`.
@@ -32,10 +34,13 @@ Uninstall from Settings > Apps, like any program. The `.zip` holds the same file
 1. Double-click `fastdia-X.Y.Z-macos-universal.pkg`. macOS says it "cannot verify the developer". Click **Done**
    (not "Move to Bin"), then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
    Alternatively, right-click the .pkg in Finder and choose **Open**.
-2. Click through the installer. It puts `fastdia` in `/usr/local/bin`, which Terminal already looks in.
-3. Open Terminal and type `fastdia help`.
+2. Click through the installer. It puts the **fastdia** app in Applications and the `fastdia` command in
+   `/usr/local/bin`.
+3. Open **fastdia** from Applications or Launchpad: your browser opens the fastdia page. A Terminal window opens
+   too; keep it open while you use fastdia and close it when you are done. (Commands: `fastdia help` in Terminal.)
 
-To remove it: `sudo rm -rf /usr/local/bin/fastdia /usr/local/share/fastdia /usr/local/share/doc/fastdia`.
+To remove it: `sudo rm -rf /Applications/fastdia.app /usr/local/bin/fastdia /usr/local/bin/fastdia-gui
+/usr/local/share/fastdia /usr/local/share/doc/fastdia`.
 
 From the `.tar.gz` instead: unpack it, then remove the download quarantine once with
 `xattr -dr com.apple.quarantine fastdia-X.Y.Z-macos-universal` and run `fastdia-X.Y.Z-macos-universal/bin/fastdia`.
@@ -46,11 +51,13 @@ The AppImage is one file that runs on any x86-64 distribution:
 
 ```bash
 chmod +x fastdia-X.Y.Z-linux-x86_64.AppImage
-./fastdia-X.Y.Z-linux-x86_64.AppImage help
+./fastdia-X.Y.Z-linux-x86_64.AppImage          # opens the browser interface (also by double-click)
+./fastdia-X.Y.Z-linux-x86_64.AppImage help     # any fastdia command
 ```
 
 If it says FUSE is missing, run it with `--appimage-extract-and-run` as the first argument, or use the
-`.tar.gz`: unpack it anywhere and run `bin/fastdia` (the program is one static file with no dependencies). To
+`.tar.gz`: unpack it anywhere and run `bin/fastdia-gui` for the interface or `bin/fastdia` for commands (the
+program is one static file with no dependencies). To
 type just `fastdia`, put the AppImage or `bin/fastdia` on your PATH, for example
 `ln -s "$PWD/fastdia-X.Y.Z-linux-x86_64/bin/fastdia" ~/.local/bin/fastdia`.
 
@@ -98,9 +105,11 @@ fastdia reads mzML; convert Thermo `.raw` files first ([section 3](usage.md#3-pr
 The model file sits next to the program (`share/fastdia/models/alphapeptdeep-v3.fdmodel`). fastdia uses it unless
 `$FASTDIA_MODEL_DIR` is set, `~/.fastdia/models/alphapeptdeep-v3.fdmodel` exists, or `--model` names another file.
 
-What the downloads do not include: DIA-NN (for the DIA-NN-predicted library, fastdia's other predictor), the
-Python helper scripts and the [browser interface](gui.md). For those, use the source download and its conda
-environment ([Getting started](getting-started.md)); they work with an installed `fastdia` too.
+In the interface started from the icon, **Analyse runs** and **Make a library** use the bundled AlphaPeptDeep
+model. What the downloads do not include: DIA-NN (fastdia's other predictor; install it separately and choose
+predictor "diann" with its path, which needs pandas and pyarrow from the source download's conda environment), and
+the Python libraries of the training and comparison helpers (numpy, pandas). For those, use the source download and
+its conda environment ([Getting started](getting-started.md)); they work with an installed `fastdia` too.
 
 ## For maintainers: making a release
 

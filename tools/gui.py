@@ -30,8 +30,10 @@ from urllib.parse import parse_qs, urlparse
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
 # The fastdia logo in the page header and as the browser tab icon (packaging/icons, made from docs/logo.png).
-IMAGES = {"/logo.png": os.path.join(ROOT, "packaging", "icons", "logo-header.png"),
-          "/favicon.png": os.path.join(ROOT, "packaging", "icons", "fastdia-256.png")}
+# In the source tree they are in packaging/icons; the installed packages (docs/install.md) put them in icons/.
+ICONS = next((d for d in (os.path.join(ROOT, "packaging", "icons"), os.path.join(ROOT, "icons"))
+              if os.path.isdir(d)), os.path.join(ROOT, "icons"))
+IMAGES = {"/logo.png": os.path.join(ICONS, "logo-header.png"), "/favicon.png": os.path.join(ICONS, "fastdia-256.png")}
 sys.path.insert(0, TOOLS)
 import gui_plots  # noqa: E402
 
@@ -159,7 +161,28 @@ GUIDED = [
      ["fasta", "run", "diann", "out-dir", "threads"], {}),
 ]
 
-FRIENDLY = {"run": "Runs (mzML)", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
+
+
+def packaged_guided():
+    """The installed packages (started from the fastdia icon) have no DIA-NN and no conda: make new libraries with
+    the AlphaPeptDeep model that ships with them, so 'Analyse runs' needs only runs and a FASTA."""
+    out = []
+    for g in GUIDED:
+        g = list(g)
+        if g[0] == "analyse":
+            g[3] = ("Find the peptides and proteins in your runs. The first time, give the FASTA: the library is "
+                    "predicted with AlphaPeptDeep (set your instrument and collision energy), saved and reused. "
+                    "Later, pick the library by its name.")
+            g[5] = ["run", "fasta", "library", "apd-instrument", "apd-nce", "label", "out", "threads", "predictor",
+                    "diann"]
+            g[6] = dict(g[6], predictor="alphapeptdeep")
+        elif g[0] == "library":
+            g[6] = dict(g[6], predictor="alphapeptdeep")
+        out.append(tuple(g))
+    return out
+
+
+FRIENDLY = {"apd-instrument": "Instrument", "apd-nce": "Collision energy (NCE)", "run": "Runs (mzML)", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
             "out": "Output", "threads": "Threads", "label": "Label", "model": "Model", "config": "Config file",
             "step": "Step", "qc-json": "QC report (JSON)", "out-lib": "Library to write", "fdr": "FDR"}
 
@@ -632,14 +655,22 @@ def main():
     ap.add_argument("--fastdia", default=None, help="fastdia program (default: found in build/)")
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     ap.add_argument("--token", default=None, help=argparse.SUPPRESS)  # fixed token, for tests
+    ap.add_argument("--packaged", action="store_true",
+                    help="started from an installed package: new libraries use the bundled AlphaPeptDeep model")
     a = ap.parse_args()
+    if a.packaged:
+        GUIDED[:] = packaged_guided()
+        PY_TOOLS.remove("apd_check.py")  # developer check against peptdeep: needs numpy and peptdeep
     state = State(os.path.abspath(a.workdir), a.fastdia or find_fastdia())
     print("reading the options of every tool ...", flush=True)
     state.load()
     for tool, err in state.errors.items():
         print(f"  {tool}: not available ({err})", flush=True)
     token = a.token or secrets.token_urlsafe(16)
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(state, token))
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(state, token))
+    except OSError:  # port taken (e.g. the interface is already open in another window): any free port
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state, token))
     url = f"http://127.0.0.1:{srv.server_address[1]}/?token={token}"
     print(f"fastdia GUI: {url}\n(keep this window open while you use it; Ctrl+C to stop)", flush=True)
     if not a.no_browser:
