@@ -5,6 +5,9 @@
 # FASTDIA_COMMAND may carry arguments, e.g. "fastdia.AppImage --appimage-extract-and-run".
 set -euo pipefail
 cmd=$1; version=$2
+# The library and bench steps run in a temporary folder: make a relative program path absolute.
+read -r exe rest <<< "$cmd"
+case "$exe" in /*) ;; *) [ -e "$exe" ] && cmd="$PWD/$exe${rest:+ $rest}" ;; esac
 tmp=$(mktemp -d)
 unset FASTDIA_MODEL_DIR
 $cmd version | tee "$tmp/v.txt"
