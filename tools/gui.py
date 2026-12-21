@@ -331,10 +331,13 @@ RUN_EXT = (".mzml", ".raw")
 
 def find_raw_converter():
     # The release packages (docs/install.md) ship it in thermorawfileparser/ next to the interface's tools/.
-    for name in ("ThermoRawFileParser.exe" if os.name == "nt" else "ThermoRawFileParser", "ThermoRawFileParser.exe"):
-        p = os.path.join(ROOT, "thermorawfileparser", name)
-        if os.path.isfile(p) and (os.name == "nt" or not p.endswith(".exe") or shutil.which("mono")):
-            return p
+    import platform
+    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    for folder in ("thermorawfileparser", "thermorawfileparser-" + arch):  # macOS: one folder per processor
+        for name in ("ThermoRawFileParser.exe" if os.name == "nt" else "ThermoRawFileParser", "ThermoRawFileParser.exe"):
+            p = os.path.join(ROOT, folder, name)
+            if os.path.isfile(p) and (os.name == "nt" or not p.endswith(".exe") or shutil.which("mono")):
+                return p
     for name in ("ThermoRawFileParser", "ThermoRawFileParser.exe", "thermorawfileparser", "ThermoRawFileParser.sh"):
         p = shutil.which(name)
         if p:

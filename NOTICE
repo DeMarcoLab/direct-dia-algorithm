@@ -43,5 +43,5 @@ Methods reimplemented:
   Windows). It is not part of the source code or the fastdia binary.
 - ThermoRawFileParser (compomics/ThermoRawFileParser, Hulstaert et al., J. Proteome Res. 2020), Apache License 2.0,
   which includes Thermo Fisher Scientific's RawFileReader under the RawFileReader license. The release packages
-  (docs/install.md) include an unmodified copy in share/fastdia/thermorawfileparser/, with its license files, so the
+  (docs/install.md) include an unmodified copy (1.4.5 on Windows, 2.0.0-dev on macOS and Linux) in share/fastdia/thermorawfileparser*/, with its license files, so the
   browser interface can convert Thermo .raw files to mzML. It is not part of the source code or the fastdia binary.

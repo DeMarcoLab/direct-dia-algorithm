@@ -97,9 +97,7 @@ jobs:
           uv python install 3.12
           py=$(uv python find --managed-python 3.12); pydir=$(dirname "$(dirname "$(readlink -f "$py")")")
           packaging/add-gui.sh stage "$pydir"
-      - name: Add ThermoRawFileParser (Thermo .raw -> mzML), if a self-contained build exists
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
         run: packaging/add-trfp.sh stage linux
       - name: Check the binary is self-contained, finds its bundled model, and the interface route works
         run: |
@@ -163,8 +161,6 @@ jobs:
         run: packaging/add-gui.sh stage "$(cygpath -u "$PYDIR")"
       - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: packaging/add-trfp.sh stage windows
       - name: Check the .exe needs only Windows' own DLLs, finds its bundled model, and the interface route works
         run: |
@@ -272,8 +268,6 @@ jobs:
         with:
           pattern: "{model,macos-*}"
       - name: Package (.tar.gz, .pkg)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for a in arm64 x86_64; do mkdir -p py-$a && tar -C py-$a -xzf macos-$a/python-$a.tar.gz; done
           export ADD_TRFP=1
