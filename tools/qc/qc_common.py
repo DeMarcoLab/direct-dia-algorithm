@@ -29,7 +29,8 @@ def spectronaut_to_diann(pid):
     seq, z = m.group(1), m.group(2)
     for k, v in _SN_MODS.items():
         seq = seq.replace(k, v)
-    seq = re.sub(r"^\[[^\]]*\]", "", seq)  # N-terminal annotations such as [Acetyl (Protein N-term)] are not supported
+    # Other modifications, N-terminal ones such as [Acetyl (Protein N-term)] included, are not in the panel's
+    # notation yet: skip the precursor rather than label the unmodified peptide with it.
     if "[" in seq:
         return None
     # Spectronaut reports carbamidomethyl only where it was set; fastdia/DIA-NN always write it
