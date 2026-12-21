@@ -2,10 +2,10 @@
 
 Written 2026-12-16 for Alex's question: "what we are currently doing in fastDIA, what is known that AlphaDIA is
 doing, what is Spectronaut doing and what is done by DIA-NN", plus CHIMERYS. This is a survey only; no engine code
-was changed. The FDR is assumed fixed (predicted decoys, R18). The ID numbers quoted come from Alex's HeLa 250 pg
+was changed. The FDR is assumed fixed (predicted decoys). The ID numbers quoted come from Alex's HeLa 250 pg
 run (docs/reports/fastdia-id-gap.md).
 
-## Licence note on the DIA-NN source (needs Alex's decision, see goals.md R6)
+## Licence note on the DIA-NN source (needs Alex's decision)
 
 - **No DIA-NN 2.0 engine source exists on GitHub.** vdemichev/DiaNN (and the fork alex-demarco/DiaNN) holds
   the GUI, headers (Eigen, MiniDNN) and `src/cpu_info.h` only. The engine itself is closed.
@@ -13,14 +13,14 @@ run (docs/reports/fastdia-id-gap.md).
   f2c8a78f (2021-07-08).
 - **That file is CC BY 4.0, not "all rights reserved".** The repository's LICENSE.txt at the time said "The file
   /src/diann.cpp is licensed under the Creative Commons Attribution 4.0 International License".
-- **R6 is therefore based on a wrong premise for that one file**: CC BY 4.0 allows reuse with attribution.
+- **The project's rule on DIA-NN code is therefore based on a wrong premise for that one file**: CC BY 4.0 allows reuse with attribution.
 - **What I did**: to describe DIA-NN's matching below, I read the 1.7.12 file. No code was copied into fastdia.
-  R6 says only methods from DIA-NN's papers and documentation are reimplemented, so reading the source is
+  That rule says only methods from DIA-NN's papers and documentation are reimplemented, so reading the source is
   already a small departure, which I am flagging here. The DIA-NN section below is labelled by where each
   statement comes from.
 - **Options for Alex**:
-  - (a) Keep R6 as it is. Use the DIA-NN papers only, and drop the source-derived items from the plan below.
-  - (b) Amend R6: allow ideas from the CC BY 4.0 1.7.12 file, cited, with attribution in NOTICE. Still no
+  - (a) Keep the rule as it is. Use the DIA-NN papers only, and drop the source-derived items from the plan below.
+  - (b) Amend the rule: allow ideas from the CC BY 4.0 1.7.12 file, cited, with attribution in NOTICE. Still no
     copying from anything newer, which is closed.
 - 1.7.12 is five years and many versions old. It shows the design, not what 2.7 does today.
 
@@ -158,17 +158,17 @@ each fragment against a single reference elution profile and adds features that 
 - **Speed**: 4.9× faster than DIA-NN, 1.7× slower than Spectronaut (including library prediction).
 - **Quantification**: coefficients traced across scans form a pseudo-XIC.
 - **Relevance**: the only published deconvolution approach shown to hold FDR. It costs a regression per
-  spectrum, which needs care for G1 (speed).
+  spectrum, which needs care for speed.
 
 ## What to try first in fastdia (proposal for discussion)
 
-Ordered by measured or expected gain per unit of work. Each step is judged with the entrapment test (R12), not
+Ordered by measured or expected gain per unit of work. Each step is judged with the entrapment test, not
 only by ID counts.
 
 1. **Put the measured wins into the engine.**
    - MS1 features (+2.5k) and a nonlinear classifier (+1.6k) are the two biggest measured gains. Every tool
      above has both.
-   - The classifier has to be C++ (R1). A small MLP or gradient-boosted trees, both easy to write without
+   - The classifier has to be C++. A small MLP or gradient-boosted trees, both easy to write without
      dependencies.
 2. **Score against one reference elution profile**, the median or best-fragment profile.
    - Replaces the summed trace.

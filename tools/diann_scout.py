@@ -8,8 +8,8 @@ two ordinary DIA-NN runs:
                     default) or FASTA entry (--scout-by protein), ranked by the same
                     detectability heuristic as `fastdia --scout-top N`. A lenient gate
                     (precursor q <= --scout-q, default 0.05, proteotypic precursors) marks
-                    genes/proteins as "seen". Decoy hits count exactly like target hits (R10), and
-                    seen proteins are the union over all runs (R11).
+                    genes/proteins as "seen". Decoy hits count exactly like target hits, and
+                    seen proteins are the union over all runs.
   stage 2 (expand)  DIA-NN searches every peptide of the seen genes/proteins, with the final FDR
                     (--fdr, default 0.01) and, by default, the mass accuracies and scan window
                     that DIA-NN found in stage 1 (so it skips that optimisation).
@@ -25,7 +25,7 @@ How DIA-NN is restricted to a peptide subset (--via):
                           exactly as in a normal library-free search. DIA-NN predicts spectra
                           only for the kept peptides in each stage.
   library                 Filter the full predicted library (made once per FASTA + settings in
-                          ~/.fastdia/libraries, R8) to the subset, as .parquet with the original
+                          ~/.fastdia/libraries) to the subset, as .parquet with the original
                           column types and fragment order (DIA-NN README, "Spectral library
                           formats"), and give it to DIA-NN with --lib. No prediction per stage;
                           best when the same FASTA is searched again and again.
@@ -45,7 +45,7 @@ Examples
 
 Outputs in --out-dir: stage1/ and stage2/ (peptide lists, DIA-NN reports and logs),
 full/ (with --compare-full), summary.md and summary.tsv. The final result is
-stage2/report.parquet. Its q-values are NOT trusted until checked by entrapment (R12): see
+stage2/report.parquet. Its q-values are NOT trusted until checked by entrapment: see
 docs/usage.md section 9.
 
 Needs Python >= 3.8. Reading .parquet reports and --via library also need pandas + pyarrow
@@ -277,7 +277,7 @@ def is_proteotypic(r):
 
 
 def gate(rows, scout_q, acc_index, pep_prots):
-    """Proteins seen in the scout: proteotypic precursor at q <= scout_q, target OR decoy (R10).
+    """Proteins seen in the scout: proteotypic precursor at q <= scout_q, target OR decoy.
 
     Returns (seen protein indices, stats)."""
     by_t, by_d = set(), set()
@@ -394,7 +394,7 @@ def filter_library(src, dst, keep):
 
 def resolve_full_library(a, settings):
     """The full predicted library as a table DIA-NN reads with --lib (.parquet or .tsv), from the
-    default library folder (R8: generate with DIA-NN once, asking first unless --generate)."""
+    default library folder (generate with DIA-NN once, asking first unless --generate)."""
     if a.library:
         src = a.library
     else:
@@ -634,7 +634,7 @@ def run(a):
     rows1 = read_report(rep1)
     if not any("Decoy" in r for r in rows1[:1]) and rows1:
         sys.exit(f"{rep1} has no 'Decoy' column: this DIA-NN did not report decoys (--report-decoys), so the "
-                 "scout gate cannot treat decoys like targets (docs/goals.md R10). Use DIA-NN 1.9 or later.")
+                 "scout gate cannot treat decoys like targets. Use DIA-NN 1.9 or later.")
     seen, st = gate(rows1, a.scout_q, acc_index, prots)
     if st["decoy_rows"] == 0:
         print("warning: no decoy passed the scout gate; with a lenient gate some normally do. Check the stage-1 "
@@ -642,7 +642,7 @@ def run(a):
     if st["decoy_rows_unmapped"]:
         frac = st["decoy_rows_unmapped"] / st["decoy_rows"]
         msg = (f"{st['decoy_rows_unmapped']} of {st['decoy_rows']} decoy rows at the gate have no protein ID that "
-               "matches the FASTA, so their proteins cannot be expanded (R10 symmetric gate).")
+               "matches the FASTA, so their proteins cannot be expanded.")
         if frac > 0.05:
             sys.exit("error: " + msg + " Check how Protein.Ids is written in stage1/report and the FASTA headers.")
         print("warning: " + msg, file=sys.stderr)
@@ -737,7 +737,7 @@ def write_summary(a, s, rows2, rows_full):
                       f"{os.path.join(a.out_dir, 'stage2', 'report.parquet')} --ratio {s['r_eff']:.4f}`."]
         row.update(entrapment_ratio_stage2=round(s["r_eff"], 5))
     lines += ["", "Not yet validated: stage-2 q-values come from a search of a selected subset (proposal, FDR risks "
-                  "1-4). Check with an entrapment FASTA before trusting them (docs/goals.md R12, docs/usage.md section 9).", ""]
+                  "1-4). Check with an entrapment FASTA before trusting them (docs/usage.md section 9).", ""]
     with open(os.path.join(a.out_dir, "summary.md"), "w") as f:
         f.write("\n".join(lines))
     with open(os.path.join(a.out_dir, "summary.tsv"), "w", newline="") as f:
@@ -757,7 +757,7 @@ def fake_diann(argv):
     """Stands in for DIA-NN: reads the peptide subset and writes a .tsv report (DIA-NN 1.x style).
 
     Every searched peptide of protein A* is 'found'; of protein B* nothing is found; a decoy of
-    a peptide of protein D* passes the lenient gate, so D must be expanded too (R10)."""
+    a peptide of protein D* passes the lenient gate, so D must be expanded too."""
     args, i = {}, 0
     multi = defaultdict(list)
     while i < len(argv):
@@ -874,7 +874,7 @@ def self_test():
         assert run(a) == 0
         exp = open(os.path.join(out, "stage2", "expand_peptides.txt")).read().split()
         exp_prots = {proteins[i][0] for p in exp for i in prots[p]}
-        assert exp_prots == {"A1", "A2", "D1"}, exp_prots  # B never seen; D seen only through a decoy (R10)
+        assert exp_prots == {"A1", "A2", "D1"}, exp_prots  # B never seen; D seen only through a decoy
         assert set(exp) == {p for p in order if any(proteins[i][0] in exp_prots for i in prots[p])}
         cmd2 = open(os.path.join(out, "stage2", "fake.log")).read()
         assert "--mass-acc 11 --mass-acc-ms1 6 --window 7" in cmd2, cmd2

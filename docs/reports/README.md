@@ -18,4 +18,3 @@ fastdia is in the [main docs](../../README.md). Numbers in older reports may be 
 | [diann-scout-results.md](diann-scout-results.md) | DIA-NN-only scout-then-expand search |
 | [proposal-protein-guided-search.md](proposal-protein-guided-search.md) | Proposal: scout, then expand |
 | [proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md) | Proposal and pilot results for the HeLa QC mode |
-| [audit.md](audit.md) | Audit of the code against goals.md |

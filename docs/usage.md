@@ -436,7 +436,7 @@ fastdia only, with RTs far from DIA-NN's, are the first place to look for false 
 ## 7. Check the FDR with entrapment
 
 Before trusting a mode that affects FDR (for example the scout), add proteins that cannot be in the sample and count
-how many are reported (docs/goals.md R12):
+how many are reported:
 
 ```bash
 python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta          # + shuffled copies, r = 1
@@ -485,7 +485,7 @@ What it does:
    and searches all runs with it, with `--qvalue` = `--scout-q` (default 0.05) and `--report-decoys`. Prediction and
    search are separate DIA-NN calls, as DIA-NN 2.x requires.
 3. **Gate**: a protein is "seen" when any of its proteotypic precursors passes `--scout-q` in any run, **target or
-   decoy** (goals R10, R11). The tool stops if the report has no decoys or their protein IDs do not match the FASTA,
+   decoy**. The tool stops if the report has no decoys or their protein IDs do not match the FASTA,
    because then the gate would not be symmetric.
 4. **Stage 2, expand**: DIA-NN predicts and searches every peptide of the seen genes (`stage2/expand_peptides.txt`) at `--fdr`
    (default 0.01). By default it reuses the MS2/MS1 mass accuracies and scan window that DIA-NN reported at the end of
@@ -527,7 +527,7 @@ peptides with r of the scout and new peptides with r of the rest, is in the resu
 
 **FDR: not trusted yet.** Stage 2 searches a subset chosen from the same data, so its q-values can be optimistic
 (proposal, risks 1 to 4: subset-search inflation, data used twice, protein-level FDR). Run the entrapment check of
-section 7 on it before using the results (goals R12):
+section 7 on it before using the results:
 
 ```bash
 python3 tools/entrapment.py make --fasta human.fasta --out human_entrap.fasta
@@ -550,7 +550,7 @@ Plain-language guide: [qc-mode.md](qc-mode.md). Training: [qc-training.md](qc-tr
 For instrument QC with a known digest (HeLa): a fully analysed run in seconds, with a QC verdict. Instead of
 the whole predicted library and classifiers trained on each run, `fastdia qc` searches a fixed **panel** of
 precursors seen in most earlier QC runs and scores them with a **frozen network** trained on those runs. This is
-the one place fastdia uses a model trained by us (docs/goals.md R7a); the normal `search` is unchanged. Design
+the one place fastdia uses a model trained by us; the normal `search` is unchanged. Design
 and open risks: [proposal-pretrained-hela-model.md](reports/proposal-pretrained-hela-model.md).
 
 **Once, from earlier QC runs** (say 30-500 runs of one instrument, with DIA-NN and/or Spectronaut reports).
@@ -568,7 +568,7 @@ python tools/qc/make_training_set.py --features train/RUN.features.tsv \
     --labels diann/report.parquet spectronaut/RUN_Report.tsv --mode consensus --out train/RUN.npz
 # 4. train, holding out whole runs (e.g. another month or the Astral runs), and write the model
 python tools/qc/train_qc_model.py --data train/*.npz --test-frac 0.2 --label "HeLa-QC Exploris 250pg" --out hela_qc.fdqc
-# 5. reference: QC metrics of runs you consider good, and the entrapment result (R12)
+# 5. reference: QC metrics of runs you consider good, and the entrapment result
 for f in good/*.mzML; do fastdia qc --lib hela_panel.fdlib --model hela_qc.fdqc --run "$f" --out good/qc.tsv; done
                                                                                   # writes good/<run>.qc.json
 python tools/qc/add_reference.py --model hela_qc.fdqc --qc-json good/*.qc.json \

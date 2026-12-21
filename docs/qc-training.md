@@ -19,7 +19,7 @@ This page takes you from a folder of QC runs to a trained model that `fastdia qc
 in seconds. It is written so someone else in the lab can retrain it, for example for a new instrument. Why the
 QC mode exists, how it works and its pilot results are in
 [proposal-pretrained-hela-model.md](reports/proposal-pretrained-hela-model.md). The command-line reference is in
-[usage.md](usage.md), section 10. The rule that allows a trained model here is R7a in [goals.md](goals.md).
+[usage.md](usage.md), section 10.
 
 One model fits one **instrument + method + load range**, for example "Exploris 480, FAIMS, 25 min, 250 pg-1 ng".
 A model trained on Exploris runs is not expected to work on Astral runs. Train a separate model for each, or
@@ -52,7 +52,7 @@ python tools/qc/entrapment_ids.py --library ~/.fastdia/libraries/human_ath.<key>
 
 Search the label runs with DIA-NN and Spectronaut using `human_ath.fasta` too, so the labels and the library
 describe the same peptides. (Without entrapment you can still train, with `"entrapment_ids": ""`, but nothing
-then checks the model's real FDR, so docs/goals.md R12 is not met.)
+then checks the model's real FDR, so the model's q-values are not yet validated.)
 
 ### 2. The config
 

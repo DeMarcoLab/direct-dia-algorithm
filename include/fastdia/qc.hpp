@@ -1,4 +1,4 @@
-// HeLa QC mode (docs/goals.md R7a): the panel library and the run's QC metrics. Written fresh for fastdia.
+// HeLa QC mode: the panel library and the run's QC metrics. Written fresh for fastdia.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -31,7 +31,7 @@ struct PanelStats {
 
 // Keeps the panel's targets and their decoy partners. With panel RTs, a robust linear map from panel RT to
 // library RT is fitted on the kept targets and replaces their predicted RT; each decoy takes its target's
-// new RT, so targets and decoys keep the same RT information (G2, R10). Fragment intensities stay predicted
+// new RT, so targets and decoys keep the same RT information. Fragment intensities stay predicted
 // for both. Decoys without a partner are dropped (they would keep a predicted RT the targets no longer have).
 Library panel_library(const Library& lib, const PanelSpec& panel, PanelStats* stats = nullptr);
 

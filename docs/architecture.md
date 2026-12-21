@@ -47,7 +47,7 @@ ctest --test-dir build -C Release --output-on-failure
 | Experiments | `src/experiments.cpp` | Opt-in `FASTDIA_*` score experiments, the score cache and diagnostic dumps, kept out of `search()` (docs/reports/scores.md, Developer aids). |
 | 10 Quant | `src/pipeline.cpp` `search` | First version: sum of the 3 largest fragment areas. |
 | Scout/expand | `src/scout.cpp` | `--scout-top N`: top-N proteotypic peptides per protein (heuristic rank from the feasibility test); symmetric target/decoy gate at `--scout-q` 5 %; union of seen proteins over runs; then all peptides of proteins seen. |
-| HeLa QC mode | `src/qc_model.cpp`, `src/qc.cpp`, `fastdia qc` / `subset-lib` in `app/main.cpp`, `tools/qc/` | Goals R7a: fixed panel library (`panel_library`: kept targets, their decoys, empirical RT shared by each pair), frozen network (`.fdqc`, `qc_classify`) in place of step 9's per-run classifiers, QC metrics and JSON report (`qc_metrics`, `write_qc_json`). Training is offline in `tools/qc/` (numpy), driven by `train_pipeline.py` (docs/qc-training.md). |
+| HeLa QC mode | `src/qc_model.cpp`, `src/qc.cpp`, `fastdia qc` / `subset-lib` in `app/main.cpp`, `tools/qc/` | Fixed panel library (`panel_library`: kept targets, their decoys, empirical RT shared by each pair), frozen network (`.fdqc`, `qc_classify`) in place of step 9's per-run classifiers, QC metrics and JSON report (`qc_metrics`, `write_qc_json`). Training is offline in `tools/qc/` (numpy), driven by `train_pipeline.py` (docs/qc-training.md). |
 | Release packages | `.github/workflows/release.yml`, `packaging/`, `Dockerfile`, `src/platform.cpp` | Ready-made downloads (docs/install.md): static binaries (`-DFASTDIA_STATIC=ON`) with the converted AlphaPeptDeep model installed in `share/fastdia/models`, found relative to the binary (`executable_dir`); Windows Inno Setup installer, macOS universal `.pkg`, Linux AppImage, container image; draft GitHub release on a `vX.Y.Z` tag. |
 | 11-13 MBR, proteins, LFQ | `include/fastdia/pipeline.hpp` (interfaces described) | Planned. |
 
@@ -93,7 +93,7 @@ measured against the simulation's ground truth.
 | `--scout-top 5` | 3,956 (321) | 349 k | 135.9 k (102 %) | 1.48 % | 13.0 s |
 
 With the symmetric gate the scout's real false rate is no higher than the full search's. The full search is itself
-above the nominal 1 % (goals.md G2, see [audit.md](reports/audit.md)); MS1 features are the planned fix.
+above the nominal 1 %; MS1 features are the planned fix.
 
 ## Next steps, in order
 

@@ -76,13 +76,13 @@ library:
                         SciexTOF, ThermoTOF; other names -> Lumos)
   --nce X               predict-lib: normalised collision energy (default 30, as AlphaPeptDeep)
   --decoys MODE         predict-lib: predicted (default: a shuffled copy of the FASTA, predicted by the
-                        same model, docs/goals.md R18) or mutated (DIA-NN-style residue mutation)
+                        same model) or mutated (DIA-NN-style residue mutation)
 
   An .fdlib holds steps 1-4 done (digest, prediction, decoys, flattened fragments) plus how it was
   made. It does not depend on the gradient: retention times are relative and are calibrated per
   run, so one .fdlib serves every gradient length and every run of that FASTA.
 
-HeLa QC mode (docs/goals.md R7a, docs/usage.md "HeLa QC mode"):
+HeLa QC mode (docs/usage.md "HeLa QC mode"):
   qc                    searches a fixed panel library with a frozen network trained on earlier runs
                         (tools/qc/), instead of training classifiers on each run, and writes a QC report.
   --model FILE          the frozen network (.fdqc). Without it, qc uses the normal per-run classifiers
@@ -369,8 +369,8 @@ int digest_cmd(const Args& a) {
   return 0;
 }
 
-// Steps 1-4 with AlphaPeptDeep's pre-trained models run inside fastdia (docs/goals.md R7): digest,
-// predict targets, predict the shuffled decoy proteome with the same model (R18), flatten, save.
+// Steps 1-4 with AlphaPeptDeep's pre-trained models run inside fastdia: digest,
+// predict targets, predict the shuffled decoy proteome with the same model, flatten, save.
 int predict_lib_cmd(const Args& a) {
   if (!a.count("fasta") || !a.count("out-lib")) throw std::runtime_error("predict-lib needs --fasta and --out-lib");
   set_threads(a);
@@ -523,7 +523,7 @@ int search_cmd(const Args& a) {
     }
   } else {
     // Scout every run and pool the seen proteins (same gate for targets and decoys, union over
-    // runs: docs/goals.md R10-R11). Then search the one expand library in every run, reusing that
+    // runs). Then search the one expand library in every run, reusing that
     // run's scout calibration. With one run the indexed run is kept; with several, runs are read again.
     const auto rows = scout_rows(lib, scout_top);
     std::vector<uint8_t> seen(lib.protein_names.size(), 0);
@@ -614,7 +614,7 @@ int qc_cmd(const Args& a) {
               << model.features.size() << " features, " << model.layers.size() << " layers, "
               << model.reference.size() << " reference metrics\n";
     if (model.info_value("entrapment").empty())
-      std::cerr << "  warning: this model records no entrapment result; its q-values are not validated (docs/goals.md R12)\n";
+      std::cerr << "  warning: this model records no entrapment result; its q-values are not validated\n";
   } else {
     std::cerr << "no --model: per-run classifiers (training-data mode)\n";
   }
@@ -704,7 +704,7 @@ int bench(const Args& a) {
   Library used;
   RunResult r;
   run_one(lib, run, search_params(a), std::stoi(get(a, "scout-top", "0")), std::stod(get(a, "scout-q", "0.05")), used, r);
-  // Ground truth is known here: the real false-target rate among reported targets (docs/goals.md R12).
+  // Ground truth is known here: the real false-target rate among reported targets.
   int64_t ids = 0, wrong = 0;
   for (int64_t i = 0; i < used.size(); ++i) {
     if (used.decoy[i] || r.qvalue[i] > 0.01) continue;

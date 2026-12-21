@@ -31,7 +31,7 @@ def main():
     ap.add_argument("--runs", nargs="*", default=None, help="only these runs (names without extension), e.g. the training runs")
     ap.add_argument("--entrap-ids", default=None,
                     help="entrapment precursors (tools/qc/entrapment_ids.py): a random sample is added to the panel, "
-                         "with predicted RT, so test runs can be checked for their real FDR (docs/goals.md R12)")
+                         "with predicted RT, so test runs can be checked for their real FDR")
     ap.add_argument("--entrap-ratio", type=float, default=1.0, help="entrapment precursors per panel precursor (1)")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", required=True, help="panel TSV (Precursor.Id, iRT, n_runs, frac)")

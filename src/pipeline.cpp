@@ -469,7 +469,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   const auto tc = std::chrono::steady_clock::now();
   FdrResult f;
   if (p.qc_model) {
-    // HeLa QC mode: one frozen network, no per-run training (docs/goals.md R7a)
+    // HeLa QC mode: one frozen network, no per-run training
     for (int ft : p.qc_model->features)
       if (!is_classifier_feature(ft) && ft != kSelectionScore)
         throw std::runtime_error(std::string("QC model needs feature ") + feature_name(ft) +

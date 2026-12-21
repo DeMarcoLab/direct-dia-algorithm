@@ -65,11 +65,11 @@ of the same spectra. From the published DIA-NN methods (Demichev 2020) the diffe
   radius 5) and searches again. fastdia's calibration and peak width settings were checked in 5 and 6 and matter little
   here.
 
-## What this means for fastdia (in line with docs/goals.md)
+## What this means for fastdia
 
 1. **Add MS1 features in the C++ engine** (`run.hpp` already has a TODO for an MS1 index). About +2,500 IDs, and it
    also fixes the FDR worry noted earlier (MS1 tells Met-ox variants apart).
-2. **Replace LDA with a small non-linear classifier written in C++** (gradient-boosted trees or a small MLP; R1 rules
+2. **Replace LDA with a small non-linear classifier written in C++** (gradient-boosted trees or a small MLP; the project rules
    out calling Python). About +1,600 IDs.
 3. **Stronger per-fragment MS2 scores** (best-fragment correlation, interference down-weighting, more fragments in
    scoring than in selection). This is the biggest remaining piece and is a research step, not a parameter.
@@ -81,8 +81,8 @@ MS1 spectra). Closing the rest needs 3.
 ## Caveats
 
 - The classifier and MS1 tests ran in Python on fastdia's candidate dump (scikit-learn, pyteomics). That was only to
-  measure the effect, in a scratch folder, and nothing of it is in the repository (R1, R3, R16).
-- **R12: these gains are not yet checked with entrapment.** A stronger classifier can overfit and inflate IDs. 6 % of
+  measure the effect, in a scratch folder, and nothing of it is in the repository.
+- **These gains are not yet checked with entrapment.** A stronger classifier can overfit and inflate IDs. 6 % of
   the new IDs are not DIA-NN IDs (3.5 % before). Before any of this goes into fastdia, it needs the
   Swiss-Prot + shuffled entrapment run, as for the scout.
 - One run, one instrument, one load (250 pg). At higher loads the gap is probably smaller (95 % of the top
@@ -167,7 +167,7 @@ Same Swiss-Prot + shuffled (1:1) search with DIA-NN 2.7, one run, combined estim
 So on this run DIA-NN holds 1 % at every level when its protein/gene q-values are used, and **the protein-level q
 filter matters**: without it DIA-NN's gene list is at 2.35 %. Wen et al. 2025 found DIA-NN's protein-level FDR
 too high on most of their datasets with older versions; this one run does not show that for 2.7, but it is one
-run and 11 entrapment proteins. fastdia needs a protein/gene-level FDR (it has none: R9-R11 only cover the scout
+run and 11 entrapment proteins. fastdia needs a protein/gene-level FDR (it has none: the scout FDR rules only cover the scout
 gate) and a fix for its precursor-level calibration.
 
 ### Idea 1: smoothed traces, wider window, sub-cycle apex
@@ -194,7 +194,7 @@ is a per-scan spectrum match (matched filter against the predicted spectrum), se
 
 ## Protein FDR added, and why the precursor FDR is ~2x (2026-12-16)
 
-### Protein/gene-level FDR (R17)
+### Protein/gene-level FDR
 
 fastdia now reports `protein_group`, `pg_qvalue`, `genes`, `gg_qvalue` (picked target-decoy on each group's best
 precursor, see [usage.md](../usage.md#report-columns)). Same HeLa run, Swiss-Prot + shuffled entrapment:
@@ -243,7 +243,7 @@ decoys are the odd one out. DIA-NN also uses mutated decoys and gets 0.49 %, so 
 differs (not documented in detail; not checked).
 
 **Suggested fix:** predict the decoys too. Make a decoy FASTA (shuffled or reversed proteins, C-terminal K/R kept),
-have DIA-NN predict it in the same step as the targets (R7: DIA-NN stays the only predictor), and import it as the
+have DIA-NN predict it in the same step as the targets (DIA-NN was then the only predictor), and import it as the
 decoy set. Cost: the one-time prediction and import per FASTA roughly double. Expect fewer IDs at a real 1 % than
 today's counts, which are at a real ~2 %.
 
@@ -261,5 +261,4 @@ Same entrapment library and run, engine as shipped (LDA, competition on). Real F
 | **A: shuffled FASTA predicted by DIA-NN** | **4,820** | **31** | **1.3 %** | **1.1 %** |
 
 Every cheap change made the decoys easier to reject (more IDs, higher real FDR). Decoys predicted by DIA-NN from a
-shuffled FASTA hold the 1 % within the noise of 31 entrapment hits. fastdia now uses them by default (R18,
-`--decoys predicted`, usage.md section 4).
+shuffled FASTA hold the 1 % within the noise of 31 entrapment hits. fastdia now uses them by default (`--decoys predicted`, usage.md section 4).

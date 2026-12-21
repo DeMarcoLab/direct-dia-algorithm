@@ -7,7 +7,7 @@
 For each metric: median and MAD over the given runs (pick runs you consider good), with a floor on the MAD
 (FLOOR below) so near-identical reference runs do not flag tiny differences. fastdia qc then reports
 z = (value - median) / (1.4826 MAD) and flags |z| > 3. --set adds or replaces an info line, e.g. the
-entrapment result that docs/goals.md R7a requires before the model's q-values are trusted.
+entrapment result that is required before the model's q-values are trusted.
 """
 import argparse
 import glob

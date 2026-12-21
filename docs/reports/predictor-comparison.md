@@ -29,7 +29,7 @@ predictor, as the step 2 predictor for fastdia?
 - **So:** for tryptic, unmodified + Met-ox searches DIA-NN stays the better default. AlphaPeptDeep's value is
   elsewhere: open source (Apache-2.0), PTM models (phospho, GlyGly, acetyl, ...), GPU support, and fine-tuning
   on your own data. Fine-tuning is the main lever; published results show fine-tuned libraries beating both.
-  Fine-tuning counts as training, which goals.md R7 rules out today, so it would need Alex's decision.
+  Fine-tuning counts as training, which the project's no-training rule rules out today, so it would need Alex's decision.
 
 ## Speed and memory (step 2 only, full human FASTA)
 
@@ -48,7 +48,7 @@ predictor, as the step 2 predictor for fastdia?
   DIA-NN's CPU predictor.
 - DIA-NN's timing ran while fastdia was compiling on 2 cores for about a minute, so it is slightly pessimistic for
   DIA-NN. An earlier clean run took 937 s.
-- Either way this is a one-off per FASTA and digest settings: the library is cached (R8).
+- Either way this is a one-off per FASTA and digest settings: the library is cached.
 
 ## Prediction accuracy against the HeLa run
 

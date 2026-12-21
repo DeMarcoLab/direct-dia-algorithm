@@ -26,7 +26,6 @@ flowchart LR
 | Train the QC model on our own QC runs | [Training the QC model](docs/qc-training.md) |
 | Understand what the program does, step by step | [How it works](docs/how-it-works.md) |
 | Look up every command and option | [Command reference](docs/usage.md) |
-| Know the project's rules and decisions | [Goals and rules](docs/goals.md) |
 | Read the code layout and plan | [Architecture](docs/architecture.md) |
 | See past experiments and comparisons with DIA-NN | [Reports](docs/reports/README.md) |
 

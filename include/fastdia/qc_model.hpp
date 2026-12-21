@@ -1,4 +1,4 @@
-// HeLa QC mode (docs/goals.md R7a, docs/reports/proposal-pretrained-hela-model.md): a frozen scoring network,
+// HeLa QC mode (docs/reports/proposal-pretrained-hela-model.md): a frozen scoring network,
 // trained offline by tools/qc/train_qc_model.py on DIA-NN/Spectronaut results of earlier QC runs, scores the
 // candidates of a fixed panel library instead of the per-run classifiers. Written fresh for fastdia.
 //
@@ -64,7 +64,7 @@ QcModel load_qc_model(const std::string& path);
 void save_qc_model(const std::string& path, const QcModel& m);
 
 // Scores every candidate with the frozen model, keeps each precursor's best candidate and computes
-// target-decoy q-values over those (decoys go through the same model: docs/goals.md G2, R10).
+// target-decoy q-values over those (decoys go through the same model).
 FdrResult qc_classify(const QcModel& m, const Scores& s, const Candidates& c, int64_t n_queries,
                       const uint8_t* query_is_decoy);
 
