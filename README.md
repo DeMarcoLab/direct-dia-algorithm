@@ -32,16 +32,39 @@ flowchart LR
 
 ## Where it stands (December 2026)
 
-Three HeLa runs (250 pg, Exploris 480), 4 CPU cores, same predicted library for both programs:
+The project started from one idea: search in two steps (a small "scout" search on the best few peptides of each
+gene, then an "expand" search on the proteins it found) to save time. Here is how that idea and fastdia compare
+with a full DIA-NN search, on HeLa runs (250 pg, Exploris 480) with 4 CPU cores. Precursors are counted at 1 % FDR.
 
-| | Peptides found (1 % real error rate) | Time per run |
+**Search only, library already predicted** (three runs, the same predicted library for both programs, 1 % *real*
+error rate checked by entrapment):
+
+| | Precursors found | Search time per run |
 |---|---|---|
-| DIA-NN 2.7 | 100 % | ~590 s |
-| fastdia `search` | ~88 % of DIA-NN | ~230 s |
+| DIA-NN 2.7, full search | 100 % | ~590 s |
+| fastdia `search` | ~88 % of DIA-NN | ~185-200 s (about 3x faster) |
 | fastdia `qc` (HeLa QC mode, pretrained) | 89-98 % of DIA-NN (only peptides seen before) | ~8 s |
+| Two-step DIA-NN (scout then expand), top 3 / top 5 per gene | not measured with a ready library | ~1.6-2x faster than the full search (run 01) **[inferred from the stage times, not run]** |
+| Hybrid: fastdia scouts, DIA-NN expands | not run yet | not run yet |
 
-The error rate was checked by adding a plant proteome that cannot be in the sample and counting how often it
-was reported ("entrapment"). Details: [reports](docs/reports/README.md).
+**Whole run including library prediction** (DIA-NN only, run 01, plain search at DIA-NN's reported 1 % FDR, full
+UniProtKB human FASTA; [diann-scout-results.md](docs/reports/diann-scout-results.md)):
+
+| | Precursors found | Wall time | Speed-up |
+|---|---|---|---|
+| DIA-NN 2.7, full search (937 s predicting + 364 s searching) | 20,194 (100 %) | 1,301 s | 1x |
+| Two-step DIA-NN, top 3 per gene | 15,566 (77 %) | 452 s | 2.9x |
+| Two-step DIA-NN, top 5 per gene | 18,256 (90 %) | 588 s | 2.2x |
+
+Most of the two-step gain comes from predicting a smaller library, not from searching faster. The two tables
+come from different setups, so compare rows within a table rather than across them: the two-step numbers are one
+plain search counted at DIA-NN's own 1 % FDR, while the fastdia numbers come from the entrapment test and are
+counted at a real 1 % (an entrapment check of the two-step search, also in the report above, found its real error
+rate about as well controlled as the full search's, though with few entrapment hits). The fastdia-scout + DIA-NN-expand hybrid was proposed but has no
+numbers yet.
+
+The error rate was checked by adding a proteome that cannot be in the sample and counting how often it was
+reported ("entrapment"). Details: [reports](docs/reports/README.md).
 
 ## Quick start
 
