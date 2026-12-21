@@ -9,9 +9,15 @@ name: release
 # Every package contains the fastdia binary (runtimes linked in, no compiler or conda needed) and AlphaPeptDeep's
 # pre-trained model converted to .fdmodel (Apache-2.0, see NOTICE). Installers are unsigned (Alex, 2026-12-21:
 # "the warning is annoying but we can live with it").
+#  - A pull request into main that changes the packaging runs the builds and tests too (when opened, reopened or
+#    marked ready, as build.yml; no release, no image push).
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
+    paths: [".github/workflows/release.yml", "packaging/**", "Dockerfile", ".dockerignore", "CMakeLists.txt"]
   workflow_dispatch:
 
 permissions:
