@@ -53,7 +53,8 @@ class ApdModel {
 };
 
 // Default model file: $FASTDIA_MODEL_DIR/alphapeptdeep-v3.fdmodel, else ~/.fastdia/models/... (made by
-// tools/apd_weights.py).
+// tools/apd_weights.py) if it exists, else the copy installed with the binary (<prefix>/share/fastdia/models/
+// or models/ next to the binary, as in the release packages), else the ~/.fastdia path (for the error message).
 std::string default_apd_model_path();
 
 // Fills rt and the fragment table of `lib` with AlphaPeptDeep predictions. Keeps, per precursor, the

@@ -2,6 +2,7 @@
 // PyTorch / HuggingFace BertEncoder in eval mode (dropout off): Linear y = x W^T + b, LayerNorm with
 // eps 1e-8, exact (erf) GELU, PyTorch LSTM gate order i, f, g, o.
 #include "fastdia/apd.hpp"
+#include "fastdia/platform.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <vector>
 
 namespace fastdia {
 
@@ -356,7 +358,8 @@ ApdModel::ApdModel(const std::string& path) : w_(new ApdWeights) {
   std::ifstream in(path, std::ios::binary);
   if (!in)
     throw std::runtime_error("cannot open AlphaPeptDeep model " + path +
-                             " (make it once with: python tools/apd_weights.py, see docs/usage.md)");
+                             " (make it once with: python tools/apd_weights.py, see docs/usage.md;"
+                             " the release packages include it, docs/install.md)");
   char magic[8];
   in.read(magic, 8);
   if (!in || std::memcmp(magic, "FDAPD001", 8) != 0) throw std::runtime_error(path + ": not a fastdia .fdmodel file");
@@ -714,19 +717,30 @@ std::vector<float> ApdModel::predict_rt(const std::vector<std::string>& seqs) co
 }
 
 // ---------------------------------------------------------------------------------------- predictor
+namespace {
+bool file_exists(const std::string& p) { return static_cast<bool>(std::ifstream(p, std::ios::binary)); }
+}  // namespace
+
 std::string default_apd_model_path() {
+  const std::string name = "/alphapeptdeep-v3.fdmodel";
   const char* d = std::getenv("FASTDIA_MODEL_DIR");
-  std::string dir;
-  if (d && *d) {
-    dir = d;
-  } else {
-    const char* home = std::getenv("HOME");
+  if (d && *d) return std::string(d) + name;
+  const char* home = std::getenv("HOME");
 #ifdef _WIN32
-    if (!home || !*home) home = std::getenv("USERPROFILE");
+  if (!home || !*home) home = std::getenv("USERPROFILE");
 #endif
-    dir = std::string(home ? home : ".") + "/.fastdia/models";
+  const std::string user = std::string(home ? home : ".") + "/.fastdia/models" + name;
+  if (file_exists(user)) return user;
+  // Installed packages ship the converted model with the binary: <prefix>/bin/fastdia with
+  // <prefix>/share/fastdia/models/, or (Windows, zip) a models/ folder next to fastdia.exe.
+  const std::string exe = executable_dir();
+  if (!exe.empty()) {
+    for (const char* rel : {"/../share/fastdia/models", "/models"}) {
+      const std::string p = exe + rel + name;
+      if (file_exists(p)) return p;
+    }
   }
-  return dir + "/alphapeptdeep-v3.fdmodel";
+  return user;
 }
 
 ApdPredictor::ApdPredictor(const ApdModel& model, double nce, const std::string& instrument, int max_fragments)

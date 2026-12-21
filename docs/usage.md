@@ -11,6 +11,10 @@ installs all of it, with the same pinned versions on every system.
 
 ## 1. Set up the environment (once)
 
+To run fastdia without building it, use a [ready-made download](install.md) (installers for Windows, macOS and
+Linux, a container image for clusters, AlphaPeptDeep model included). The steps below build it from source and
+set up the helper scripts.
+
 ### Option A (recommended): conda environment
 
 [`environment.yml`](../environment.yml) pins everything the project uses: Python 3.12, pandas, pyarrow, numpy,

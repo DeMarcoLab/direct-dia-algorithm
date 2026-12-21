@@ -19,6 +19,7 @@ flowchart LR
 
 | I want to... | Read |
 |---|---|
+| Install it without compiling (Windows, Mac, Linux installers; Docker/Apptainer) | [Install a ready-made download](docs/install.md) |
 | Install it and analyse my first runs | [Getting started](docs/getting-started.md) |
 | Use it by clicking, in the browser | [Browser interface](docs/gui.md) |
 | Check the instrument with a HeLa QC run in seconds | [QC mode](docs/qc-mode.md) |
@@ -43,6 +44,9 @@ The error rate was checked by adding a plant proteome that cannot be in the samp
 was reported ("entrapment"). Details: [reports](docs/reports/README.md).
 
 ## Quick start
+
+Ready-made installers for Windows, macOS and Linux, and a container image for clusters: [docs/install.md](docs/install.md).
+From source:
 
 ```bash
 conda env create -f environment.yml && conda activate fastdia          # once

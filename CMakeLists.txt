@@ -8,6 +8,14 @@ option(FASTDIA_AVX2 "Build for x86-64 CPUs with AVX2 (2013 on), without FMA so r
 option(FASTDIA_NATIVE "Optimise for the build machine's CPU (-march=native); binary is not portable" OFF)
 option(FASTDIA_TESTS "Build the test suite" ON)
 option(FASTDIA_WERROR "Treat compiler warnings as errors (CI)" OFF)
+# Release packages (docs/install.md): link the C++ and OpenMP runtimes into the binary so it runs on
+# machines without a compiler (Linux: fully static; MinGW: static; MSVC: static CRT).
+option(FASTDIA_STATIC "Link runtimes statically (release packages)" OFF)
+# Release packages: the converted AlphaPeptDeep model to install next to the binary (share/fastdia/models).
+set(FASTDIA_MODEL_FILE "" CACHE FILEPATH "alphapeptdeep-v3.fdmodel to install with the binary (optional)")
+if(FASTDIA_STATIC AND MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,7 +49,8 @@ add_library(fastdia_core STATIC
   src/experiments.cpp
   src/synthetic.cpp
   src/qc_model.cpp
-  src/qc.cpp)
+  src/qc.cpp
+  src/platform.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
 
@@ -59,6 +68,11 @@ if(NOT MSVC)
 endif()
 if(FASTDIA_WERROR)
   target_compile_options(fastdia_core PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
+endif()
+if(MINGW)
+  # 64-bit Windows only guarantees 16-byte stack alignment, but GCC spills AVX registers with aligned
+  # 32/64-byte moves (GCC bug 54412): make the assembler use unaligned moves so the AVX kernels cannot crash.
+  target_compile_options(fastdia_core PUBLIC -Wa,-muse-unaligned-vector-move)
 endif()
 
 if(FASTDIA_OPENMP)
@@ -78,6 +92,22 @@ if(FASTDIA_OPENMP)
     if(MSVC)
       # MSVC's default OpenMP 2.0 lacks 64-bit loop counters; the LLVM runtime has them.
       target_compile_options(fastdia_core PUBLIC /openmp:llvm)
+    elseif(FASTDIA_STATIC AND APPLE)
+      # Release packages: link Homebrew's static libomp.a so the binary needs no libomp.dylib.
+      list(GET OpenMP_CXX_LIBRARIES 0 _omp_lib)
+      get_filename_component(_omp_dir "${_omp_lib}" DIRECTORY)
+      if(NOT EXISTS "${_omp_dir}/libomp.a")
+        message(FATAL_ERROR "FASTDIA_STATIC: ${_omp_dir}/libomp.a not found (brew install libomp)")
+      endif()
+      separate_arguments(_omp_flags UNIX_COMMAND "${OpenMP_CXX_FLAGS}")
+      target_compile_options(fastdia_core PUBLIC ${_omp_flags})
+      target_include_directories(fastdia_core PUBLIC ${OpenMP_CXX_INCLUDE_DIRS})
+      target_link_libraries(fastdia_core PUBLIC "${_omp_dir}/libomp.a")
+    elseif(FASTDIA_STATIC)
+      # FindOpenMP names the shared libgomp; -fopenmp at link time lets -static pick libgomp.a.
+      separate_arguments(_omp_flags UNIX_COMMAND "${OpenMP_CXX_FLAGS}")
+      target_compile_options(fastdia_core PUBLIC ${_omp_flags})
+      target_link_options(fastdia_core PUBLIC ${_omp_flags})
     else()
       target_link_libraries(fastdia_core PUBLIC OpenMP::OpenMP_CXX)
     endif()
@@ -97,6 +127,8 @@ endif()
 
 add_executable(fastdia app/main.cpp)
 target_link_libraries(fastdia PRIVATE fastdia_core)
+# One version number: project(VERSION) above; the release workflow checks that the git tag matches it.
+target_compile_definitions(fastdia PRIVATE FASTDIA_VERSION="${PROJECT_VERSION}")
 # The command line and the tests get the same warnings as the engine (GCC/Clang; MSVC checks the engine only).
 if(NOT MSVC)
   target_compile_options(fastdia PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
@@ -115,4 +147,14 @@ if(FASTDIA_TESTS)
   add_test(NAME fastdia_tests COMMAND fastdia_tests)
 endif()
 
+if(FASTDIA_STATIC AND NOT MSVC AND NOT APPLE)
+  # Linux and MinGW: one self-contained binary (libstdc++, libgcc, libgomp, libc / winpthreads inside).
+  target_link_options(fastdia PRIVATE -static)
+endif()
+
 install(TARGETS fastdia RUNTIME DESTINATION bin)
+if(FASTDIA_MODEL_FILE)
+  install(FILES "${FASTDIA_MODEL_FILE}" DESTINATION share/fastdia/models RENAME alphapeptdeep-v3.fdmodel)
+endif()
+install(FILES LICENSE NOTICE README.md DESTINATION share/doc/fastdia)
+install(FILES third_party/alphapeptdeep/LICENSE DESTINATION share/doc/fastdia RENAME LICENSE-alphapeptdeep)

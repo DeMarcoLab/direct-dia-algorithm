@@ -7,3 +7,4 @@ dist/
 _skbuild/
 .venv/
 Testing/
+build-*/
