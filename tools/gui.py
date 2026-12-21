@@ -173,9 +173,11 @@ def packaged_guided():
             g[3] = ("Find the peptides and proteins in your runs. The first time, give the FASTA: the library is "
                     "predicted with AlphaPeptDeep (set your instrument and collision energy), saved and reused. "
                     "Later, pick the library by its name.")
-            g[5] = ["run", "fasta", "library", "apd-instrument", "apd-nce", "label", "out", "threads", "predictor",
-                    "diann"]
-            g[6] = dict(g[6], predictor="alphapeptdeep")
+            g[5] = ["run", "fasta", "library", "apd-instrument", "apd-nce", "label", "generate", "out", "threads",
+                    "predictor", "diann"]
+            # Ticked: the first run of a FASTA predicts its library (shown on the form, so it can be unticked;
+            # an existing library for the same FASTA and settings is reused either way).
+            g[6] = dict(g[6], predictor="alphapeptdeep", generate=True)
         elif g[0] == "library":
             g[6] = dict(g[6], predictor="alphapeptdeep")
         out.append(tuple(g))
