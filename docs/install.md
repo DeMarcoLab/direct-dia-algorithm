@@ -6,25 +6,25 @@ download for every system. Each one holds the `fastdia` program, AlphaPeptDeep's
 analyse runs in your browser, without typing commands. To build from source instead, see
 [Getting started](getting-started.md).
 
-**Current version: 0.0.2** (21 December 2026). Click a file to download it. All versions, release notes and
+**Current version: 0.0.5** (21 December 2026). Click a file to download it. All versions, release notes and
 checksums: [Releases page](https://github.com/DeMarcoLab/fastdia/releases) (the newest is always
 [here](https://github.com/DeMarcoLab/fastdia/releases/latest)).
 
 | System | Double-click installer (recommended) | Or unpack and run |
 |---|---|---|
-| Windows 10/11, 64-bit | [fastdia-0.0.2-windows-x64-setup.exe](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-windows-x64-setup.exe) (28 MB) | [fastdia-0.0.2-windows-x64.zip](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-windows-x64.zip) (30 MB) |
-| macOS 11 or newer, Apple silicon or Intel | [fastdia-0.0.2-macos-universal.pkg](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-macos-universal.pkg) (49 MB) | [fastdia-0.0.2-macos-universal.tar.gz](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-macos-universal.tar.gz) (48 MB) |
-| Linux, x86-64, any distribution | [fastdia-0.0.2-linux-x86_64.AppImage](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-linux-x86_64.AppImage) (34 MB) | [fastdia-0.0.2-linux-x86_64.tar.gz](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/fastdia-0.0.2-linux-x86_64.tar.gz) (35 MB) |
-| Servers and Slurm clusters | Docker or Apptainer image `ghcr.io/demarcolab/fastdia:0.0.2` ([below](#servers-and-slurm-clusters-container-image)) | |
+| Windows 10/11, 64-bit | [fastdia-0.0.5-windows-x64-setup.exe](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-windows-x64-setup.exe) (31 MB) | [fastdia-0.0.5-windows-x64.zip](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-windows-x64.zip) (33 MB) |
+| macOS 11 or newer, Apple silicon or Intel | [fastdia-0.0.5-macos-universal.pkg](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-macos-universal.pkg) (126 MB) | [fastdia-0.0.5-macos-universal.tar.gz](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-macos-universal.tar.gz) (125 MB) |
+| Linux, x86-64, any distribution | [fastdia-0.0.5-linux-x86_64.AppImage](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-linux-x86_64.AppImage) (76 MB) | [fastdia-0.0.5-linux-x86_64.tar.gz](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/fastdia-0.0.5-linux-x86_64.tar.gz) (80 MB) |
+| Servers and Slurm clusters | Docker or Apptainer image `ghcr.io/demarcolab/fastdia:0.0.5` ([below](#servers-and-slurm-clusters-container-image)) | |
 
-Checksums: [SHA256SUMS](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.2/SHA256SUMS).
+Checksums: [SHA256SUMS](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.5/SHA256SUMS).
 
 The downloads are not signed with a paid developer certificate, so Windows and macOS warn the first time.
 That is expected; the steps below get past it. 
 
 ## Windows
 
-1. Double-click `fastdia-0.0.2-windows-x64-setup.exe`.
+1. Double-click `fastdia-0.0.5-windows-x64-setup.exe`.
 2. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
 3. Click through the installer. It installs for your user only (no administrator rights needed), puts a
    **fastdia** icon on the desktop and in the Start menu, and adds fastdia to your PATH.
@@ -37,7 +37,7 @@ Uninstall from Settings > Apps, like any program. The `.zip` holds the same file
 
 ## macOS
 
-1. Double-click `fastdia-0.0.2-macos-universal.pkg`. macOS says it "cannot verify the developer". Click **Done**
+1. Double-click `fastdia-0.0.5-macos-universal.pkg`. macOS says it "cannot verify the developer". Click **Done**
    (not "Move to Bin"), then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
    Alternatively, right-click the .pkg in Finder and choose **Open**.
 2. Click through the installer. It puts the **fastdia** app in Applications and the `fastdia` command in
@@ -49,36 +49,36 @@ To remove it: `sudo rm -rf /Applications/fastdia.app /usr/local/bin/fastdia /usr
 /usr/local/share/fastdia /usr/local/share/doc/fastdia`.
 
 From the `.tar.gz` instead: unpack it, then remove the download quarantine once with
-`xattr -dr com.apple.quarantine fastdia-0.0.2-macos-universal` and run `fastdia-0.0.2-macos-universal/bin/fastdia`.
+`xattr -dr com.apple.quarantine fastdia-0.0.5-macos-universal` and run `fastdia-0.0.5-macos-universal/bin/fastdia`.
 
 ## Linux
 
 The AppImage is one file that runs on any x86-64 distribution:
 
 ```bash
-chmod +x fastdia-0.0.2-linux-x86_64.AppImage
-./fastdia-0.0.2-linux-x86_64.AppImage          # opens the browser interface (also by double-click)
-./fastdia-0.0.2-linux-x86_64.AppImage help     # any fastdia command
+chmod +x fastdia-0.0.5-linux-x86_64.AppImage
+./fastdia-0.0.5-linux-x86_64.AppImage          # opens the browser interface (also by double-click)
+./fastdia-0.0.5-linux-x86_64.AppImage help     # any fastdia command
 ```
 
 If it says FUSE is missing, run it with `--appimage-extract-and-run` as the first argument, or use the
 `.tar.gz`: unpack it anywhere and run `bin/fastdia-gui` for the interface or `bin/fastdia` for commands (the
 program is one static file with no dependencies). To
 type just `fastdia`, put the AppImage or `bin/fastdia` on your PATH, for example
-`ln -s "$PWD/fastdia-0.0.2-linux-x86_64/bin/fastdia" ~/.local/bin/fastdia`.
+`ln -s "$PWD/fastdia-0.0.5-linux-x86_64/bin/fastdia" ~/.local/bin/fastdia`.
 
 ## Servers and Slurm clusters: container image
 
 ```bash
-docker pull ghcr.io/demarcolab/fastdia:0.0.2
-docker run --rm -v "$PWD":/data ghcr.io/demarcolab/fastdia:0.0.2 help
+docker pull ghcr.io/demarcolab/fastdia:0.0.5
+docker run --rm -v "$PWD":/data ghcr.io/demarcolab/fastdia:0.0.5 help
 ```
 
 Most clusters run Apptainer (formerly Singularity) instead of Docker. Make the image file once, then use it in
 job scripts:
 
 ```bash
-apptainer pull fastdia.sif docker://ghcr.io/demarcolab/fastdia:0.0.2
+apptainer pull fastdia.sif docker://ghcr.io/demarcolab/fastdia:0.0.5
 ```
 
 ```bash
