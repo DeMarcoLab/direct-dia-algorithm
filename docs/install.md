@@ -105,7 +105,9 @@ environment ([Getting started](getting-started.md)); they work with an installed
 ## For maintainers: making a release
 
 1. Set the version in `CMakeLists.txt` (`project(fastdia VERSION X.Y.Z ...)`) and merge it into main.
-2. Tag that commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Tag that commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Or, on GitHub's Releases page,
+   "Draft a new release" with a new tag `vX.Y.Z` on main and publish it: the files are added to it when the
+   workflow finishes (about 25 minutes).
 3. The `release` workflow (`.github/workflows/release.yml`) builds and tests all packages, installs each installer
    once on a clean runner, pushes the container image `ghcr.io/demarcolab/fastdia:X.Y.Z` (and `:latest`), and
    attaches everything to a **draft** release.
