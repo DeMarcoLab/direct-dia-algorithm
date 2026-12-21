@@ -320,10 +320,24 @@ def generate_with_alphapeptdeep(fastdia, fasta, settings, d, name, a, log):
     return out
 
 
-def apd_model(a):
-    """The .fdmodel for fastdia's own AlphaPeptDeep inference, converted from the release once."""
+def bundled_apd_model(fastdia):
+    """The .fdmodel that the release packages install next to the fastdia binary (docs/install.md), or None."""
+    exe = shutil.which(fastdia) or fastdia
+    d = os.path.dirname(os.path.abspath(exe))
+    for p in (os.path.join(d, "..", "share", "fastdia", "models"), os.path.join(d, "models")):
+        p = os.path.normpath(os.path.join(p, "alphapeptdeep-v3.fdmodel"))
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def apd_model(a, fastdia=None):
+    """The .fdmodel for fastdia's own AlphaPeptDeep inference: --apd-model, else the converted file in
+    ~/.fastdia/models, else the one installed with fastdia, else converted from the release once."""
     import apd_weights
     path = getattr(a, "apd_model", None) or apd_weights.default_out()
+    if not getattr(a, "apd_model", None) and not os.path.exists(path) and fastdia:
+        path = bundled_apd_model(fastdia) or path
     if not os.path.exists(path):
         print(f"converting AlphaPeptDeep's pretrained models for fastdia (once): {path}", file=sys.stderr)
         subprocess.check_call([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "apd_weights.py"),
@@ -338,7 +352,7 @@ def generate_with_fastdia_apd(fastdia, a, settings, d, name, log):
     t0 = time.time()
     threads = getattr(a, "threads", 0)
     label = getattr(a, "label", None)
-    run([fastdia, "predict-lib", "--fasta", a.fasta, "--out-lib", fd, "--model", apd_model(a),
+    run([fastdia, "predict-lib", "--fasta", a.fasta, "--out-lib", fd, "--model", apd_model(a, fastdia),
          "--instrument", a.apd_instrument, "--nce", str(a.apd_nce), "--decoys", getattr(a, "decoys", "predicted")]
         + settings_flags(settings) + (["--threads", str(threads)] if threads else [])
         + (["--label", label] if label else []), log)

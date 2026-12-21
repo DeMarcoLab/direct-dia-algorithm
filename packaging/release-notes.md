@@ -7,9 +7,10 @@ fastdia @VERSION@: library-free (direct-DIA) proteomics search. How to install: 
 | Linux (x86-64, any distribution) | `fastdia-@VERSION@-linux-x86_64.AppImage` (one file, `chmod +x`) | `fastdia-@VERSION@-linux-x86_64.tar.gz` |
 | Servers, Slurm (Docker / Apptainer) | `docker pull @IMAGE@:@VERSION@` | `apptainer pull docker://@IMAGE@:@VERSION@` |
 
-Every package includes AlphaPeptDeep's pre-trained model (Apache-2.0, converted to fastdia's format; see NOTICE), so
+After installing, click the **fastdia** icon (Windows desktop/Start menu, Mac Applications, or double-click the
+AppImage): fastdia opens in your browser, no commands needed. Every package includes AlphaPeptDeep's pre-trained model (Apache-2.0, converted to fastdia's format; see NOTICE), so
 a search needs nothing else: `fastdia predict-lib --fasta human.fasta --out-lib human.fdlib --instrument Exploris480 --nce 28`
 once, then `fastdia search --lib human.fdlib --run run1.mzML --out report.tsv`. The DIA-NN-predicted library and the
-helper scripts (browser interface, DIA-NN comparison) still use the source download and its conda environment. The installers are not signed: Windows shows
+training/comparison helpers still use the source download and its conda environment. The installers are not signed: Windows shows
 "Windows protected your PC" (click **More info**, then **Run anyway**), macOS says it cannot verify the developer
 (right-click the .pkg and choose **Open**). `SHA256SUMS` lists the checksums of all files.
