@@ -1,3 +1,4 @@
+#include "fastdia/mods.hpp"
 #include "fastdia/scout.hpp"
 
 #include <algorithm>
@@ -7,12 +8,7 @@
 
 namespace fastdia {
 
-std::string unmodified(const std::string& seq) {
-  std::string s = seq;
-  for (char& c : s)
-    if (c == 'm') c = 'M';
-  return s;
-}
+std::string unmodified(const std::string& seq) { return unmodified_sequence(seq); }
 
 namespace {
 

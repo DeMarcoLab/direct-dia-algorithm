@@ -162,6 +162,11 @@ def digest(proteins, s):
     return order, prots
 
 
+# The self-test's golden lists were made with fastdia's digest before the Spectronaut defaults (length 7-30, at most
+# one Met-ox); tests/test_scout.cpp uses the same settings.
+SELF_TEST_SETTINGS = dict(dl.DEFAULTS, max_length=30, var_mods=1)
+
+
 GN = re.compile(r"\bGN=(\S+)")
 
 
@@ -773,7 +778,7 @@ def fake_diann(argv):
         f.write(" ".join(argv) + "\n")
     if "--fasta-search" in args:  # predict: a 'speclib' (here a table) of the kept peptides
         assert "--gen-spec-lib" in args and "--f" not in args, "predict and search must be separate steps"
-        peps = digest(fasta, dl.DEFAULTS)[0]
+        peps = digest(fasta, SELF_TEST_SETTINGS)[0]
         if "--fasta-filter" in args:
             with open(args["--fasta-filter"]) as f:
                 keep = {x.strip() for x in f if x.strip()}
@@ -816,7 +821,7 @@ def self_test():
     with open(fasta, "w") as f:
         for k, v in seqs.items():
             f.write(f">{k} test\n{v}\n")
-    s = dict(dl.DEFAULTS)
+    s = dict(SELF_TEST_SETTINGS)
     proteins = read_fasta(fasta)
     assert [p[0] for p in proteins] == ["A1", "A2", "B1", "D1"], proteins
     order, prots = digest(proteins, s)

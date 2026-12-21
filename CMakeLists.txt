@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fastdia VERSION 0.0.5 LANGUAGES C CXX)
+project(fastdia VERSION 0.0.6 LANGUAGES C CXX)
 
 # Portable by default: C++17, no required third-party libraries, OpenMP if the
 # compiler has it (falls back to single-threaded), no -march=native unless asked.
@@ -50,7 +50,8 @@ add_library(fastdia_core STATIC
   src/synthetic.cpp
   src/qc_model.cpp
   src/qc.cpp
-  src/platform.cpp)
+  src/platform.cpp
+  src/mods.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
 
@@ -158,3 +159,4 @@ if(FASTDIA_MODEL_FILE)
 endif()
 install(FILES LICENSE NOTICE README.md DESTINATION share/doc/fastdia)
 install(FILES third_party/alphapeptdeep/LICENSE DESTINATION share/doc/fastdia RENAME LICENSE-alphapeptdeep)
+install(FILES third_party/alphabase/LICENSE DESTINATION share/doc/fastdia RENAME LICENSE-alphabase)

@@ -44,9 +44,13 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _deps import require  # noqa: E402
+import mods as modlist  # noqa: E402
 
-DEFAULTS = dict(missed_cleavages=1, min_length=7, max_length=30, min_charge=2, max_charge=3,
-                min_mz=400.0, max_mz=1200.0, var_mods=1)
+# Digest defaults: Spectronaut's (2026-12-21): length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term) and
+# Oxidation (M) variable, up to 5 of them, initiator Met removed or kept. var_mods = max variable mods per peptide.
+DEFAULTS = dict(missed_cleavages=1, min_length=7, max_length=52, min_charge=2, max_charge=3,
+                min_mz=400.0, max_mz=1200.0, var_mods=5, fixed_mods=modlist.DEFAULT_FIXED,
+                variable_mods=modlist.DEFAULT_VARIABLE, met_excision=True)
 LIB_COLUMNS = ("Product.Mz", "ProductMz", "FragmentMz")  # a table with one of these is a library
 PREDICTORS = ("diann", "alphapeptdeep")
 APD_ENV = "fastdia-apd"  # conda env from environment-alphapeptdeep.yml
@@ -60,7 +64,15 @@ def add_settings_args(ap):
     ap.add_argument("--max-charge", type=int, default=DEFAULTS["max_charge"])
     ap.add_argument("--min-mz", type=float, default=DEFAULTS["min_mz"])
     ap.add_argument("--max-mz", type=float, default=DEFAULTS["max_mz"])
-    ap.add_argument("--var-mods", type=int, default=DEFAULTS["var_mods"])
+    ap.add_argument("--var-mods", type=int, default=DEFAULTS["var_mods"],
+                    help="max variable modifications per peptide (default 5)")
+    ap.add_argument("--fixed-mods", default=DEFAULTS["fixed_mods"],
+                    help="fixed modifications, comma-separated, as listed by 'fastdia mods' (default "
+                         "Carbamidomethyl (C); none for none)")
+    ap.add_argument("--variable-mods", default=DEFAULTS["variable_mods"],
+                    help="variable modifications (default Acetyl (Protein N-term), Oxidation (M))")
+    ap.add_argument("--no-met-excision", dest="met_excision", action="store_false",
+                    help="do not also digest proteins without their initiator Met (default: both)")
 
 
 def add_library_args(ap):
@@ -95,7 +107,10 @@ def add_library_args(ap):
 
 
 def settings_of(a):
-    return {k: getattr(a, k) for k in DEFAULTS}
+    s = {k: getattr(a, k) for k in DEFAULTS}
+    s["fixed_mods"] = modlist.normalise(s["fixed_mods"])  # canonical names, so the library name is stable
+    s["variable_mods"] = modlist.normalise(s["variable_mods"])
+    return s
 
 
 def key_settings(a, settings):
@@ -111,12 +126,21 @@ def apd_description(a):
     return f"AlphaPeptDeep pretrained (instrument {a.apd_instrument}, nce {a.apd_nce:g}; {how})"
 
 
-def settings_flags(s):
-    """Same settings as fastdia command-line options."""
-    return ["--missed-cleavages", str(s["missed_cleavages"]), "--min-length", str(s["min_length"]),
-            "--max-length", str(s["max_length"]), "--min-charge", str(s["min_charge"]),
-            "--max-charge", str(s["max_charge"]), "--min-mz", str(s["min_mz"]), "--max-mz", str(s["max_mz"]),
-            "--var-mods", str(s["var_mods"])]
+def settings_of_defaults():
+    return settings_of(argparse.Namespace(**DEFAULTS))
+
+
+def settings_flags(s, keys=None):
+    """Same settings as fastdia command-line options (only `keys` if given)."""
+    out = []
+    for k in DEFAULTS:
+        if keys is not None and k not in keys:
+            continue
+        if k == "met_excision":
+            out += [] if s[k] else ["--no-met-excision"]
+        else:
+            out += ["--" + k.replace("_", "-"), str(s[k])]
+    return out
 
 
 def diann_digest_flags(s):
@@ -124,10 +148,11 @@ def diann_digest_flags(s):
     f = ["--cut", "K*,R*,!*P", "--missed-cleavages", str(s["missed_cleavages"]),
          "--min-pep-len", str(s["min_length"]), "--max-pep-len", str(s["max_length"]),
          "--min-pr-charge", str(s["min_charge"]), "--max-pr-charge", str(s["max_charge"]),
-         "--min-pr-mz", str(s["min_mz"]), "--max-pr-mz", str(s["max_mz"]),
-         "--fixed-mod", "UniMod:4,57.021464,C", "--var-mods", str(s["var_mods"])]
-    if s["var_mods"] > 0:
-        f += ["--var-mod", "UniMod:35,15.994915,M"]
+         "--min-pr-mz", str(s["min_mz"]), "--max-pr-mz", str(s["max_mz"]), "--var-mods", str(s["var_mods"])]
+    f += modlist.diann_flags(s.get("fixed_mods", modlist.DEFAULT_FIXED),
+                             s.get("variable_mods", modlist.LEGACY_VARIABLE) if s["var_mods"] > 0 else "none")
+    if s.get("met_excision"):
+        f += ["--met-excision"]
     return f
 
 
@@ -138,6 +163,12 @@ def lib_dir(a):
 
 
 def library_key(fasta, settings):
+    settings = dict(settings)
+    # libraries made before modifications could be chosen (fastdia < 0.0.6) keep their names
+    if (settings.get("fixed_mods") == "Carbamidomethyl (C)" and settings.get("variable_mods") == "Oxidation (M)"
+            and settings.get("met_excision") is False):
+        for k in ("fixed_mods", "variable_mods", "met_excision"):
+            settings.pop(k)
     h = hashlib.sha1()
     with open(fasta, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):

@@ -23,7 +23,9 @@ TEST(scout_rows_golden_list_shared_with_python) {
       ">sp|A2|A2_HUMAN\nTTAVLGNEDKLAPYTESGLVNASRFIVGDHQPSAEKLLSGWTIDNPAAAPEFLK\n"
       ">sp|B1|B1_HUMAN\nQWERTYIPASDFGHKLCVNSTEAPLLDGRVVESIGDPTAAWNNLLYKMMPQSTR\n"
       ">sp|D1|D1_HUMAN\nGGYTPLSDAVIEKNNPLQDTWSAEFRYLLGHVESPTAMDKSPLVTAGHEDILR\n");
-  Library lib = digest(prot, DigestParams{});
+  DigestParams dp;  // the digest tools/diann_scout.py's golden list was made with (before the Spectronaut defaults)
+  dp.max_length = 30; dp.max_var_mods = 1; dp.var_mods = {"Oxidation (M)"}; dp.met_excision = false;
+  Library lib = digest(prot, dp);
   add_decoys(lib, FragmentParams{});
   std::set<std::string> got;
   for (int64_t r : scout_rows(lib, 2))

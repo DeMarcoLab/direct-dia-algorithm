@@ -34,6 +34,11 @@ Methods reimplemented:
   which holds the same weight values in fastdia's file format (the only change), under the Apache License 2.0
   (copy: third_party/alphapeptdeep/LICENSE, installed as share/doc/fastdia/LICENSE-alphapeptdeep). The shuffled-decoy generator
   reproduces Python's random.Random (MT19937, Matsumoto & Nishimura 1998) to match tools/entrapment.py.
+- AlphaBase (MannLabs/alphabase 1.11.0), Copyright MannLabs, Apache License 2.0. Its UniMod-derived modification
+  table (alphabase/constants/const_files/modification.tsv) is included unchanged as
+  third_party/alphabase/modification.tsv (licence: third_party/alphabase/LICENSE); src/mod_table.inc is generated
+  from it by tools/gen_mod_table.py, and the release packages install it as share/fastdia/tools/modification.tsv.
+  The modification names come from UniMod (unimod.org, Creasy & Cottrell 2004).
 - CHIMERYS (Frejno et al., Nature Methods 2025, doi 10.1038/s41592-025-02663-w). The idea of
   explaining chimeric spectra as a non-negative sum of predicted spectra is used, in a local
   form, in deconvolve_candidates (src/scoring.cpp). No CHIMERYS code is public; written fresh.

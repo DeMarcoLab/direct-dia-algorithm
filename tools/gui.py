@@ -36,6 +36,7 @@ ICONS = next((d for d in (os.path.join(ROOT, "packaging", "icons"), os.path.join
 IMAGES = {"/logo.png": os.path.join(ICONS, "logo-header.png"), "/favicon.png": os.path.join(ICONS, "fastdia-256.png")}
 sys.path.insert(0, TOOLS)
 import gui_plots  # noqa: E402
+import mods as modlist  # noqa: E402
 
 # Python for the tool steps: python.exe even when the interface itself runs windowless under pythonw.exe (Windows).
 PYTHON = sys.executable
@@ -49,7 +50,9 @@ SESSION = os.path.join(os.path.expanduser("~"), ".fastdia", "gui-session.json")
 # fastdia (C++) options. Kinds: path (file or folder), paths (several, one --flag each), int, float, text,
 # choice, flag (on/off), positional.
 
-DIGEST = ["missed-cleavages", "min-length", "max-length", "min-charge", "max-charge", "min-mz", "max-mz", "var-mods"]
+DIGEST = ["missed-cleavages", "min-length", "max-length", "min-charge", "max-charge", "min-mz", "max-mz",
+          "fixed-mods", "variable-mods", "var-mods", "no-met-excision"]
+MOD_FIELDS = {"fixed-mods", "variable-mods"}  # shown as a tick-box list of modifications
 SEARCH_SWITCHES = ["second-pass", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-protein-expectation",
                    "no-matched-filter", "no-ladder", "no-ratio-dev", "no-detection-features", "no-ext-features"]
 
@@ -69,12 +72,15 @@ O = {  # name: (kind, default, help[, choices])
     "scout-q": ("float", "0.05", "Scout gate: q-value that marks a protein as seen"),
     "missed-cleavages": ("int", "1", "Missed cleavages"),
     "min-length": ("int", "7", "Shortest peptide"),
-    "max-length": ("int", "30", "Longest peptide"),
+    "max-length": ("int", "52", "Longest peptide"),
     "min-charge": ("int", "2", "Lowest precursor charge"),
     "max-charge": ("int", "3", "Highest precursor charge"),
     "min-mz": ("float", "400", "Lowest precursor m/z"),
     "max-mz": ("float", "1200", "Highest precursor m/z"),
-    "var-mods": ("int", "1", "Max oxidised methionines per peptide"),
+    "var-mods": ("int", "5", "Max variable modifications per peptide"),
+    "fixed-mods": ("mods", modlist.DEFAULT_FIXED, "Modifications on every matching residue"),
+    "variable-mods": ("mods", modlist.DEFAULT_VARIABLE, "Modifications that may or may not be there"),
+    "no-met-excision": ("flag", None, "Do not also digest proteins without their initiator Met"),
     "top-fragments": ("int", "12", "Fragments per precursor"),
     "second-pass": ("flag", None, "Refit on all IDs and search again: ~7 % more IDs, ~1.7x the time"),
     "no-deconvolve": ("flag", None, "Skip deconvolution of overlapping precursors: fewer IDs, faster"),
@@ -101,9 +107,12 @@ O = {  # name: (kind, default, help[, choices])
     "seed": ("int", "7", "Random seed (another seed = another run of the same proteome)"),
     "out-mzml": ("path", None, "Simulated run to write (mzML)"),
     "out-fasta": ("path", None, "Simulated FASTA to write"),
+    "all": ("flag", None, "All 2,855 UniMod modifications, not only the common ones"),
 }
 
 FASTDIA_COMMANDS = {  # command: (title, description, [(option, required, overrides)])
+    "mods": ("fastdia mods", "List the modifications fastdia knows (names to use for fixed and variable "
+             "modifications).", ["all"]),
     "search": ("fastdia search", "Search runs against a library (the main analysis).",
                ["lib", "fasta", ("run", True), ("out", False, {"default": "report.tsv", "help": "Report (TSV)"}),
                 "threads", "fdr", "save-lib", "label", "decoy-lib", "scout-top", "scout-q", "top-fragments"]
@@ -148,14 +157,16 @@ GUIDED = [
     ("analyse", "Everyday", "Analyse runs",
      "Find the peptides and proteins in your runs. The first time, give the FASTA and DIA-NN: the library is made "
      "once and reused. Later, pick the library by its name.",
-     "py:fastdia_run.py", ["run", "fasta", "library", "diann", "label", "out", "threads", "generate"], {"yes": True}),
+     "py:fastdia_run.py", ["run", "fasta", "library", "diann", "fixed-mods", "variable-mods", "label", "out", "threads",
+                           "generate"], {"yes": True}),
     ("qc", "Everyday", "HeLa QC check",
      "Check the instrument with a HeLa run in seconds. Needs the panel library and model from 'Train the QC model'.",
      "fastdia:qc", ["run", "lib", "model", "out", "qc-json"], {}),
     ("library", "Set up", "Make a library",
      "Predict the library for a FASTA, once. Choose DIA-NN or AlphaPeptDeep. It is saved in the library folder "
      "under the label you give.", "py:diann_library.py",
-     ["fasta", "predictor", "diann", "label", "apd-instrument", "apd-nce", "generate", "list"],
+     ["fasta", "predictor", "diann", "label", "apd-instrument", "apd-nce", "fixed-mods", "variable-mods", "generate",
+      "list"],
      {"generate": True, "yes": True}),
     ("train", "Set up", "Train the QC model",
      "Train the HeLa QC model on many runs (docs/qc-training.md). First 'init' writes a config file; fill in the "
@@ -181,8 +192,8 @@ def packaged_guided():
             g[3] = ("Find the peptides and proteins in your runs. The first time, give the FASTA: the library is "
                     "predicted with AlphaPeptDeep (set your instrument and collision energy), saved and reused. "
                     "Later, pick the library by its name.")
-            g[5] = ["run", "fasta", "library", "apd-instrument", "apd-nce", "label", "generate", "out", "threads",
-                    "predictor", "diann"]
+            g[5] = ["run", "fasta", "library", "apd-instrument", "apd-nce", "fixed-mods", "variable-mods", "label",
+                    "generate", "out", "threads", "predictor", "diann"]
             # Ticked: the first run of a FASTA predicts its library (shown on the form, so it can be unticked;
             # an existing library for the same FASTA and settings is reused either way).
             g[6] = dict(g[6], predictor="alphapeptdeep", generate=True)
@@ -192,7 +203,9 @@ def packaged_guided():
     return out
 
 
-FRIENDLY = {"apd-instrument": "Instrument", "apd-nce": "Collision energy (NCE)", "run": "Runs (mzML)", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
+FRIENDLY = {"fixed-mods": "Fixed modifications", "variable-mods": "Variable modifications",
+            "var-mods": "Max variable modifications", "no-met-excision": "No initiator-Met removal",
+            "apd-instrument": "Instrument", "apd-nce": "Collision energy (NCE)", "run": "Runs (mzML)", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
             "out": "Output", "threads": "Threads", "label": "Label", "model": "Model", "config": "Config file",
             "step": "Step", "qc-json": "QC report (JSON)", "out-lib": "Library to write", "fdr": "FDR"}
 
@@ -306,7 +319,9 @@ def py_forms():
 
         def finish(fields):
             for f in fields:
-                if looks_like_path(f):
+                if f["name"] in MOD_FIELDS:
+                    f["kind"] = "mods"
+                elif looks_like_path(f):
                     f["kind"] = "paths" if f["kind"] == "list" else "path"
             return fields
         base = {"program": "python", "script": tool, "desc": desc}
@@ -325,6 +340,12 @@ def py_forms():
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The modification list for the tick boxes: every UniMod entry fastdia knows (common ones first).
+try:
+    MOD_CHOICES = [[r["label"], 1 if r["common"] else 0] for r in modlist.rows()]
+except SystemExit:  # table missing: the fields stay plain text
+    MOD_CHOICES = []
+
 
 def find_fastdia():
     exe = ".exe" if os.name == "nt" else ""
@@ -601,7 +622,7 @@ def make_handler(state, token):
                     {"id": g[0], "group": g[1], "title": g[2], "desc": g[3], "form": g[4], "basic": g[5],
                      "preset": g[6]} for g in GUIDED], "workdir": state.workdir, "fastdia": state.fastdia,
                     "fastdia_found": os.path.isfile(state.fastdia), "friendly": FRIENDLY, "sep": os.sep,
-                    "converter": state.converter})
+                    "converter": state.converter, "mods": MOD_CHOICES})
             if u.path == "/api/ls":
                 return self.send(200, list_dir(q.get("path", "")))
             if u.path == "/api/job":
@@ -846,6 +867,14 @@ pre.log{background:var(--navy);color:#dbe6f2;border-left:4px solid var(--acc);pa
 .modal .list{overflow:auto;border:1px solid var(--line);border-radius:6px;margin:8px 0;flex:1;min-height:200px}
 .modal .list div{padding:5px 10px;cursor:pointer;font-size:14px}.modal .list div:hover{background:#f3efe4}.modal .list div.sel{background:#d7f0ea}
 .small{font-size:13px;color:var(--muted)}
+.mods{position:relative}.mods-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;text-align:left;min-height:40px;background:#fffdf8;padding:6px 34px 6px 8px;position:relative}
+.mods-head .caret{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.chip{background:#d7f0ea;color:var(--acc2);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}
+.mods-panel{display:none;position:absolute;z-index:15;left:0;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;box-shadow:0 12px 30px -12px rgba(22,35,58,.35)}
+.mods-panel.open{display:block}.mods-panel .row{justify-content:flex-end;margin-top:8px}
+.mods-list{max-height:280px;overflow:auto;border:1px solid #eee6d6;border-radius:8px;margin-top:8px;padding:4px 0}
+.mods-row{display:flex;gap:8px;align-items:center;padding:4px 10px;cursor:pointer;font-size:14px}.mods-row:hover{background:#f3efe4}
+.mods-row.rare{color:#3b4a60}.mods-all{display:flex;gap:4px;align-items:center;margin-top:8px}
 </style></head><body>
 <header><svg class="trace" viewBox="0 0 1400 46" preserveAspectRatio="none" aria-hidden="true"><path d="M380,46 L380,46.0 L384,46.0 L388,46.0 L392,46.0 L396,46.0 L400,46.0 L404,46.0 L408,46.0 L412,46.0 L416,46.0 L420,46.0 L424,46.0 L428,46.0 L432,46.0 L436,46.0 L440,45.9 L444,44.9 L448,40.8 L452,30.2 L456,15.2 L460,7.7 L464,15.5 L468,30.5 L472,41.0 L476,45.0 L480,45.8 L484,45.9 L488,45.6 L492,44.7 L496,42.9 L500,40.3 L504,37.7 L508,36.5 L512,37.4 L516,40.0 L520,42.7 L524,44.6 L528,45.5 L532,45.8 L536,45.8 L540,45.2 L544,43.5 L548,40.3 L552,36.6 L556,35.0 L560,36.8 L564,40.5 L568,43.6 L572,45.3 L576,45.8 L580,45.6 L584,42.8 L588,32.6 L592,15.7 L596,9.3 L600,22.1 L604,37.6 L608,44.4 L612,45.8 L616,46.0 L620,46.0 L624,45.8 L628,44.8 L632,42.2 L636,38.1 L640,35.3 L644,36.7 L648,40.7 L652,44.0 L656,45.5 L660,45.9 L664,46.0 L668,45.8 L672,44.9 L676,42.4 L680,37.7 L684,32.4 L688,30.3 L692,33.3 L696,38.7 L700,42.7 L704,43.9 L708,42.3 L712,39.0 L716,36.4 L720,36.6 L724,39.5 L728,42.8 L732,44.9 L736,45.7 L740,45.9 L744,46.0 L748,45.8 L752,45.0 L756,42.1 L760,35.0 L764,23.2 L768,11.5 L772,7.9 L776,15.2 L780,27.8 L784,38.1 L788,43.5 L792,45.3 L796,44.1 L800,35.7 L804,22.0 L808,22.2 L812,36.0 L816,44.2 L820,45.9 L824,46.0 L828,46.0 L832,46.0 L836,46.0 L840,45.8 L844,43.5 L848,33.4 L852,20.3 L856,24.5 L860,38.5 L864,44.9 L868,45.9 L872,46.0 L876,46.0 L880,46.0 L884,46.0 L888,45.9 L892,45.6 L896,44.4 L900,41.3 L904,36.3 L908,31.8 L912,31.3 L916,35.3 L920,40.4 L924,43.7 L928,44.3 L932,41.9 L936,37.4 L940,33.9 L944,35.0 L948,39.5 L952,43.5 L956,45.4 L960,45.9 L964,46.0 L968,46.0 L972,46.0 L976,45.8 L980,44.9 L984,41.9 L988,35.5 L992,26.8 L996,20.8 L1000,21.9 L1004,27.3 L1008,30.0 L1012,26.7 L1016,21.4 L1020,20.3 L1024,25.6 L1028,33.9 L1032,40.6 L1036,44.2 L1040,45.6 L1044,45.9 L1048,46.0 L1052,45.9 L1056,45.5 L1060,44.3 L1064,41.6 L1068,37.7 L1072,34.9 L1076,35.5 L1080,38.9 L1084,42.6 L1088,44.8 L1092,45.7 L1096,46.0 L1100,46.0 L1104,46.0 L1108,45.9 L1112,44.8 L1116,40.2 L1120,33.2 L1124,33.4 L1128,40.4 L1132,44.9 L1136,45.9 L1140,46.0 L1144,45.8 L1148,44.9 L1152,41.8 L1156,34.7 L1160,24.1 L1164,16.1 L1168,17.0 L1172,26.0 L1176,36.1 L1180,41.8 L1184,41.6 L1188,35.6 L1192,25.7 L1196,18.6 L1200,20.7 L1204,30.1 L1208,39.1 L1212,43.9 L1216,45.4 L1220,45.1 L1224,43.1 L1228,38.7 L1232,31.8 L1236,24.6 L1240,21.0 L1244,23.5 L1248,30.3 L1252,37.5 L1256,42.4 L1260,44.7 L1264,45.0 L1268,43.9 L1272,40.9 L1276,35.7 L1280,29.4 L1284,24.4 L1288,23.3 L1292,26.8 L1296,32.9 L1300,38.8 L1304,42.8 L1308,44.9 L1312,45.7 L1316,45.9 L1320,45.9 L1324,45.1 L1328,41.7 L1332,33.9 L1336,26.8 L1340,28.9 L1344,36.9 L1348,41.3 L1352,40.1 L1356,36.3 L1360,33.0 L1364,32.4 L1368,35.1 L1372,39.2 L1376,42.7 L1380,44.8 L1384,45.6 L1388,45.9 L1392,46.0 L1396,46.0 L1400,46.0 L1400,46 Z" fill="rgba(15,155,131,.22)" stroke="#e3ad12" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><h1><img src="/logo.png" alt="fastdia" onerror="this.replaceWith('fastdia')"></h1><div class="tag"><b>Fast library-free DIA proteomics search</b><span>everything runs on this computer</span></div>
 <div class="set">Work folder <input type="text" id="workdir" title="Commands run here; relative paths start here"><button id="wdBrowse">…</button>
@@ -959,6 +988,8 @@ function input(f) {
     f.choices.forEach(x => s.append(el('option', {value: x, textContent: x, selected: String(v) === String(x)})));
     s.value = v === undefined || v === null ? '' : String(v);
     s.onchange = () => set(s.value); c = s;
+  } else if (f.kind === 'mods' && SPEC.mods && SPEC.mods.length) {
+    c = modPicker(f, v, set);
   } else if (f.kind === 'paths' || f.kind === 'list') {
     const t = el('textarea', {value: v || '', placeholder: 'one per line'}); t.oninput = () => set(t.value);
     c = el('div', {}, t);
@@ -970,6 +1001,56 @@ function input(f) {
     if (f.kind === 'path') c = el('div', {className: 'row'}, t, el('button', {textContent: 'Browse…', onclick: () => browse(false, p => { t.value = p[0]; set(t.value); })}));
   }
   return field(f, c);
+}
+
+// Modifications: a drop-down list with tick boxes (common ones first, all of UniMod on request, a search box).
+// The value is the ticked names, comma-separated, as fastdia takes them; "none" when nothing is ticked.
+function splitMods(text) {
+  const out = []; let cur = '', depth = 0;
+  for (const ch of text || '') {
+    if (ch === '(') depth++; if (ch === ')') depth--;
+    if ((ch === ',' || ch === ';') && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out.filter(x => x && x.toLowerCase() !== 'none');
+}
+function modPicker(f, v, set) {
+  const chosen = new Set(splitMods(v === undefined || v === null || v === '' ? f.default : v));
+  const box = el('div', {className: 'mods'});
+  const head = el('button', {type: 'button', className: 'mods-head'});
+  const panel = el('div', {className: 'mods-panel'});
+  const search = el('input', {type: 'text', placeholder: 'Search modifications (name, residue, N-term, ...)'});
+  const all = el('input', {type: 'checkbox'});
+  const list = el('div', {className: 'mods-list'});
+  const showHead = () => {
+    head.textContent = '';
+    if (!chosen.size) head.append(el('span', {className: 'small', textContent: 'none'}));
+    for (const m of chosen) head.append(el('span', {className: 'chip', textContent: m}));
+    head.append(el('span', {className: 'caret', textContent: '▾'}));
+  };
+  const commit = () => { showHead(); set(chosen.size ? [...chosen].join(', ') : 'none'); };
+  const render = () => {
+    list.textContent = '';
+    const q = search.value.trim().toLowerCase();
+    let rows = SPEC.mods.filter(([lab, common]) => (all.checked || common || chosen.has(lab) || q) && (!q || lab.toLowerCase().includes(q)));
+    const more = rows.length > 400; if (more) rows = rows.slice(0, 400);
+    for (const [lab, common] of rows) {
+      const cb = el('input', {type: 'checkbox', checked: chosen.has(lab)});
+      cb.onchange = () => { if (cb.checked) chosen.add(lab); else chosen.delete(lab); commit(); };
+      list.append(el('label', {className: 'mods-row' + (common ? '' : ' rare')}, cb, el('span', {textContent: lab})));
+    }
+    if (more) list.append(el('div', {className: 'small', textContent: 'More matches: type to narrow the list.'}));
+    if (!rows.length) list.append(el('div', {className: 'small', textContent: 'No modification matches.'}));
+  };
+  search.oninput = render; all.onchange = render;
+  head.onclick = () => { panel.classList.toggle('open'); if (panel.classList.contains('open')) { render(); search.focus(); } };
+  panel.append(search, el('label', {className: 'small mods-all'}, all, el('span', {textContent: ` Show all ${SPEC.mods.length.toLocaleString()} UniMod modifications`})), list,
+               el('div', {className: 'row'}, el('button', {type: 'button', textContent: 'Clear', onclick: () => { chosen.clear(); commit(); render(); }}),
+                  el('button', {type: 'button', textContent: 'Default', onclick: () => { chosen.clear(); splitMods(f.default).forEach(m => chosen.add(m)); commit(); render(); }}),
+                  el('button', {type: 'button', className: 'primary', textContent: 'Done', onclick: () => panel.classList.remove('open')})));
+  box.append(head, panel);
+  showHead();
+  return box;
 }
 
 let PT = null;

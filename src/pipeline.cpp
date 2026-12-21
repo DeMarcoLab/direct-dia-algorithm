@@ -1,4 +1,5 @@
 #include <cstring>
+#include "fastdia/mods.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/qc_model.hpp"
 #include "fastdia/gbt.hpp"
@@ -52,7 +53,8 @@ void rt_corr_features(const std::string& seq, double* v) {
   const int L = static_cast<int>(seq.size());
   for (int p = 0; p < L; ++p) {
     char c = seq[p];
-    if (c == 'm') { v[21] += 1; c = 'M'; }
+    v[21] += mod_count(c);  // modifications (oxidised Met, ...)
+    if (const char b = base_aa(c)) c = b;
     if (const char* a = std::strchr(aa, c)) v[a - aa] += 1;
     if (const char* t = std::strchr(term, c)) {
       if (p < 3) v[22 + (t - term)] += 1;
@@ -725,15 +727,7 @@ RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& 
   return r;
 }
 
-std::string diann_style(const std::string& seq) {
-  std::string o;
-  for (char c : seq) {
-    if (c == 'm') o += "M(UniMod:35)";
-    else if (c == 'C') o += "C(UniMod:4)";
-    else o += c;
-  }
-  return o;
-}
+std::string diann_style(const std::string& seq) { return unimod_sequence(seq); }
 
 void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
                   double fdr) {
@@ -746,8 +740,7 @@ void write_report(const std::string& path, const Library& lib, const DiaRun& run
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (r.qvalue[i] > fdr) continue;
     const std::string mod = diann_style(lib.sequence[i]);
-    std::string stripped = lib.sequence[i];
-    for (char& c : stripped) if (c == 'm') c = 'M';
+    const std::string stripped = unmodified_sequence(lib.sequence[i]);
     o << run.name << '\t' << mod << '\t' << stripped << '\t' << int(lib.charge[i]) << '\t' << mod << int(lib.charge[i])
       << '\t' << lib.mz[i] << '\t' << int(lib.decoy[i]) << '\t';
     for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
