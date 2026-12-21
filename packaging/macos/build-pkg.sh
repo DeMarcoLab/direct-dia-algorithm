@@ -29,23 +29,18 @@ cp "$here/third_party/alphapeptdeep/LICENSE" "$stage/share/doc/fastdia/LICENSE-a
 tar -C "$work" -czf "$out/fastdia-$version-macos-universal.tar.gz" "fastdia-$version-macos-universal"
 
 # Installer package: /usr/local/bin/fastdia (on the PATH by default), model, interface and docs under
-# /usr/local/share, and /Applications/fastdia.app, which opens the interface in a Terminal window (the window keeps
-# it running; closing it stops it).
+# /usr/local/share, and /Applications/fastdia.app, which opens the interface in the browser with no Terminal window
+# (gui.py --quiet: Quit on the page, or it stops a few minutes after the last tab is closed; messages go to
+# ~/.fastdia/gui.log).
 root="$work/pkgroot"
 mkdir -p "$root/usr/local" "$root/Applications"
 cp -R "$stage/bin" "$stage/share" "$root/usr/local/"
-cat > "$root/usr/local/share/fastdia/fastdia-gui.command" <<'CMD'
-#!/bin/sh
-clear
-echo "fastdia is open in your browser. Keep this window open while you use it; close it to stop fastdia."
-exec /usr/local/bin/fastdia-gui
-CMD
-chmod 755 "$root/usr/local/share/fastdia/fastdia-gui.command"
 app="$root/Applications/fastdia.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat > "$app/Contents/MacOS/fastdia" <<'SH'
 #!/bin/sh
-exec open -a Terminal /usr/local/share/fastdia/fastdia-gui.command
+/usr/local/bin/fastdia-gui --quiet </dev/null >/dev/null 2>&1 &
+exit 0
 SH
 chmod 755 "$app/Contents/MacOS/fastdia"
 cat > "$app/Contents/Info.plist" <<PLIST

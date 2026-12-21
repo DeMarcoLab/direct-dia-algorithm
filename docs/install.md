@@ -28,8 +28,8 @@ That is expected; the steps below get past it.
 2. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
 3. Click through the installer. It installs for your user only (no administrator rights needed), puts a
    **fastdia** icon on the desktop and in the Start menu, and adds fastdia to your PATH.
-4. Double-click the **fastdia** icon: your browser opens the fastdia page. A black window opens too; keep it open
-   while you use fastdia and close it when you are done. **fastdia command prompt** in the Start menu opens a
+4. Double-click the **fastdia** icon: your browser opens the fastdia page. No extra window opens. When you are done, click **Quit fastdia** at the bottom of the left menu, or just close the tab: fastdia stops by itself a few minutes later (never while a run is still going). Clicking the icon again while it runs reopens the same page. Messages are written to `~/.fastdia/gui.log`.
+   **fastdia command prompt** in the Start menu opens a
    terminal for `fastdia` commands.
 
 Uninstall from Settings > Apps, like any program. The `.zip` holds the same files: unpack it anywhere and run
@@ -42,8 +42,8 @@ Uninstall from Settings > Apps, like any program. The `.zip` holds the same file
    Alternatively, right-click the .pkg in Finder and choose **Open**.
 2. Click through the installer. It puts the **fastdia** app in Applications and the `fastdia` command in
    `/usr/local/bin`.
-3. Open **fastdia** from Applications or Launchpad: your browser opens the fastdia page. A Terminal window opens
-   too; keep it open while you use fastdia and close it when you are done. (Commands: `fastdia help` in Terminal.)
+3. Open **fastdia** from Applications or Launchpad: your browser opens the fastdia page. No extra window opens. When you are done, click **Quit fastdia** at the bottom of the left menu, or just close the tab: fastdia stops by itself a few minutes later (never while a run is still going). Clicking the icon again while it runs reopens the same page. Messages are written to `~/.fastdia/gui.log`.
+   (Commands: `fastdia help` in Terminal.)
 
 To remove it: `sudo rm -rf /Applications/fastdia.app /usr/local/bin/fastdia /usr/local/bin/fastdia-gui
 /usr/local/share/fastdia /usr/local/share/doc/fastdia`.

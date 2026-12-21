@@ -1,7 +1,7 @@
 #!/bin/sh
 # AppImage entry point.
-#   double-click, or no arguments   opens the fastdia browser interface (in a terminal window, which keeps it
-#                                   running; close that window to stop it)
+#   double-click, or no arguments   opens the fastdia browser interface, with no terminal window (Quit on the page,
+#                                   or it stops a few minutes after the last tab closes; log in ~/.fastdia/gui.log)
 #   ./fastdia-x86_64.AppImage gui   the same, in this terminal
 #   ./fastdia-x86_64.AppImage search --lib human.fdlib --run run1.mzML ...   any fastdia command
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -13,16 +13,6 @@ if [ $# -eq 0 ]; then
   if [ -t 1 ]; then
     exec "$HERE/usr/bin/fastdia-gui"
   fi
-  if [ -n "${APPIMAGE:-}" ]; then
-    for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do
-      if command -v "$term" >/dev/null 2>&1; then
-        case "$term" in
-          gnome-terminal) exec gnome-terminal -- "$APPIMAGE" gui ;;
-          *) exec "$term" -e "$APPIMAGE" gui ;;
-        esac
-      fi
-    done
-  fi
-  exec "$HERE/usr/bin/fastdia-gui"
+  exec "$HERE/usr/bin/fastdia-gui" --quiet </dev/null
 fi
 exec "$HERE/usr/bin/fastdia" "$@"

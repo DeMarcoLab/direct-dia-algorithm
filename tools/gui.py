@@ -37,6 +37,14 @@ IMAGES = {"/logo.png": os.path.join(ICONS, "logo-header.png"), "/favicon.png": o
 sys.path.insert(0, TOOLS)
 import gui_plots  # noqa: E402
 
+# Python for the tool steps: python.exe even when the interface itself runs windowless under pythonw.exe (Windows).
+PYTHON = sys.executable
+if os.path.basename(PYTHON).lower() == "pythonw.exe" and os.path.isfile(os.path.join(os.path.dirname(PYTHON), "python.exe")):
+    PYTHON = os.path.join(os.path.dirname(PYTHON), "python.exe")
+# Started without a console (the installed icons): child programs must not open console windows of their own.
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+SESSION = os.path.join(os.path.expanduser("~"), ".fastdia", "gui-session.json")
+
 # ---------------------------------------------------------------------------------------------------------------
 # fastdia (C++) options. Kinds: path (file or folder), paths (several, one --flag each), int, float, text,
 # choice, flag (on/off), positional.
@@ -276,8 +284,8 @@ def looks_like_path(f):
 
 def introspect(tool):
     try:
-        p = subprocess.run([sys.executable, "-c", INTROSPECT, os.path.join(TOOLS, tool)], capture_output=True,
-                           text=True, timeout=120, cwd=ROOT)
+        p = subprocess.run([PYTHON, "-c", INTROSPECT, os.path.join(TOOLS, tool)], capture_output=True,
+                           text=True, timeout=120, cwd=ROOT, **NO_WINDOW)
         line = [x for x in p.stdout.splitlines() if x.startswith("@@JSON@@")]
         if not line:
             return tool, None, (p.stderr.strip().splitlines() or ["no options found"])[-1]
@@ -377,6 +385,7 @@ def expand_runs(items, workdir):
 
 class State:
     def __init__(self, workdir, fastdia):
+        self.last_seen = time.time()  # last request from an open page (it checks in every few seconds)
         self.workdir, self.fastdia = workdir, fastdia
         self.converter = find_raw_converter()
         self.forms, self.errors = {}, {}
@@ -401,7 +410,7 @@ class State:
     def build(self, form_id, values, sub=None):
         """-> list of steps (each an argv): .raw conversions first, then the command itself."""
         form = self.form(form_id, sub)
-        argv = [self.fastdia] if form["program"] == "fastdia" else [sys.executable, "-u",
+        argv = [self.fastdia] if form["program"] == "fastdia" else [PYTHON, "-u",
                                                                      os.path.join(TOOLS, form["script"])]
         argv += form["subcommand"]
         positional, steps = [], []
@@ -469,6 +478,15 @@ class State:
         threading.Thread(target=self._work, args=(job,), daemon=True).start()
         return jid
 
+    def busy(self):
+        return any(j["status"] in ("running", "stopping") for j in self.jobs.values())
+
+    def stop_all(self):
+        for job in self.jobs.values():
+            if job["proc"] and job["proc"].poll() is None:
+                job["status"] = "stopping"
+                job["proc"].terminate()
+
     def _work(self, job):
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         code = 0
@@ -481,7 +499,7 @@ class State:
             try:
                 job["proc"] = subprocess.Popen(argv, cwd=self.workdir, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True, bufsize=1,
-                                               env=env, encoding="utf-8", errors="replace")
+                                               env=env, encoding="utf-8", errors="replace", **NO_WINDOW)
             except OSError as e:
                 job["lines"].append(f"could not start {argv[0]}: {e}")
                 code = -1
@@ -575,6 +593,9 @@ def make_handler(state, token):
                     return self.send(404, {"error": "no logo"})
             if not self.allowed():
                 return self.send(403, {"error": "forbidden"})
+            state.last_seen = time.time()
+            if u.path == "/api/ping":
+                return self.send(200, {"ok": True})
             if u.path == "/api/spec":
                 return self.send(200, {"forms": state.forms, "errors": state.errors, "guided": [
                     {"id": g[0], "group": g[1], "title": g[2], "desc": g[3], "form": g[4], "basic": g[5],
@@ -618,6 +639,11 @@ def make_handler(state, token):
             u = urlparse(self.path)
             try:
                 b = self.body()
+                state.last_seen = time.time()
+                if u.path == "/api/quit":
+                    state.stop_all()
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return self.send(200, {"ok": True})
                 if u.path in ("/api/preview", "/api/run"):
                     steps = state.build(b.get("form"), b.get("values") or {}, b.get("sub"))
                     if u.path == "/api/preview":
@@ -672,7 +698,18 @@ def main():
     ap.add_argument("--token", default=None, help=argparse.SUPPRESS)  # fixed token, for tests
     ap.add_argument("--packaged", action="store_true",
                     help="started from an installed package: new libraries use the bundled AlphaPeptDeep model")
+    ap.add_argument("--quiet", action="store_true",
+                    help="started from an icon without a terminal: write messages to ~/.fastdia/gui.log, open the "
+                         "page that is already running instead of a second copy, and stop a few minutes after the "
+                         "last browser tab is closed (unless a run is still going)")
     a = ap.parse_args()
+    if a.quiet or sys.stdout is None:  # pythonw.exe has no console at all
+        os.makedirs(os.path.dirname(SESSION), exist_ok=True)
+        sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(SESSION), "gui.log"), "a", encoding="utf-8",
+                                       buffering=1)
+        print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting", flush=True)
+        if reopen_running(a.no_browser):
+            return
     if a.packaged:
         GUIDED[:] = packaged_guided()
         PY_TOOLS.remove("apd_check.py")  # developer check against peptdeep: needs numpy and peptdeep
@@ -687,16 +724,63 @@ def main():
     except OSError:  # port taken (e.g. the interface is already open in another window): any free port
         srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state, token))
     url = f"http://127.0.0.1:{srv.server_address[1]}/?token={token}"
-    print(f"fastdia GUI: {url}\n(keep this window open while you use it; Ctrl+C to stop)", flush=True)
+    print(f"fastdia GUI: {url}\n(keep this window open while you use it; Ctrl+C to stop, or Quit on the page)",
+          flush=True)
+    if a.quiet:
+        try:
+            with open(SESSION, "w", encoding="utf-8") as f:
+                json.dump({"url": url, "pid": os.getpid()}, f)
+        except OSError:
+            pass
+        threading.Thread(target=idle_exit, args=(state, srv), daemon=True).start()
     if not a.no_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
-    for job in state.jobs.values():
-        if job["proc"] and job["proc"].poll() is None:
-            job["proc"].terminate()
+    state.stop_all()
+    if a.quiet:
+        try:
+            with open(SESSION, encoding="utf-8") as f:
+                mine = json.load(f).get("url") == url
+            if mine:
+                os.remove(SESSION)
+        except (OSError, ValueError):
+            pass
+    print("stopped", flush=True)
+
+
+IDLE_MINUTES = 5  # browsers slow background tabs' timers to about once a minute, so allow several missed check-ins
+
+
+def idle_exit(state, srv):
+    """--quiet: there is no window to close, so stop once no page has checked in for a while and nothing runs."""
+    while True:
+        time.sleep(30)
+        if not state.busy() and time.time() - state.last_seen > IDLE_MINUTES * 60:
+            print("no open page for a while: stopping", flush=True)
+            srv.shutdown()
+            return
+
+
+def reopen_running(no_browser):
+    """--quiet: if this interface is already running (an earlier click), open its page again and say so."""
+    try:
+        with open(SESSION, encoding="utf-8") as f:
+            url = json.load(f)["url"]
+        from urllib.request import Request, urlopen
+        u = urlparse(url)
+        tok = parse_qs(u.query)["token"][0]
+        with urlopen(Request(f"{u.scheme}://{u.netloc}/api/ping", headers={"X-Token": tok}), timeout=3) as r:
+            if r.status != 200:
+                return False
+    except Exception:  # noqa: BLE001 (no earlier copy, or it has stopped: start a new one)
+        return False
+    print(f"already running: {url}", flush=True)
+    if not no_browser:
+        webbrowser.open(url)
+    return True
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -704,21 +788,32 @@ PAGE = r"""<!DOCTYPE html>
 <title>fastdia</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--muted:#5d6b7c;--line:#dde2e8;--acc:#1f6feb;--ok:#1a7f37;--warn:#b35900;--bad:#c62828}
+:root{--bg:#f5f2ea;--card:#fff;--ink:#16233a;--muted:#5b6778;--line:#e3ded2;--acc:#0f9b83;--acc2:#0b7d6a;--sun:#f5c431;--sun2:#e3ad12;
+--navy:#16233a;--navy2:#1f3150;--ok:#1a7f37;--warn:#b35900;--bad:#c62828}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line)}
-header h1{font-size:20px;margin:0;line-height:0}header h1 img{height:64px;width:auto}header .set{margin-left:auto;display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px}
-header input{width:280px}
-.wrap{display:grid;grid-template-columns:250px 1fr;min-height:calc(100vh - 56px)}
-nav{border-right:1px solid var(--line);padding:12px 10px;background:var(--card);overflow:auto}
-nav h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:14px 8px 6px}
-nav a{display:block;padding:7px 10px;border-radius:6px;color:var(--ink);text-decoration:none;cursor:pointer}
-nav a:hover{background:#eef2f7}nav a.on{background:#e3edff;color:var(--acc);font-weight:600}
-nav details summary{cursor:pointer;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:14px 8px 6px}
-nav details a{font-size:13px;font-family:ui-monospace,Menlo,Consolas,monospace}
-main{padding:20px 28px;max-width:1120px}
+header{position:relative;display:flex;align-items:center;gap:18px;padding:8px 22px;background:var(--card);border-bottom:3px solid var(--navy);overflow:hidden}
+header .trace{position:absolute;left:0;right:0;bottom:0;height:46px;width:100%;pointer-events:none;opacity:.55}
+header>*{position:relative}
+header h1{font-size:20px;margin:0;line-height:0}header h1 img{height:68px;width:auto}
+header .tag{display:flex;flex-direction:column;line-height:1.2}header .tag b{font-size:17px;letter-spacing:-.01em}
+header .tag span{font-size:12.5px;color:var(--muted)}
+header .set{margin-left:auto;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12.5px;background:rgba(255,255,255,.85);padding:6px 8px;border-radius:10px}
+header input{width:260px}
+.wrap{display:grid;grid-template-columns:240px 1fr;min-height:calc(100vh - 87px)}
+nav{padding:14px 12px;background:var(--navy);color:#c9d4e3;overflow:auto}
+nav h3{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--sun);margin:18px 10px 6px;font-weight:700}
+nav h3:first-child{margin-top:4px}
+nav a{display:block;padding:7px 12px;border-radius:8px;color:#e4ebf4;text-decoration:none;cursor:pointer;border-left:3px solid transparent;transition:background .12s}
+nav a:hover{background:var(--navy2)}nav a.on{background:var(--acc);color:#fff;font-weight:600;border-left-color:var(--sun)}
+nav details summary{cursor:pointer;color:#8fa0b8;font-size:11px;text-transform:uppercase;letter-spacing:.12em;margin:18px 10px 6px}
+nav details a{font-size:13px;font-family:ui-monospace,Menlo,Consolas,monospace;color:#c9d4e3}
+nav .small{color:#8fa0b8;padding:0 10px}
+nav .foot{margin:26px 10px 4px;font-size:11.5px;color:#7d8ea7}
+nav button.quit{margin:6px 10px;background:transparent;color:#e4ebf4;border-color:#3a4f70;font-size:13px;padding:5px 12px}
+nav button.quit:hover{background:var(--navy2)}
+main{padding:24px 32px;max-width:1120px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(500px,1fr));gap:14px}
-.chart{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 12px 8px}
+.chart{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 12px 8px}
 .chart svg{width:100%;height:auto;display:block}.ctitle{font-weight:600}
 .cbtn{display:flex;gap:6px;justify-content:flex-end}.cbtn button{padding:3px 9px;font-size:12px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#666;margin:4px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
@@ -726,32 +821,33 @@ h3.pgroup{margin:22px 0 8px;font-size:16px}
 table.data{border-collapse:collapse;font-size:12.5px;margin:6px 0}table.data td,table.data th{border-bottom:1px solid #eef0f3;padding:3px 10px 3px 0;text-align:left;white-space:nowrap}
 #tip{position:fixed;display:none;pointer-events:none;background:#fff;border:1px solid #d0d6de;border-radius:6px;padding:6px 9px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:20}
 .cmd{white-space:pre-wrap}
-h2{margin:0 0 4px}.desc{color:var(--muted);margin:0 0 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
-.field{display:grid;grid-template-columns:200px 1fr;gap:4px 14px;padding:8px 0;border-top:1px solid #f0f2f5}
+h2{margin:0 0 6px;font-size:26px;letter-spacing:-.02em;display:inline-block;background:linear-gradient(transparent 68%,rgba(245,196,49,.55) 68%,rgba(245,196,49,.55) 92%,transparent 92%)}.desc{color:var(--muted);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--acc);border-radius:14px;padding:16px 20px;margin-bottom:16px;box-shadow:0 1px 0 rgba(22,35,58,.04),0 6px 18px -12px rgba(22,35,58,.25)}
+.field{display:grid;grid-template-columns:200px 1fr;gap:4px 14px;padding:9px 0;border-top:1px dashed #ebe6da}
 .field:first-child{border-top:0}.field label{font-weight:600;padding-top:6px}.field label .req{color:var(--bad)}
 .field .help{grid-column:2;color:var(--muted);font-size:13px}
-.row{display:flex;gap:6px}input[type=text],textarea,select{width:100%;padding:7px 9px;border:1px solid #c8d0da;border-radius:6px;font:inherit;background:#fff}
+.row{display:flex;gap:6px}input[type=text],textarea,select{width:100%;padding:7px 9px;border:1px solid #d6d0c2;border-radius:8px;font:inherit;background:#fffdf8}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(15,155,131,.18)}
 textarea{min-height:64px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
-button{white-space:nowrap;font:inherit;padding:7px 14px;border-radius:6px;border:1px solid #c8d0da;background:#fff;cursor:pointer}
-button:hover{background:#f0f3f7}button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;padding:9px 22px}
-button.primary:hover{background:#185ac2}button.danger{color:var(--bad)}
-details.more>summary{cursor:pointer;color:var(--acc);margin:6px 0;font-weight:600}
-.cmd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#f2f4f7;border-radius:6px;padding:8px 10px;word-break:break-all;color:#333}
+button{white-space:nowrap;font:inherit;padding:7px 14px;border-radius:8px;border:1px solid #d6d0c2;background:#fff;cursor:pointer;color:var(--ink)}
+button:hover{background:#f3efe4}button.primary{background:var(--sun);border-color:var(--sun2);color:var(--navy);font-weight:700;padding:10px 26px;border-radius:999px;box-shadow:0 3px 0 var(--sun2)}
+button.primary:hover{background:#ffd34d}button.primary:active{transform:translateY(2px);box-shadow:0 1px 0 var(--sun2)}button.danger{color:var(--bad)}
+details.more>summary{cursor:pointer;color:var(--acc2);margin:6px 0;font-weight:600}
+.cmd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#f3efe4;border-radius:8px;padding:8px 10px;word-break:break-all;color:#333}
 .err{color:var(--bad);font-weight:600}
 .actions{display:flex;gap:10px;align-items:center;margin:4px 0 12px}
-pre.log{background:#0f1720;color:#d7e0ea;padding:12px;border-radius:8px;max-height:420px;overflow:auto;font-size:12.5px;margin:8px 0;white-space:pre-wrap}
+pre.log{background:var(--navy);color:#dbe6f2;border-left:4px solid var(--acc);padding:12px;border-radius:8px;max-height:420px;overflow:auto;font-size:12.5px;margin:8px 0;white-space:pre-wrap}
 .badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:13px;font-weight:600;color:#fff}
-.b-running{background:var(--acc)}.b-done{background:var(--ok)}.b-failed{background:var(--bad)}.b-stopped,.b-stopping{background:#777}
+.b-running{background:var(--acc)}.badge.b-running{animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.6}}.b-done{background:var(--ok)}.b-failed{background:var(--bad)}.b-stopped,.b-stopping{background:#777}
 .qc{border-radius:10px;padding:14px 18px;margin:10px 0;border:2px solid}.qc.ok{border-color:var(--ok)}.qc.check{border-color:var(--warn)}.qc.none{border-color:#999}
 .qc h3{margin:0 0 6px}.qc table{border-collapse:collapse;font-size:13.5px}.qc td{padding:2px 14px 2px 0}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center}
-.modal .box{background:#fff;border-radius:10px;width:min(720px,92vw);max-height:80vh;display:flex;flex-direction:column;padding:14px}
+.modal .box{background:#fff;border-radius:14px;width:min(720px,92vw);max-height:80vh;display:flex;flex-direction:column;padding:14px}
 .modal .list{overflow:auto;border:1px solid var(--line);border-radius:6px;margin:8px 0;flex:1;min-height:200px}
-.modal .list div{padding:5px 10px;cursor:pointer;font-size:14px}.modal .list div:hover{background:#eef2f7}.modal .list div.sel{background:#dce8ff}
+.modal .list div{padding:5px 10px;cursor:pointer;font-size:14px}.modal .list div:hover{background:#f3efe4}.modal .list div.sel{background:#d7f0ea}
 .small{font-size:13px;color:var(--muted)}
 </style></head><body>
-<header><h1><img src="/logo.png" alt="fastdia" onerror="this.replaceWith('fastdia')"></h1><span class="small">every command and option, in the browser</span>
+<header><svg class="trace" viewBox="0 0 1400 46" preserveAspectRatio="none" aria-hidden="true"><path d="M380,46 L380,46.0 L384,46.0 L388,46.0 L392,46.0 L396,46.0 L400,46.0 L404,46.0 L408,46.0 L412,46.0 L416,46.0 L420,46.0 L424,46.0 L428,46.0 L432,46.0 L436,46.0 L440,45.9 L444,44.9 L448,40.8 L452,30.2 L456,15.2 L460,7.7 L464,15.5 L468,30.5 L472,41.0 L476,45.0 L480,45.8 L484,45.9 L488,45.6 L492,44.7 L496,42.9 L500,40.3 L504,37.7 L508,36.5 L512,37.4 L516,40.0 L520,42.7 L524,44.6 L528,45.5 L532,45.8 L536,45.8 L540,45.2 L544,43.5 L548,40.3 L552,36.6 L556,35.0 L560,36.8 L564,40.5 L568,43.6 L572,45.3 L576,45.8 L580,45.6 L584,42.8 L588,32.6 L592,15.7 L596,9.3 L600,22.1 L604,37.6 L608,44.4 L612,45.8 L616,46.0 L620,46.0 L624,45.8 L628,44.8 L632,42.2 L636,38.1 L640,35.3 L644,36.7 L648,40.7 L652,44.0 L656,45.5 L660,45.9 L664,46.0 L668,45.8 L672,44.9 L676,42.4 L680,37.7 L684,32.4 L688,30.3 L692,33.3 L696,38.7 L700,42.7 L704,43.9 L708,42.3 L712,39.0 L716,36.4 L720,36.6 L724,39.5 L728,42.8 L732,44.9 L736,45.7 L740,45.9 L744,46.0 L748,45.8 L752,45.0 L756,42.1 L760,35.0 L764,23.2 L768,11.5 L772,7.9 L776,15.2 L780,27.8 L784,38.1 L788,43.5 L792,45.3 L796,44.1 L800,35.7 L804,22.0 L808,22.2 L812,36.0 L816,44.2 L820,45.9 L824,46.0 L828,46.0 L832,46.0 L836,46.0 L840,45.8 L844,43.5 L848,33.4 L852,20.3 L856,24.5 L860,38.5 L864,44.9 L868,45.9 L872,46.0 L876,46.0 L880,46.0 L884,46.0 L888,45.9 L892,45.6 L896,44.4 L900,41.3 L904,36.3 L908,31.8 L912,31.3 L916,35.3 L920,40.4 L924,43.7 L928,44.3 L932,41.9 L936,37.4 L940,33.9 L944,35.0 L948,39.5 L952,43.5 L956,45.4 L960,45.9 L964,46.0 L968,46.0 L972,46.0 L976,45.8 L980,44.9 L984,41.9 L988,35.5 L992,26.8 L996,20.8 L1000,21.9 L1004,27.3 L1008,30.0 L1012,26.7 L1016,21.4 L1020,20.3 L1024,25.6 L1028,33.9 L1032,40.6 L1036,44.2 L1040,45.6 L1044,45.9 L1048,46.0 L1052,45.9 L1056,45.5 L1060,44.3 L1064,41.6 L1068,37.7 L1072,34.9 L1076,35.5 L1080,38.9 L1084,42.6 L1088,44.8 L1092,45.7 L1096,46.0 L1100,46.0 L1104,46.0 L1108,45.9 L1112,44.8 L1116,40.2 L1120,33.2 L1124,33.4 L1128,40.4 L1132,44.9 L1136,45.9 L1140,46.0 L1144,45.8 L1148,44.9 L1152,41.8 L1156,34.7 L1160,24.1 L1164,16.1 L1168,17.0 L1172,26.0 L1176,36.1 L1180,41.8 L1184,41.6 L1188,35.6 L1192,25.7 L1196,18.6 L1200,20.7 L1204,30.1 L1208,39.1 L1212,43.9 L1216,45.4 L1220,45.1 L1224,43.1 L1228,38.7 L1232,31.8 L1236,24.6 L1240,21.0 L1244,23.5 L1248,30.3 L1252,37.5 L1256,42.4 L1260,44.7 L1264,45.0 L1268,43.9 L1272,40.9 L1276,35.7 L1280,29.4 L1284,24.4 L1288,23.3 L1292,26.8 L1296,32.9 L1300,38.8 L1304,42.8 L1308,44.9 L1312,45.7 L1316,45.9 L1320,45.9 L1324,45.1 L1328,41.7 L1332,33.9 L1336,26.8 L1340,28.9 L1344,36.9 L1348,41.3 L1352,40.1 L1356,36.3 L1360,33.0 L1364,32.4 L1368,35.1 L1372,39.2 L1376,42.7 L1380,44.8 L1384,45.6 L1388,45.9 L1392,46.0 L1396,46.0 L1400,46.0 L1400,46 Z" fill="rgba(15,155,131,.22)" stroke="#e3ad12" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><h1><img src="/logo.png" alt="fastdia" onerror="this.replaceWith('fastdia')"></h1><div class="tag"><b>Fast library-free DIA proteomics search</b><span>everything runs on this computer</span></div>
 <div class="set">Work folder <input type="text" id="workdir" title="Commands run here; relative paths start here"><button id="wdBrowse">…</button>
 fastdia <input type="text" id="fastdia" style="width:220px"><button id="saveSet">Save</button><span id="setMsg"></span></div></header>
 <div class="wrap"><nav id="nav"></nav><main id="main"><p>Loading…</p></main></div>
@@ -791,7 +887,18 @@ async function init() {
   }
   nav.append(all);
   if (Object.keys(SPEC.errors).length) nav.append(el('p', {className: 'small', textContent: 'Not available: ' + Object.keys(SPEC.errors).join(', ')}));
+  nav.append(el('div', {className: 'foot', textContent: 'fastdia keeps running while this page is open, and stops by itself a few minutes after you close it.'}),
+             el('button', {className: 'quit', textContent: '⏻ Quit fastdia', onclick: quit}));
+  setInterval(() => api('/api/ping').catch(() => {}), 20000);
   show({guided: SPEC.guided[0]});
+}
+
+async function quit() {
+  if (!confirm('Stop fastdia? Any run that is still going is stopped too.')) return;
+  try { await api('/api/quit', {}); } catch (e) {}
+  document.body.innerHTML = '<div style="max-width:520px;margin:15vh auto;text-align:center;font:16px system-ui">' +
+    '<img src="/logo.png" style="height:110px" onerror="this.remove()"><h2>fastdia has stopped</h2>' +
+    '<p>You can close this tab. Click the fastdia icon to start it again.</p></div>';
 }
 
 function show(sel) {
