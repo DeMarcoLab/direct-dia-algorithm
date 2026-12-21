@@ -31,39 +31,46 @@ flowchart LR
 
 ## Where it stands (December 2026)
 
-The project started from one idea: search in two steps (a small "scout" search on the best few peptides of each
-gene, then an "expand" search on the proteins it found) to save time. Here is how that idea and fastdia compare
-with a full DIA-NN search, on HeLa runs (250 pg, Exploris 480) with 4 CPU cores. Precursors are counted at 1 % FDR.
+fastdia offers two ways to speed up a search: its own engine (`fastdia search`), and a **two-step search**
+(a small "scout" search on the best few peptides of each gene, then an "expand" search on only the proteins it
+found). The two-step search is a fastdia feature: fastdia ranks the scout peptides and applies the scout gate and
+FDR rules, and the searching can be done by fastdia's engine (`--scout-top N`), by DIA-NN
+(`tools/diann_scout.py`, DIA-NN does both steps) or by both (hybrid: fastdia scouts, DIA-NN expands).
 
-**Search only, library already predicted** (three runs, the same predicted library for both programs, 1 % *real*
-error rate checked by entrapment):
+**Search only, library already predicted** (HeLa 250 pg run 01, Exploris 480; 4 CPU cores, 15 GB RAM; one library
+for every row: human Swiss-Prot + Arabidopsis entrapment, predicted once by DIA-NN 2.7; 2026-12-21,
+[details](docs/reports/diann-scout-results.md#ready-library-two-step-and-hybrid-2026-12-21)):
 
-| | Precursors found | Search time per run |
-|---|---|---|
-| DIA-NN 2.7, full search | 100 % | ~590 s |
-| fastdia `search` | ~88 % of DIA-NN | ~185-200 s (about 3x faster) |
-| fastdia `qc` (HeLa QC mode, pretrained) | 89-98 % of DIA-NN (only peptides seen before) | ~8 s |
-| Two-step DIA-NN (scout then expand), top 3 / top 5 per gene | not measured with a ready library | ~1.6-2x faster than the full search (run 01) **[inferred from the stage times, not run]** |
-| Hybrid: fastdia scouts, DIA-NN expands | not run yet | not run yet |
+| | Search time | Speed-up | Precursors at DIA-NN 1 % | Precursors at a *real* 1 % | Genes at 1 % | Real FDR at 1 % |
+|---|---|---|---|---|---|---|
+| DIA-NN 2.7, full search | 798 s | 1x | 19,842 (100 %) | 22,295 (100 %) | 3,708 (100 %) | 0.44 % |
+| fastdia `search` | 305 s | 2.6x | 16,906 (85 %) | 18,693 (84 %) | 3,477 (94 %) | 0.53 % |
+| fastdia two-step with DIA-NN, top 3 per gene | 357 s | 2.2x | 14,510 (73 %) | 15,390 (69 %) | 2,380 (64 %) | 0.61 % |
+| fastdia two-step with DIA-NN, top 5 per gene | 392 s | 2.0x | 17,240 (87 %) | 18,672 (84 %) | 2,981 (80 %) | 0.54 % |
+| fastdia two-step hybrid (fastdia scouts, DIA-NN expands), top 3 | 243 s | 3.3x | 13,442 (68 %) | 13,774 (62 %) | 2,102 (57 %) | 0.73 % |
+| fastdia two-step hybrid, top 5 | 280 s | 2.9x | 16,362 (82 %) | 16,698 (75 %) | 2,709 (73 %) | 0.83 % |
+| fastdia `qc` (HeLa QC mode, pretrained; earlier test) | ~8 s | | | 89-98 % of DIA-NN (only peptides seen before) | | |
 
-**Whole run including library prediction** (DIA-NN only, run 01, plain search at DIA-NN's reported 1 % FDR, full
-UniProtKB human FASTA; [diann-scout-results.md](docs/reports/diann-scout-results.md)):
+Times are the mean of two runs (the two-step times include ranking and library filtering). On this run fastdia
+alone gives the best trade-off: as many precursors at a real 1 % as the DIA-NN two-step top 5, 1.3x faster, and
+far more genes, because the scout misses proteins whose best peptides are weak. The hybrid is the fastest, but
+loses the most. Every mode keeps its real error rate below 1 %. On three runs with an earlier library, fastdia
+found ~88 % of DIA-NN's precursors at about 3x DIA-NN's speed ([reports](docs/reports/README.md)).
+
+**Whole run including library prediction** (DIA-NN does the two steps and predicts only the peptides each step
+needs; run 01, full UniProtKB human FASTA, DIA-NN's reported 1 % FDR; 2026-12-16):
 
 | | Precursors found | Wall time | Speed-up |
 |---|---|---|---|
 | DIA-NN 2.7, full search (937 s predicting + 364 s searching) | 20,194 (100 %) | 1,301 s | 1x |
-| Two-step DIA-NN, top 3 per gene | 15,566 (77 %) | 452 s | 2.9x |
-| Two-step DIA-NN, top 5 per gene | 18,256 (90 %) | 588 s | 2.2x |
+| fastdia two-step with DIA-NN, top 3 per gene | 15,566 (77 %) | 452 s | 2.9x |
+| fastdia two-step with DIA-NN, top 5 per gene | 18,256 (90 %) | 588 s | 2.2x |
 
-Most of the two-step gain comes from predicting a smaller library, not from searching faster. The two tables
-come from different setups, so compare rows within a table rather than across them: the two-step numbers are one
-plain search counted at DIA-NN's own 1 % FDR, while the fastdia numbers come from the entrapment test and are
-counted at a real 1 % (an entrapment check of the two-step search, also in the report above, found its real error
-rate about as well controlled as the full search's, though with few entrapment hits). The fastdia-scout + DIA-NN-expand hybrid was proposed but has no
-numbers yet.
+Here most of the gain comes from predicting a smaller library. When the library is reused (first table), the
+two-step search saves about half of the search time.
 
-The error rate was checked by adding a proteome that cannot be in the sample and counting how often it was
-reported ("entrapment"). Details: [reports](docs/reports/README.md).
+The error rate was checked by adding a proteome that cannot be in the sample (Arabidopsis) and counting how often
+it was reported ("entrapment"). Details: [reports](docs/reports/README.md).
 
 ## Quick start
 

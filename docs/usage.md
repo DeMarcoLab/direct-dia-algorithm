@@ -458,10 +458,12 @@ build/fastdia simulate --proteins 500 --out-mzml syn.mzML --out-fasta syn.fasta 
 The synthetic data come from a random proteome and fastdia's stand-in predictor, so they test the program, not its
 real-world sensitivity.
 
-## 9. Scout-then-expand with DIA-NN only (no fastdia)
+## 9. Two-step search with DIA-NN as the engine
 
-`tools/diann_scout.py` runs the same scout-then-expand idea with **DIA-NN as the search engine**: two ordinary
-DIA-NN runs, no fastdia binary. It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested with
+The two-step (scout-then-expand) search is a fastdia feature. `tools/diann_scout.py` runs it with **DIA-NN as the
+search engine**: fastdia's tool ranks the peptides, applies the gate and the FDR rules, and DIA-NN does the two
+searches, as two ordinary DIA-NN runs (no fastdia binary needed). With `--scout-engine fastdia` the fastdia
+engine does the scout and DIA-NN the expand search (hybrid, below). It needs Python 3.8+, DIA-NN 1.9 or later (for `--report-decoys`; tested with
 DIA-NN 2.7.0 Academia on Linux) and, for `.parquet` reports, pandas + pyarrow from `environment.yml`. DIA-NN has
 no macOS build: on a Mac, run it on a Linux or Windows machine (or a Linux container).
 
@@ -512,6 +514,15 @@ false junction peptides.
 Plain (non-indexed) mzML files are silently skipped by DIA-NN ("No index list offset found"). The tool checks every
 `.mzML` run and, if needed, writes an indexed copy to `<out-dir>/mzml_indexed/` (same file name) and searches that.
 `python3 tools/mzml_index.py plain.mzML indexed.mzML` does the same on its own, and `--check` only reports.
+
+**Hybrid: fastdia scouts, DIA-NN expands** (`--scout-engine fastdia --fastdia build/fastdia`, needs `--via library`).
+Stage 1 is done by fastdia: the same scout peptides are cut from the fastdia library of the same FASTA and settings
+(`fastdia subset-lib`, keeping their predicted decoys; `--fdlib` to give another one) and searched with
+`fastdia search --fdr <scout-q>` (`--fastdia-extra` passes more options). Its targets and decoys go through the same
+gate, and DIA-NN searches the expand library as above. DIA-NN optimises its own mass accuracy in stage 2, since
+fastdia's calibration is not passed on. `Scout.Q.Value` then takes fastdia's stage-1 q-value for scout precursors.
+On one HeLa run it was the fastest mode (3.3x DIA-NN's full search with top 3) but kept fewer IDs than the DIA-NN
+two-step ([results](reports/diann-scout-results.md#ready-library-two-step-and-hybrid-2026-12-21)).
 
 Other options: `--expand-extra "--reanalyse"` (MBR, stage 2 and the full search only), `--diann-extra "..."` (every
 search), `--dry-run` (write the scout list and print the stage-1 command, run nothing), and the digest options of
