@@ -7,10 +7,10 @@
 
 namespace fastdia {
 
-// Residues: the 20 standard amino acids in upper case. Modified residues get their own
-// letter so that one char == one residue everywhere:
-//   'm' = oxidised methionine (M + 15.9949)
-// Cysteine 'C' is always carbamidomethylated (fixed mod, + 57.0215).
+// Residues: one char per residue everywhere. Upper-case letters are unmodified residues, except
+//   'C' = carbamidomethylated cysteine (C + 57.0215) and 'm' = oxidised methionine (M + 15.9949);
+// any other modified residue (including N- and C-terminal modifications, which ride on the terminal residue)
+// has its own code, see mods.hpp.
 double residue_mass(char aa);  // returns < 0 for unknown residues
 
 struct Protein {
@@ -54,16 +54,23 @@ struct Library {
 };
 
 // ---- Step 1: in-silico digestion -------------------------------------------------
+// Defaults follow Spectronaut's (2026-12-21, Alex): length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term)
+// and Oxidation (M) variable, up to 5 variable modifications, N-terminal Met removed or kept.
 struct DigestParams {
   int missed_cleavages = 1;
   int min_length = 7;
-  int max_length = 30;
+  int max_length = 52;
   int min_charge = 2;
   int max_charge = 3;
   double min_mz = 400.0;
   double max_mz = 1200.0;
-  int max_var_mods = 1;      // oxidised Met
+  int max_var_mods = 5;      // variable modifications per peptide
   bool cut_before_p = false; // trypsin rule: no cleavage before P unless true
+  bool met_excision = true;  // proteins starting with M also give peptides without it (protein N-terminal)
+  // modification names (mods.hpp: labels such as "Oxidation (M)" or keys such as "Oxidation@M")
+  std::vector<std::string> fixed_mods = {"Carbamidomethyl@C"};
+  std::vector<std::string> var_mods = {"Acetyl@Protein_N-term", "Oxidation@M"};
+  int max_variants = 4096;   // per peptide, to bound the combinations of many variable sites
 };
 
 std::vector<Protein> read_fasta(const std::string& path);

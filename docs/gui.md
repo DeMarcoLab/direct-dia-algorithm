@@ -42,6 +42,11 @@ If the browser does not open, copy the link the terminal prints (it starts with 
 
 The most used options are shown first; the rest are under **More options**. Your last entries are remembered.
 
+Modifications are picked from two tick-box dropdowns, **Fixed modifications** and **Variable modifications**.
+They start at Spectronaut's defaults (Carbamidomethyl (C) fixed; Acetyl (Protein N-term) and Oxidation (M)
+variable). The list shows the common modifications; type in the search box to find any other, or tick
+"Show all UniMod modifications". **Default** restores Spectronaut's defaults, **Clear** removes all.
+
 ![HeLa QC check in the browser](gui-qc.png)
 
 ## Giving runs

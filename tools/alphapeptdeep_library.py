@@ -63,11 +63,12 @@ class ModMapper:
                 self.by_id.setdefault(uid, []).append(name)
         self.cache = {}
 
-    def name(self, uid, residue, nterm):
-        key = (uid, residue, nterm)
+    def name(self, uid, residue, nterm, cterm=False):
+        key = (uid, residue, nterm, cterm)
         if key not in self.cache:
             names = self.by_id.get(uid, [])
-            want = ([f"@{residue}^Any_N-term", "@Any_N-term", "@Protein_N-term"] if nterm else []) + [f"@{residue}"]
+            want = ([f"@{residue}^Any_N-term", "@Any_N-term", "@Protein_N-term"] if nterm else
+                    [f"@{residue}^Any_C-term", "@Any_C-term", "@Protein_C-term"] if cterm else [f"@{residue}"])
             hit = next((n for w in want for n in names if n.endswith(w)), None)
             self.cache[key] = hit
         return self.cache[key]
@@ -87,10 +88,13 @@ class ModMapper:
                 nterm = len(seq) == 0
                 residue = s[m.end()] if nterm and m.end() < len(s) else (seq[-1] if seq else "")
                 n = self.name(uid, residue, nterm)
+                site = "0" if nterm else str(len(seq))
+                if n is None and not nterm and m.end() == len(s):  # after the last residue: a C-terminal mod
+                    n, site = self.name(uid, residue, False, True), "-1"
                 if n is None:
                     return None
                 mods.append(n)
-                sites.append("0" if nterm else str(len(seq)))
+                sites.append(site)
                 i = m.end()
             else:
                 seq.append(c)

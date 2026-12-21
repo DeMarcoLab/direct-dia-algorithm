@@ -48,9 +48,12 @@ def read_fasta(path):
     return out
 
 
-def shuffle_tryptic(seq, rng):
-    """Shuffle residues inside each tryptic segment, keeping the cleavage residue (K/R) at its end."""
+def shuffle_tryptic(seq, rng, keep_first_met=True):
+    """Shuffle residues inside each tryptic segment, keeping the cleavage residue (K/R) at its end, and an initiator
+    Met in front, so the shuffled protein also has peptides without it (Met excision) and protein N-terminal ones."""
     out, seg = [], []
+    if keep_first_met and seq.startswith("M"):
+        out, seq = ["M"], seq[1:]
     for c in seq:
         if c in "KR":
             rng.shuffle(seg)

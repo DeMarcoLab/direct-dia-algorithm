@@ -6,6 +6,7 @@
 #include <string>
 
 #include "check.hpp"
+#include "fastdia/mods.hpp"
 #include "fastdia/library_io.hpp"
 
 using namespace fastdia;
@@ -15,8 +16,11 @@ TEST(parse_diann_modified_sequences) {
   CHECK(parse_modified_sequence("PEPTM(UniMod:35)IDEC(UniMod:4)K", s) && s == "PEPTmIDECK");
   CHECK(parse_modified_sequence("_AAAK_", s) && s == "AAAK");
   CHECK(parse_modified_sequence("AM[Oxidation (M)]K", s) && s == "AmK");
-  CHECK(!parse_modified_sequence("(UniMod:1)AAAK", s));       // N-term acetyl: not supported
-  CHECK(!parse_modified_sequence("AAS(UniMod:21)K", s));      // phospho: not supported
+  CHECK(parse_modified_sequence("(UniMod:1)AAAK", s) && unimod_sequence(s) == "(UniMod:1)AAAK");  // N-term acetyl
+  CHECK(parse_modified_sequence("_[Acetyl (Protein N-term)]AAS[Phospho (STY)]K_", s) &&
+        unimod_sequence(s) == "(UniMod:1)AAS(UniMod:21)K");
+  CHECK(parse_modified_sequence("ACK", s) && unimod_sequence(s) == "ACK");  // plain cysteine
+  CHECK(!parse_modified_sequence("AAS(UniMod:99999)K", s));  // not in the modification list
   CHECK(!parse_modified_sequence("AABK", s));                 // unknown residue
 }
 
@@ -32,7 +36,7 @@ TEST(import_diann_style_table_and_cache) {
     f << "LVNELTEFAK2\tLVNELTEFAK\t2\t582.32\t50.0\tP1\t805.409\t0.3\ty\t7\t1\tH2O\t0\n";
     f << "LVNELTEFAK2\tLVNELTEFAK\t2\t582.32\t50.0\tP1\t218.15\t0.9\ty\t2\t1\tnoloss\t0\n";
     f << "M(UniMod:35)C(UniMod:4)AAAK2\tM(UniMod:35)C(UniMod:4)AAAK\t2\t340.0\t10.0\tP1;P2\t500.0\t1.0\tb\t4\t1\tnoloss\t0\n";
-    f << "(UniMod:1)AAAK2\t(UniMod:1)AAAK\t2\t300.0\t20.0\tP3\t400.0\t1.0\ty\t3\t1\tnoloss\t0\n";
+    f << "(UniMod:99999)AAAK2\t(UniMod:99999)AAAK\t2\t300.0\t20.0\tP3\t400.0\t1.0\ty\t3\t1\tnoloss\t0\n";
     f << "DDDDK2\tDDDDK\t2\t300.0\t30.0\tP4\t400.0\t1.0\ty\t3\t1\tnoloss\t1\n";
   }
   ImportParams ip;

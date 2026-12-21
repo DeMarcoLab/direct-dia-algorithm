@@ -47,12 +47,8 @@ def main():
     # The .fdlib already holds its digest settings. Pass only settings changed from the defaults,
     # so fastdia can warn if they differ from the ones the library was built with.
     s = dl.settings_of(a)
-    changed = {k: v for k, v in s.items() if v != dl.DEFAULTS[k]}
-    flags = dl.settings_flags(s)
-    keep = []
-    for i in range(0, len(flags), 2):
-        if flags[i][2:].replace("-", "_") in changed:
-            keep += flags[i:i + 2]
+    changed = {k: v for k, v in s.items() if v != dl.settings_of_defaults()[k]}
+    keep = dl.settings_flags(s, changed)
     cmd = [a.fastdia, "search", "--lib", lib, "--out", a.out, "--fdr", str(a.fdr)] + keep
     for r in a.run:
         cmd += ["--run", r]
