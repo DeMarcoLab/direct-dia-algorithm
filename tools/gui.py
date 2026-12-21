@@ -330,6 +330,14 @@ RUN_EXT = (".mzml", ".raw")
 
 
 def find_raw_converter():
+    # The release packages (docs/install.md) ship it in thermorawfileparser/ next to the interface's tools/.
+    import platform
+    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    for folder in ("thermorawfileparser", "thermorawfileparser-" + arch):  # macOS: one folder per processor
+        for name in ("ThermoRawFileParser.exe" if os.name == "nt" else "ThermoRawFileParser", "ThermoRawFileParser.exe"):
+            p = os.path.join(ROOT, folder, name)
+            if os.path.isfile(p) and (os.name == "nt" or not p.endswith(".exe") or shutil.which("mono")):
+                return p
     for name in ("ThermoRawFileParser", "ThermoRawFileParser.exe", "thermorawfileparser", "ThermoRawFileParser.sh"):
         p = shutil.which(name)
         if p:
@@ -411,9 +419,14 @@ class State:
                     if x.lower().endswith(".raw"):
                         if not self.converter:
                             raise ValueError("a .raw file needs ThermoRawFileParser to become mzML: install it "
-                                             "(conda install -c bioconda thermorawfileparser) or convert first")
+                                             "(conda install -c bioconda thermorawfileparser, or the release zip "
+                                             "from github.com/compomics/ThermoRawFileParser) and put it on the "
+                                             "PATH, or convert first")
                         out_dir = os.path.dirname(os.path.abspath(os.path.join(self.workdir, x)))
-                        conv.append([self.converter, "-i=" + x, "-o=" + out_dir, "-f=2"])
+                        prog = [self.converter]
+                        if os.name != "nt" and self.converter.lower().endswith(".exe"):
+                            prog = ["mono", self.converter]  # .NET Framework build outside Windows
+                        conv.append(prog + ["-i=" + x, "-o=" + out_dir, "-f=2"])
                         items[i] = os.path.splitext(x)[0] + ".mzML"
                 steps += conv
             if not items:

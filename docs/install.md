@@ -112,7 +112,10 @@ The model file sits next to the program (`share/fastdia/models/alphapeptdeep-v3.
 `$FASTDIA_MODEL_DIR` is set, `~/.fastdia/models/alphapeptdeep-v3.fdmodel` exists, or `--model` names another file.
 
 In the interface started from the icon, **Analyse runs** and **Make a library** use the bundled AlphaPeptDeep
-model. What the downloads do not include: DIA-NN (fastdia's other predictor; install it separately and choose
+model, and Thermo `.raw` files can be given directly (from version 0.0.3): the packages include
+[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser), which converts them to mzML first
+(1.4.5 on Windows; on macOS and Linux its 2.0.0-dev pre-release, the only version that needs no Mono there).
+What the downloads do not include: DIA-NN (fastdia's other predictor; install it separately and choose
 predictor "diann" with its path, which needs pandas and pyarrow from the source download's conda environment), and
 the Python libraries of the training and comparison helpers (numpy, pandas). For those, use the source download and
 its conda environment ([Getting started](getting-started.md)); they work with an installed `fastdia` too.

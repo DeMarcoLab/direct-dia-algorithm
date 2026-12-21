@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fastdia VERSION 0.0.2 LANGUAGES C CXX)
+project(fastdia VERSION 0.0.3 LANGUAGES C CXX)
 
 # Portable by default: C++17, no required third-party libraries, OpenMP if the
 # compiler has it (falls back to single-threaded), no -march=native unless asked.

@@ -24,6 +24,7 @@ cp "$here/third_party/alphapeptdeep/LICENSE" "$stage/share/doc/fastdia/LICENSE-a
 
 "$here/packaging/add-gui.sh" "$stage" "$py_arm" arm64
 "$here/packaging/add-gui.sh" "$stage" "$py_x86" x86_64
+[ -z "${ADD_TRFP:-}" ] || "$here/packaging/add-trfp.sh" "$stage" macos
 
 tar -C "$work" -czf "$out/fastdia-$version-macos-universal.tar.gz" "fastdia-$version-macos-universal"
 

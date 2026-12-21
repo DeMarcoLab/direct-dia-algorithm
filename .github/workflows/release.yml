@@ -97,6 +97,8 @@ jobs:
           uv python install 3.12
           py=$(uv python find --managed-python 3.12); pydir=$(dirname "$(dirname "$(readlink -f "$py")")")
           packaging/add-gui.sh stage "$pydir"
+      - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
+        run: packaging/add-trfp.sh stage linux
       - name: Check the binary is self-contained, finds its bundled model, and the interface route works
         run: |
           file stage/bin/fastdia | tee /dev/stderr | grep -q "statically linked"
@@ -140,6 +142,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             zip
+            unzip
       - name: Build (static) and test
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFASTDIA_STATIC=ON -DFASTDIA_WERROR=ON \
@@ -157,6 +160,8 @@ jobs:
           "PYDIR=$(Split-Path (Resolve-Path $py))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Add the browser interface
         run: packaging/add-gui.sh stage "$(cygpath -u "$PYDIR")"
+      - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
+        run: packaging/add-trfp.sh stage windows
       - name: Check the .exe needs only Windows' own DLLs, finds its bundled model, and the interface route works
         run: |
           objdump -p stage/bin/fastdia.exe | grep "DLL Name" | tee dlls.txt
@@ -265,6 +270,7 @@ jobs:
       - name: Package (.tar.gz, .pkg)
         run: |
           for a in arm64 x86_64; do mkdir -p py-$a && tar -C py-$a -xzf macos-$a/python-$a.tar.gz; done
+          export ADD_TRFP=1
           packaging/macos/build-pkg.sh "${{ needs.prepare.outputs.version }}" macos-arm64/stage/bin/fastdia \
             macos-x86_64/stage/bin/fastdia model/$MODEL dist py-arm64/python py-x86_64/python
       - name: Install the .pkg, run the installed fastdia
