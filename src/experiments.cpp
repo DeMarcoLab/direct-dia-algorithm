@@ -1,3 +1,4 @@
+#include "fastdia/mods.hpp"
 #include "fastdia/experiments.hpp"
 
 #include <algorithm>
@@ -174,7 +175,7 @@ void ratio_dev_features(const Library& lib, const Queries& q, const FdrResult& f
   constexpr int P = 6;
   auto terms = [&](int64_t i, double* x) {
     int len = 0;
-    for (char ch : lib.sequence[i]) len += (ch >= 'A' && ch <= 'Z') || ch == 'm';
+    for (char ch : lib.sequence[i]) len += base_aa(ch) != 0;
     x[0] = 1; x[1] = lib.charge[i] == 2; x[2] = lib.charge[i] >= 3; x[3] = len / 10.0; x[4] = lib.mz[i] / 1000.0;
     x[5] = static_cast<double>(q.frag_stop[i] - q.frag_start[i]) / 12.0;
   };
@@ -220,7 +221,7 @@ void width_dev_features(const Library& lib, const FdrResult& f, const Candidates
   constexpr int P = 7;
   auto terms = [&](int64_t i, double* x) {
     int len = 0;
-    for (char ch : lib.sequence[i]) len += (ch >= 'A' && ch <= 'Z') || ch == 'm';
+    for (char ch : lib.sequence[i]) len += base_aa(ch) != 0;
     const double rt = lib.rt[i];
     x[0] = 1; x[1] = lib.charge[i] == 2; x[2] = lib.charge[i] >= 3; x[3] = len / 10.0; x[4] = lib.mz[i] / 1000.0;
     x[5] = rt; x[6] = rt * rt;

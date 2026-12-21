@@ -1,10 +1,12 @@
 // AlphaPeptDeep MS2 and RT inference in C++ (see include/fastdia/apd.hpp). Layer semantics follow
 // PyTorch / HuggingFace BertEncoder in eval mode (dropout off): Linear y = x W^T + b, LayerNorm with
 // eps 1e-8, exact (erf) GELU, PyTorch LSTM gate order i, f, g, o.
+#include "fastdia/mods.hpp"
 #include "fastdia/apd.hpp"
 #include "fastdia/platform.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -288,7 +290,9 @@ struct ApdWeights {
 
   // shared input features
   int mod_k = 6;                 // first k element counts passed through
-  std::vector<float> elem_idx;   // unused placeholder (element order fixed below)
+  std::vector<std::string> elements;  // the model's mod_elements (109)
+  // per modification of mod_table(): the 8 input features [6 element counts | mod_nn(other 103)]
+  std::vector<std::array<float, 8>> ms2_mod_feat, rt_mod_feat;
   // MS2
   std::vector<float> ms2_mod_w;  // 2 x 103
   std::vector<float> aa_emb;     // 27 x 240
@@ -337,19 +341,53 @@ std::string read_str(std::istream& in) {
   return s;
 }
 
-// Element counts of the two modifications fastdia digests (AlphaBase compositions), in the model's
-// mod_elements order C, H, N, O, P, S, ... (checked against the file's model_const).
-void mod_features(char aa, float f[6], bool& has) {
-  std::fill(f, f + 6, 0.f);
-  has = false;
-  if (aa == 'C') { f[0] = 2; f[1] = 3; f[2] = 1; f[3] = 1; has = true; }  // Carbamidomethyl@C H(3)C(2)N(1)O(1)
-  else if (aa == 'm') { f[3] = 1; has = true; }                           // Oxidation@M O(1)
+// The modification at model position t (0 = N-terminal padding, 1..L residues, L+1 = C-terminal padding), as
+// AlphaBase places them: residue mods at their residue, N-terminal mods at 0, C-terminal mods at L+1.
+int token_mod(const std::string& s, int t, int T) {
+  if (t == 0) return residue_of(s.front()).nmod;
+  if (t == T - 1) return residue_of(s.back()).cmod;
+  return residue_of(s[t - 1]).rmod;
 }
 
 int aa_index(char c) {
-  const char u = c == 'm' ? 'M' : c;
+  const char u = base_aa(c);
   if (u < 'A' || u > 'Z') throw std::runtime_error(std::string("AlphaPeptDeep: unsupported residue ") + c);
   return u - 'A' + 1;
+}
+
+// The model's mod_elements list from its model_const text ("mod_elements:\n- C\n- H\n...").
+std::vector<std::string> parse_elements(const std::string& model_const) {
+  std::vector<std::string> el;
+  size_t p = model_const.find("mod_elements:\\n");
+  if (p == std::string::npos) return el;
+  p += 15;  // past 'mod_elements:' and the escaped newline
+  while (model_const.compare(p, 2, "- ") == 0) {
+    const size_t e = model_const.find("\\n", p);
+    std::string v = model_const.substr(p + 2, e - p - 2);
+    if (v.size() >= 2 && v.front() == '\'' && v.back() == '\'') v = v.substr(1, v.size() - 2);
+    el.push_back(v);
+    if (e == std::string::npos) break;
+    p = e + 2;
+  }
+  return el;
+}
+
+// AlphaBase/peptdeep modification features: element counts over mod_elements, the first 6 passed through, the
+// other 103 through mod_nn (a linear map without bias to 2 values).
+std::vector<std::array<float, 8>> mod_features_all(const std::vector<std::string>& elements, const std::vector<float>& w) {
+  const auto& t = mod_table();
+  std::vector<std::array<float, 8>> out(t.size());
+  for (size_t k = 0; k < t.size(); ++k) {
+    const std::vector<float> v = mod_element_counts(static_cast<int>(k), elements);
+    auto& f = out[k];
+    for (int i = 0; i < 6; ++i) f[i] = v[i];
+    for (int o = 0; o < 2; ++o) {
+      double acc = 0;
+      for (int i = 0; i < 103; ++i) acc += static_cast<double>(w[o * 103 + i]) * v[6 + i];
+      f[6 + o] = static_cast<float>(acc);
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -375,12 +413,16 @@ ApdModel::ApdModel(const std::string& path) : w_(new ApdWeights) {
     if (!in) throw std::runtime_error(path + ": truncated tensor " + name);
     W.raw.emplace(std::move(name), std::make_pair(std::move(shape), std::move(v)));
   }
-  for (const auto& s : W.info)  // the element order our composition vectors assume
-    if (s.rfind("ms2.model_const=", 0) == 0 && s.find("mod_elements:\\n- C\\n- H\\n- N\\n- O\\n- P\\n- S\\n") == std::string::npos)
-      throw std::runtime_error(path + ": unexpected modification element order in the model");
+  for (const auto& s : W.info)  // the element order of the modification features
+    if (s.rfind("ms2.model_const=", 0) == 0) W.elements = parse_elements(s);
+  if (W.elements.empty())  // no model_const stored (test models): AlphaBase's element list
+    W.elements = {"C", "H", "N", "O", "P", "S", "B", "F", "I", "K", "U", "V", "W", "X", "Y", "Ac", "Ag", "Al", "Am", "Ar", "As", "At", "Au", "Ba", "Be", "Bi", "Bk", "Br", "Ca", "Cd", "Ce", "Cf", "Cl", "Cm", "Co", "Cr", "Cs", "Cu", "Dy", "Er", "Es", "Eu", "Fe", "Fm", "Fr", "Ga", "Gd", "Ge", "He", "Hf", "Hg", "Ho", "In", "Ir", "Kr", "La", "Li", "Lr", "Lu", "Md", "Mg", "Mn", "Mo", "Na", "Nb", "Nd", "Ne", "Ni", "No", "Np", "Os", "Pa", "Pb", "Pd", "Pm", "Po", "Pr", "Pt", "Pu", "Ra", "Rb", "Re", "Rh", "Rn", "Ru", "Sb", "Sc", "Se", "Si", "Sm", "Sn", "Sr", "Ta", "Tb", "Tc", "Te", "Th", "Ti", "Tl", "Tm", "Xe", "Yb", "Zn", "Zr", "2H", "13C", "15N", "18O", "?"};
+  if (W.elements.size() != 109 || W.elements[0] != "C" || W.elements[5] != "S")
+    throw std::runtime_error(path + ": unexpected modification element list in the model");
 
   // ---- MS2
   W.ms2_mod_w = W.t("ms2.input_nn.mod_nn.nn.weight", {2, 103});
+  W.ms2_mod_feat = mod_features_all(W.elements, W.ms2_mod_w);
   W.aa_emb = W.t("ms2.input_nn.aa_emb.weight", {27, 240});
   W.pe = W.t("ms2.input_nn.pos_encoder.pe", {1, 200, 248});
   W.meta = W.linear("ms2.meta_nn.nn", 9, 7);
@@ -405,6 +447,7 @@ ApdModel::ApdModel(const std::string& path) : w_(new ApdWeights) {
 
   // ---- RT
   W.rt_mod_w = W.t("rt.rt_encoder.mod_nn.nn.weight", {2, 103});
+  W.rt_mod_feat = mod_features_all(W.elements, W.rt_mod_w);
   const char* conv_names[3] = {"cnn_short", "cnn_medium", "cnn_long"};
   for (int c = 0; c < 3; ++c) {
     Conv1d& cv = W.cnn[c];
@@ -493,12 +536,8 @@ void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, co
       float* x = &in_x[(static_cast<size_t>(b) * T + t) * H];
       const int aa = (t == 0 || t == T - 1) ? 0 : aa_index(s[t - 1]);
       std::copy(&W.aa_emb[aa * 240], &W.aa_emb[aa * 240] + 240, x);
-      if (t > 0 && t < T - 1) {
-        float f[6];
-        bool has;
-        mod_features(s[t - 1], f, has);
-        if (has) std::copy(f, f + 6, x + 240);  // other elements are 0, so mod_nn's linear part adds 0
-      }
+      const int mod = token_mod(s, t, T);  // residue mod; N-/C-terminal mods sit on the padding tokens
+      if (mod >= 0) std::copy(W.ms2_mod_feat[mod].begin(), W.ms2_mod_feat[mod].end(), x + 240);
       const float* pe = &W.pe[static_cast<size_t>(t) * 248];
       for (int i = 0; i < 248; ++i) x[i] += pe[i];
       std::copy(meta, meta + 7, x + 248);
@@ -586,12 +625,8 @@ void rt_batch(const ApdWeights& W, const std::vector<const std::string*>& seqs, 
       float* x = &x0[(static_cast<size_t>(b) * T + t) * 35];
       const bool res = t > 0 && t < T - 1;
       x[res ? aa_index((*seqs[b])[t - 1]) : 0] = 1.f;  // one-hot; padding tokens are index 0
-      if (res) {
-        float f[6];
-        bool has;
-        mod_features((*seqs[b])[t - 1], f, has);
-        if (has) std::copy(f, f + 6, x + 27);
-      }
+      const int mod = token_mod(*seqs[b], t, T);
+      if (mod >= 0) std::copy(W.rt_mod_feat[mod].begin(), W.rt_mod_feat[mod].end(), x + 27);
     }
   // SeqCNN: [x | conv3 | conv5 | conv7]
   for (int b = 0; b < B; ++b)
@@ -887,7 +922,12 @@ std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& protein
     Protein d;
     d.accession = "DECOY_" + p.accession;
     std::string seg;
-    for (char c : p.sequence) {
+    // an initiator Met stays in front (tools/entrapment.py shuffle_tryptic does the same), so decoys also get
+    // Met-excised and protein N-terminal peptides
+    const bool met = !p.sequence.empty() && p.sequence[0] == 'M';
+    if (met) d.sequence = "M";
+    for (size_t i = met ? 1 : 0; i < p.sequence.size(); ++i) {
+      const char c = p.sequence[i];
       if (c == 'K' || c == 'R') {
         rng.shuffle(seg);
         d.sequence += seg;

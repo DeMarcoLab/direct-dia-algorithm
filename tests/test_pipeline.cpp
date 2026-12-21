@@ -25,7 +25,11 @@ TEST(rt_model_interpolates_and_extrapolates) {
 }
 
 TEST(end_to_end_synthetic) {
+  // fastdia's digest before the Spectronaut defaults (length 7-30, only Met-ox, at most 1): the bounds below
+  // were set on it. With up to 5 Met-ox and N-terminal acetyl the synthetic run has more absent near-twins
+  // of present peptides that only differ in an unfragmented modification (see the comment at the end).
   DigestParams dp;
+  dp.max_length = 30; dp.max_var_mods = 1; dp.var_mods = {"Oxidation (M)"}; dp.met_excision = false;
   auto lib = digest(random_proteome(400, 350, 11), dp);
   FragmentParams fp;
   HeuristicPredictor().predict(lib, fp);

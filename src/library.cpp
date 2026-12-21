@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include "fastdia/library.hpp"
+#include "fastdia/mods.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,7 +40,7 @@ double residue_mass(char aa) {
     case 'R': return 156.1011110;
     case 'Y': return 163.0633285;
     case 'W': return 186.0793130;
-    default: return -1.0;
+    default: return code_mass(aa);  // other modified residues (mods.hpp)
   }
 }
 
@@ -141,31 +142,114 @@ bool all_known(const std::string& s) {
   return true;
 }
 
-// All variants of seq with up to max_mods oxidised Met.
-void oxidation_variants(const std::string& seq, int max_mods, std::vector<std::string>& out) {
-  out.clear();
-  out.push_back(seq);
-  std::vector<size_t> pos;
-  for (size_t i = 0; i < seq.size(); ++i)
-    if (seq[i] == 'M') pos.push_back(i);
-  const size_t n = pos.size();
-  if (n == 0 || max_mods <= 0 || n > 16) return;
-  for (uint32_t mask = 1; mask < (1u << n); ++mask) {
-    int bits = 0;
-    for (uint32_t m = mask; m; m &= m - 1) ++bits;
-    if (bits > max_mods) continue;
-    std::string v = seq;
-    for (size_t k = 0; k < n; ++k)
-      if (mask & (1u << k)) v[pos[k]] = 'm';
+struct ModChoice {
+  std::vector<int> fixed, var;
+};
+
+ModChoice resolve_mods(const DigestParams& p) {
+  ModChoice m;
+  for (const auto& name : p.fixed_mods)
+    for (int k : parse_mod_list(name)) m.fixed.push_back(k);
+  for (const auto& name : p.var_mods)
+    for (int k : parse_mod_list(name))
+      if (std::find(m.fixed.begin(), m.fixed.end(), k) == m.fixed.end()) m.var.push_back(k);
+  return m;
+}
+
+// Where a modification may go on peptide pep: -1 = nowhere; else the residue index.
+int mod_place(const ModDef& d, const std::string& pep, size_t i, bool prot_n, bool prot_c) {
+  const size_t L = pep.size();
+  switch (d.pos) {
+    case ModPos::Residue: return pep[i] == d.aa ? static_cast<int>(i) : -1;
+    case ModPos::PeptideN: return i == 0 && (!d.aa || pep[0] == d.aa) ? 0 : -1;
+    case ModPos::ProteinN: return i == 0 && prot_n && (!d.aa || pep[0] == d.aa) ? 0 : -1;
+    case ModPos::PeptideC: return i == L - 1 && (!d.aa || pep[L - 1] == d.aa) ? static_cast<int>(L - 1) : -1;
+    case ModPos::ProteinC: return i == L - 1 && prot_c && (!d.aa || pep[L - 1] == d.aa) ? static_cast<int>(L - 1) : -1;
+  }
+  return -1;
+}
+
+int slot_of(ModPos pos) {  // 0 residue, 1 N-terminal, 2 C-terminal modification of a residue
+  return pos == ModPos::Residue ? 0 : (pos == ModPos::PeptideN || pos == ModPos::ProteinN) ? 1 : 2;
+}
+
+// All modified forms of peptide pep (plain residues): fixed modifications everywhere they fit, plus up to
+// max_var variable ones (one per residue slot). Variants come in a fixed order: unmodified first, then by
+// increasing bit mask over the variable sites (the order fastdia always used for oxidised Met).
+void mod_variants(const std::string& pep, bool prot_n, bool prot_c, const ModChoice& mc, const DigestParams& p,
+                  std::vector<std::string>& out) {
+  const auto& t = mod_table();
+  const size_t L = pep.size();
+  std::vector<Residue> base(L);
+  for (size_t i = 0; i < L; ++i) base[i].aa = pep[i];
+  auto slot = [](Residue& r, int s) -> int& { return s == 0 ? r.rmod : s == 1 ? r.nmod : r.cmod; };
+  for (int k : mc.fixed)
+    for (size_t i = 0; i < L; ++i) {
+      const int at = mod_place(t[k], pep, i, prot_n, prot_c);
+      if (at >= 0 && slot(base[at], slot_of(t[k].pos)) < 0) slot(base[at], slot_of(t[k].pos)) = k;
+    }
+  struct Site { int at, s, k; };
+  std::vector<Site> sites;
+  for (size_t i = 0; i < L; ++i)
+    for (int k : mc.var) {
+      const int at = mod_place(t[k], pep, i, prot_n, prot_c);
+      if (at >= 0 && slot(base[at], slot_of(t[k].pos)) < 0) sites.push_back({at, slot_of(t[k].pos), k});
+    }
+  auto emit = [&](const std::vector<Residue>& r) {
+    std::string v(L, ' ');
+    for (size_t i = 0; i < L; ++i) v[i] = residue_code(r[i]);
     out.push_back(std::move(v));
+  };
+  out.clear();
+  emit(base);
+  const int n = static_cast<int>(sites.size());
+  if (n == 0 || p.max_var_mods <= 0) return;
+  std::vector<Residue> r;
+  auto try_set = [&](const std::vector<int>& chosen) {
+    r = base;
+    for (int c : chosen) {
+      int& sl = slot(r[sites[c].at], sites[c].s);
+      if (sl >= 0) return;  // two modifications on one slot
+      sl = sites[c].k;
+    }
+    emit(r);
+  };
+  if (n <= 16) {
+    std::vector<int> chosen;
+    for (uint32_t mask = 1; mask < (1u << n) && static_cast<int>(out.size()) < p.max_variants; ++mask) {
+      int bits = 0;
+      for (uint32_t m = mask; m; m &= m - 1) ++bits;
+      if (bits > p.max_var_mods) continue;
+      chosen.clear();
+      for (int k = 0; k < n; ++k)
+        if (mask & (1u << k)) chosen.push_back(k);
+      try_set(chosen);
+    }
+    return;
+  }
+  // many sites: subsets by size, up to max_variants
+  std::vector<int> chosen;
+  for (int size = 1; size <= p.max_var_mods && static_cast<int>(out.size()) < p.max_variants; ++size) {
+    chosen.resize(size);
+    for (int k = 0; k < size; ++k) chosen[k] = k;
+    while (static_cast<int>(out.size()) < p.max_variants) {
+      try_set(chosen);
+      int k = size - 1;
+      while (k >= 0 && chosen[k] == n - size + k) --k;
+      if (k < 0) break;
+      ++chosen[k];
+      for (int j = k + 1; j < size; ++j) chosen[j] = chosen[j - 1] + 1;
+    }
   }
 }
 
 }  // namespace
 
 Library digest(const std::vector<Protein>& proteins, const DigestParams& p) {
-  // peptide -> list of protein indices (deduplicated across the proteome)
-  std::unordered_map<std::string, std::vector<uint32_t>> peptides;
+  const ModChoice mc = resolve_mods(p);
+  // peptide -> list of protein indices (deduplicated across the proteome), and where it occurs:
+  // bit 1 = at a protein N-terminus, 2 = elsewhere; bit 4 = at a protein C-terminus, 8 = elsewhere
+  std::unordered_map<std::string, std::pair<std::vector<uint32_t>, int>> peptides;
   std::vector<std::string> order;  // insertion order for deterministic output
   for (uint32_t pi = 0; pi < proteins.size(); ++pi) {
     const std::string& s = proteins[pi].sequence;
@@ -173,33 +257,58 @@ Library digest(const std::vector<Protein>& proteins, const DigestParams& p) {
     for (size_t i = 0; i + 1 < s.size(); ++i)
       if ((s[i] == 'K' || s[i] == 'R') && (p.cut_before_p || s[i + 1] != 'P')) sites.push_back(i + 1);
     sites.push_back(s.size());
-    for (size_t a = 0; a + 1 < sites.size(); ++a) {
-      for (int mc = 0; mc <= p.missed_cleavages && a + 1 + mc < sites.size(); ++mc) {
-        const size_t b = sites[a + 1 + mc];
-        const size_t len = b - sites[a];
+    // starts: every cleavage site, and position 1 after the initiator Met (Spectronaut's "toggle N-terminal M")
+    const bool excise = p.met_excision && s.size() > 1 && s[0] == 'M' && (sites.size() < 3 || sites[1] != 1);
+    for (size_t a = 0; a + 1 < sites.size() + (excise ? 1 : 0); ++a) {
+      // a == sites.size() - 1 stands for the start after the initiator Met
+      const bool met_start = excise && a == sites.size() - 1;
+      const size_t start = met_start ? 1 : sites[a];
+      const size_t first_end = met_start ? 1 : a + 1;  // index into sites of the first cleavage after start
+      for (int mcl = 0; mcl <= p.missed_cleavages && first_end + mcl < sites.size(); ++mcl) {
+        const size_t b = sites[first_end + mcl];
+        const size_t len = b - start;
         if (static_cast<int>(len) < p.min_length) continue;
         if (static_cast<int>(len) > p.max_length) break;
-        std::string pep = s.substr(sites[a], len);
+        std::string pep = s.substr(start, len);
         if (!all_known(pep)) continue;
+        const int where = (start == 0 || met_start ? 1 : 2) | (b == s.size() ? 4 : 8);
         auto it = peptides.find(pep);
         if (it == peptides.end()) {
           order.push_back(pep);
-          peptides.emplace(pep, std::vector<uint32_t>{pi});
-        } else if (it->second.back() != pi) {
-          it->second.push_back(pi);
+          peptides.emplace(pep, std::make_pair(std::vector<uint32_t>{pi}, where));
+        } else {
+          if (it->second.first.back() != pi) it->second.first.push_back(pi);
+          it->second.second |= where;
         }
       }
     }
   }
+  bool term_mods = false;
+  for (const auto* list : {&mc.fixed, &mc.var})
+    for (int k : *list) term_mods = term_mods || mod_table()[k].pos == ModPos::ProteinN || mod_table()[k].pos == ModPos::ProteinC;
   Library lib;
   lib.protein_names.reserve(proteins.size());
   for (const auto& pr : proteins) lib.protein_names.push_back(pr.accession);
   for (const auto& pr : proteins) lib.gene_names.push_back(pr.gene);
-  std::vector<std::string> variants;
+  std::vector<std::string> variants, all;
   for (const auto& pep : order) {
-    const auto& prots = peptides[pep];
-    oxidation_variants(pep, p.max_var_mods, variants);
-    for (const auto& v : variants) {
+    const auto& entry = peptides[pep];
+    const auto& prots = entry.first;
+    const int where = entry.second;
+    all.clear();
+    // one pass per way the peptide occurs (protein terminus or not), only when protein-terminal mods are chosen
+    for (int n_end : {1, 2}) {
+      if (!(where & n_end) && term_mods) continue;
+      for (int c_end : {4, 8}) {
+        if (!(where & c_end) && term_mods) continue;
+        mod_variants(pep, n_end == 1, c_end == 4, mc, p, variants);
+        for (auto& v : variants)
+          if (std::find(all.begin(), all.end(), v) == all.end()) all.push_back(std::move(v));
+        if (!term_mods) break;
+      }
+      if (!term_mods) break;
+    }
+    for (const auto& v : all) {
       for (int z = p.min_charge; z <= p.max_charge; ++z) {
         const double mz = precursor_mz(v, z);
         if (mz < p.min_mz || mz > p.max_mz) continue;
@@ -268,7 +377,7 @@ void HeuristicPredictor::predict(Library& lib, const FragmentParams& fp) const {
   std::vector<double> h(n);
   for (int64_t i = 0; i < n; ++i) {
     double s = 0;
-    for (char c : lib.sequence[i]) s += hydrophobicity(c);
+    for (char c : lib.sequence[i]) s += hydrophobicity(c == 'm' ? c : base_aa(c));
     h[i] = s * (1.0 - 0.3 * std::log(static_cast<double>(lib.sequence[i].size())) / std::log(30.0));
   }
   if (n > 0) {
@@ -311,10 +420,13 @@ std::string mutate_decoy(const std::string& target) {
   static const std::string from = "GAVLIFMPWSCTYHKRQEND";
   static const std::string to = "LLLVVLLLLTSSSSLLNDQE";
   std::string d = target;
-  auto mutate = [&](size_t i) {
-    char c = d[i] == 'm' ? 'M' : d[i];
-    const size_t k = from.find(c);
-    if (k != std::string::npos) d[i] = to[k];
+  auto mutate = [&](size_t i) {  // the residue's own modification is dropped, terminal ones are kept
+    Residue r = residue_of(d[i]);
+    const size_t k = from.find(r.aa);
+    if (k == std::string::npos) return;
+    r.aa = to[k];
+    r.rmod = -1;
+    d[i] = residue_code(r);
   };
   if (d.size() >= 3) {
     mutate(1);
@@ -391,10 +503,8 @@ std::string mutate_modseq(const std::string& s) {
 }  // namespace
 
 int64_t add_predicted_decoys(Library& lib, const Library& dec) {
-  auto key = [](const std::string& s, int z) {
-    std::string k = s;
-    std::sort(k.begin(), k.end());
-    return k + "/" + std::to_string(z);
+  auto key = [](const std::string& s, int z) {  // same residues and modifications, any order
+    return composition_key(s) + "/" + std::to_string(z);
   };
   std::unordered_multimap<std::string, int64_t> free_t;
   const int64_t nt = lib.size();

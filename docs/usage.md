@@ -193,7 +193,7 @@ python3 tools/fastdia_run.py --fasta human.fasta --run mzml/run1.mzML --run mzml
    `<fasta name>.<key>.*`, where the key changes when the FASTA content or any digest setting changes.
 2. If it is not there, it asks:
    - **generate it now with DIA-NN**: runs `diann --fasta human.fasta --fasta-search --predictor --gen-spec-lib`
-     with fastdia's digest settings (trypsin without cleavage before P, carbamidomethyl C, Met-ox) and keeps the
+     with fastdia's digest settings (trypsin without cleavage before P, the chosen modifications, Met removal) and keeps the
      `.predicted.speclib`;
    - **import a library you already have**: a DIA-NN `.predicted.speclib`, a `.parquet` library, or a `.tsv`
      library. DIA-NN libraries next to the FASTA are offered in the list.
@@ -273,6 +273,43 @@ Both backends store the library under the same key (predictor, instrument and NC
 DIA-NN one), so a library made by one is found by the other; `--list` shows which predictor made each library and
 `fastdia lib-info` stores it as `predictor=`.
 
+### Modifications
+
+The defaults are Spectronaut's library-free (directDIA) defaults: **Carbamidomethyl (C)** fixed,
+**Acetyl (Protein N-term)** and **Oxidation (M)** variable, at most 5 variable modifications per peptide, peptides
+of 7 to 52 residues, and proteins also digested without their initiator Met. With these settings the human
+proteome (20,414 reviewed proteins, charges 2-3, m/z 400-1200) gives about 2.77 million target precursors, 14%
+more than the settings before 0.0.6 (7-30 residues, one Met oxidation, no Met removal: 2.42 million), so library
+prediction takes about 14% longer. Libraries made with the old settings stay valid for those settings.
+
+Every UniMod modification is available (2,855 of them, from AlphaBase's UniMod table, `third_party/alphabase/`).
+`fastdia mods` lists the common ones (`fastdia mods --all` lists all), with the name to use, UniMod id, mass and
+elemental composition. Names are written as Spectronaut writes them:
+
+- a residue: `Phospho (S)`; several residues at once: `Phospho (STY)`;
+- a terminus: `Acetyl (Protein N-term)`, `Acetyl (Peptide N-term)`, `Amidated (Protein C-term)`;
+- a terminus restricted to one residue: `Gln->pyro-Glu (Peptide N-term Q)`.
+
+AlphaBase's `Name@Site` form (`Phospho@S`, `Acetyl@Protein_N-term`) works too. Examples:
+
+```
+fastdia search --fasta human.fasta --variable-mods "Acetyl (Protein N-term), Oxidation (M), Phospho (STY)" --var-mods 3 ...
+fastdia search --fasta human.fasta --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (Peptide N-term)" ...
+```
+
+Each residue carries at most one modification. Fixed modifications are applied first; for each peptide every
+combination of the variable sites up to `--var-mods` is generated (at most 4,096 per peptide). Every added
+variable modification multiplies the library, so add them only when the sample needs them.
+
+The AlphaPeptDeep predictor (`fastdia predict-lib`) encodes every modification from its chemical composition, as
+peptdeep does, so it predicts any of them; `tools/apd_check.py` checks fastdia against peptdeep with acetyl,
+phospho, TMTpro, SILAC labels, C-terminal amidation and pyro-Glu included. DIA-NN's predictor gets them as
+`--fixed-mod`/`--var-mod` flags; DIA-NN cannot express terminal modifications restricted to one residue, so those
+are left out of a DIA-NN library with a warning.
+
+In the browser interface the two lists are tick-box dropdowns: the common modifications are listed, a search box
+finds any other, and "Show all UniMod modifications" lists them all.
+
 ### Reuse a ready library: steps 1-4 skipped
 
 The `.fdlib` is the library with steps 1-4 already done: digest, prediction, decoys and the flattened fragment
@@ -307,8 +344,9 @@ To use a library by hand: `fastdia import-lib --lib library.tsv --out-lib librar
 `fastdia search --lib library.fdlib --run ...`. fastdia reads DIA-NN's column names (`Modified.Sequence`,
 `Precursor.Charge`, `RT`, `Protein.Ids`, `Product.Mz`, `Relative.Intensity`, `Fragment.Type`,
 `Fragment.Series.Number`, `Fragment.Charge`) and the older DIA-NN/Spectronaut names (`ModifiedPeptide`,
-`PrecursorCharge`, `Tr_recalibrated`, `ProductMz`, `LibraryIntensity`, ...). Modifications other than
-carbamidomethyl C and oxidised M are skipped and counted in the log.
+`PrecursorCharge`, `Tr_recalibrated`, `ProductMz`, `LibraryIntensity`, ...). Any UniMod modification is read, in
+DIA-NN (`(UniMod:35)`), Spectronaut (`[Oxidation (M)]`) or AlphaBase (`[Oxidation@M]`) notation; a modification
+fastdia does not know is skipped and counted in the log.
 
 ## 5. Run a search
 
@@ -335,10 +373,13 @@ precursors at 1 % FDR.
 | `--scout-top N` | off | **scout-then-expand search**, see below |
 | `--scout-q Q` | 0.05 | scout gate (precursor q-value that lets a protein into the expand search) |
 | `--missed-cleavages N` | 1 | trypsin (K/R, not before P) |
-| `--min-length N`, `--max-length N` | 7, 30 | peptide length |
+| `--min-length N`, `--max-length N` | 7, 52 | peptide length (Spectronaut's default; was 7, 30 before 0.0.6) |
 | `--min-charge N`, `--max-charge N` | 2, 3 | precursor charge |
 | `--min-mz X`, `--max-mz X` | 400, 1200 | precursor m/z; set to your DIA isolation range |
-| `--var-mods N` | 1 | max oxidised Met per peptide (0 = no variable mods) |
+| `--fixed-mods LIST` | `Carbamidomethyl (C)` | fixed modifications, comma separated (`none` for none); see [Modifications](#modifications) |
+| `--variable-mods LIST` | `Acetyl (Protein N-term), Oxidation (M)` | variable modifications, comma separated (`none` for none) |
+| `--var-mods N` | 5 | max variable modifications per peptide (0 = none) |
+| `--no-met-excision` | on | also digest proteins without their initiator Met (protein N-term Met removal) |
 | `--top-fragments N` | 12 | fragments per precursor |
 | `--second-pass` | off | refit RT and mass on all IDs and search again (~7% more IDs, ~1.7x the time) |
 | `--no-deconvolve` | on | local deconvolution of overlapping precursors |

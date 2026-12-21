@@ -6,6 +6,7 @@
 // MS2/MS1 ratio, per-fragment signal shares, mass errors and library intensities, a 5-bin elution
 // shape, and peptide properties (m/z, charge, length, amino-acid composition, modifications).
 // Computed only for the peaks given (the best peak per precursor), for stage 2 and diagnostics.
+#include "fastdia/mods.hpp"
 #include "fastdia/ext_features.hpp"
 
 #include <algorithm>
@@ -79,8 +80,9 @@ void ext_features(const RunIndex& ms2, const RunIndex* ms1, const Queries& q, co
       // peptide properties
       const std::string& s = sequence[i];
       int len = 0, mods = 0;
-      for (char ch : s) {
-        if (ch == 'm') { ++mods; ++o[eAAs + 10]; ++len; continue; }
+      for (char c0 : s) {
+        mods += mod_count(c0);
+        const char ch = base_aa(c0);
         const char* pos = std::strchr(kAA, ch);
         if (ch && pos) { ++o[eAAs + (pos - kAA)]; ++len; }
       }

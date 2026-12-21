@@ -16,6 +16,8 @@ mkdir -p "$share/tools/qc" "$share/icons" "$stage/bin"
 # Interface and helper scripts (no diagnostics), icons.
 cp "$here"/tools/*.py "$share/tools/"
 cp "$here"/tools/qc/*.py "$share/tools/qc/" 2>/dev/null || true
+# modification list for the interface and the Python helpers (tools/mods.py looks for it next to itself)
+cp "$here"/third_party/alphabase/modification.tsv "$share/tools/modification.tsv"
 cp "$here"/packaging/icons/* "$share/icons/"
 
 trim() {  # drop what the interface never uses: headers, tests, Tk, IDLE, pip bootstrap, static libraries

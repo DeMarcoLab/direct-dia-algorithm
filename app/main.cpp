@@ -11,6 +11,7 @@
 
 #include "fastdia/apd.hpp"
 #include "fastdia/library_io.hpp"
+#include "fastdia/mods.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/protein_fdr.hpp"
@@ -42,6 +43,7 @@ usage:
                      steps 1-4 in fastdia, spectra and RT from AlphaPeptDeep's pre-trained models
   fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
+  fastdia mods       [--all]   the modifications fastdia knows (common ones, or all of UniMod), as a table
   fastdia qc         --lib PANEL.fdlib --model MODEL.fdqc --run FILE.mzML [--run ...] [--qc-json FILE] [options]
   fastdia subset-lib --lib FILE.fdlib --keep PANEL.tsv --out-lib PANEL.fdlib [--label NAME]
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
@@ -104,10 +106,17 @@ search / bench options:
   --scout-q Q           scout gate: precursor q-value that marks a protein as seen (default 0.05).
                         Targets and decoys pass the same gate; with several runs the seen
                         proteins are pooled over all runs before the expand search.
-  --missed-cleavages N  (default 1)       --min-length N / --max-length N  (7 / 30)
+  --missed-cleavages N  (default 1)       --min-length N / --max-length N  (7 / 52)
   --min-charge N        (default 2)       --max-charge N                   (3)
   --min-mz X            (default 400)     --max-mz X                       (1200)
-  --var-mods N          max oxidised Met per peptide (default 1)
+  --fixed-mods LIST     fixed modifications, comma-separated names as listed by `fastdia mods`
+                        (default: Carbamidomethyl (C); none = no fixed modification).
+                        Phospho (STY) stands for Phospho on S, T and Y.
+  --variable-mods LIST  variable modifications (default: Acetyl (Protein N-term), Oxidation (M))
+  --var-mods N          max variable modifications per peptide (default 5)
+  --no-met-excision     do not also digest proteins without their initiator Met (default: both, as Spectronaut)
+                        Defaults follow Spectronaut's. Modifications: any UniMod entry (AlphaBase's table);
+                        AlphaPeptDeep predicts them from their elemental composition.
   --top-fragments N     fragments per precursor (default 12)
   --second-pass         after the search, refit RT/mass on all IDs and search again: ~7% more
                         IDs, ~1.7x the search time (docs/reports/scores.md). Default: one pass, with RT
@@ -144,6 +153,7 @@ Args parse_args(int argc, char** argv, int from) {
   static const std::set<std::string> known = {
       "fasta", "run", "out", "threads", "fdr", "scout-top", "missed-cleavages", "min-length", "max-length",
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
+      "fixed-mods", "variable-mods", "no-met-excision", "all",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
       "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
       "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "instrument", "nce",
@@ -178,6 +188,11 @@ DigestParams digest_params(const Args& a) {
   dp.min_mz = std::stod(get(a, "min-mz", std::to_string(dp.min_mz)));
   dp.max_mz = std::stod(get(a, "max-mz", std::to_string(dp.max_mz)));
   dp.max_var_mods = std::stoi(get(a, "var-mods", std::to_string(dp.max_var_mods)));
+  if (a.count("fixed-mods")) dp.fixed_mods = {get(a, "fixed-mods", "")};
+  if (a.count("variable-mods")) dp.var_mods = {get(a, "variable-mods", "")};
+  dp.met_excision = get(a, "no-met-excision", "0") == "0";
+  for (const auto* l : {&dp.fixed_mods, &dp.var_mods})
+    for (const auto& x : *l) parse_mod_list(x);  // unknown names stop here, before any work
   return dp;
 }
 
@@ -201,6 +216,13 @@ SearchParams search_params(const Args& a) {
 const char* const kDigestKeys[] = {"missed-cleavages", "min-length", "max-length", "min-charge",
                                    "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments"};
 
+std::string mods_label(const std::vector<std::string>& names) {
+  std::vector<int> k;
+  for (const auto& n : names)
+    for (int i : parse_mod_list(n)) k.push_back(i);
+  return mod_list_label(k);
+}
+
 std::string now_utc() {
   const std::time_t t = std::time(nullptr);
   char buf[32];
@@ -209,7 +231,8 @@ std::string now_utc() {
 }
 
 // Records how a library was made, so a saved .fdlib can be checked before reuse.
-void stamp_library(Library& lib, const Args& a, const std::string& source, const std::string& predictor) {
+void stamp_library(Library& lib, const Args& a, const std::string& source, const std::string& predictor,
+                   bool digested = true) {
   const DigestParams dp = digest_params(a);
   lib.set_info("fastdia", FASTDIA_VERSION);
   lib.set_info("created", now_utc());
@@ -224,6 +247,11 @@ void stamp_library(Library& lib, const Args& a, const std::string& source, const
   lib.set_info("min-mz", get(a, "min-mz", "400"));
   lib.set_info("max-mz", get(a, "max-mz", "1200"));
   lib.set_info("var-mods", std::to_string(dp.max_var_mods));
+  if (digested) {  // an imported table brings its own modifications
+    lib.set_info("fixed-mods", mods_label(dp.fixed_mods));
+    lib.set_info("variable-mods", mods_label(dp.var_mods));
+    lib.set_info("met-excision", dp.met_excision ? "yes" : "no");
+  }
   lib.set_info("top-fragments", get(a, "top-fragments", "12"));
   if (a.count("label")) lib.set_info("label", get(a, "label", ""));
 }
@@ -334,7 +362,7 @@ Library library_from_file(const std::string& path, const Args& a) {
   FlattenParams flat;
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);
-  stamp_library(lib, a, path, get(a, "predictor", "imported table"));
+  stamp_library(lib, a, path, get(a, "predictor", "imported table"), false);
   std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
   return lib;
 }
@@ -413,6 +441,18 @@ int predict_lib_cmd(const Args& a) {
   return 0;
 }
 
+// The modification list (tools/gui.py reads it for its tick-box lists): label, key, UniMod id, mass, composition.
+int mods_cmd(const Args& a) {
+  const bool all = get(a, "all", "0") != "0";
+  std::cout << "label\tkey\tunimod\tmass\tcomposition\tcommon\n";
+  for (const ModDef& d : mod_table()) {
+    if (!all && !d.common) continue;
+    std::cout << d.label() << '\t' << d.key() << '\t' << d.unimod << '\t' << d.mass << '\t' << d.composition << '\t'
+              << (d.common ? 1 : 0) << '\n';
+  }
+  return 0;
+}
+
 // Developer check against peptdeep (tools/apd_check.py): reads "sequence<TAB>charge" lines (fastdia notation),
 // writes sequence, charge, RT and the raw (L-1) x 4 MS2 intensities.
 int apd_check_cmd(const Args& a) {
@@ -426,7 +466,13 @@ int apd_check_cmd(const Args& a) {
   while (std::getline(in, line)) {
     const auto tab = line.find('\t');
     if (tab == std::string::npos) continue;
-    seqs.push_back(line.substr(0, tab));
+    std::string seq = line.substr(0, tab);
+    if (seq.find_first_of("([") != std::string::npos) {  // DIA-NN-style modified sequence, e.g. (UniMod:1)AM(UniMod:35)K
+      std::string coded;
+      if (!parse_modified_sequence(seq, coded)) throw std::runtime_error("apd-check: cannot read " + seq);
+      seq = coded;
+    }
+    seqs.push_back(seq);
     z.push_back(std::stoi(line.substr(tab + 1)));
   }
   const auto t0 = Clock::now();
@@ -447,7 +493,7 @@ int apd_check_cmd(const Args& a) {
   std::ofstream out(get(a, "out", "apd_check.tsv"));
   out.precision(7);
   for (int64_t i = 0; i < n; ++i) {
-    out << seqs[i] << '\t' << z[i] << '\t' << rt[i] << '\t';
+    out << unimod_sequence(seqs[i]) << '\t' << z[i] << '\t' << rt[i] << '\t';
     for (size_t k = 0; k < ms2[i].size(); ++k) out << (k ? "," : "") << ms2[i][k];
     out << '\n';
   }
@@ -748,6 +794,7 @@ int main(int argc, char** argv) {
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { std::cout << kUsage; return 0; }
     if (cmd == "version" || cmd == "--version") { std::cout << "fastdia " FASTDIA_VERSION "\n"; return 0; }
     if (cmd == "lib-info") return lib_info_cmd(argc, argv);
+    if (cmd == "mods") return mods_cmd(parse_args(argc, argv, 2));
     const Args a = parse_args(argc, argv, 2);
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);

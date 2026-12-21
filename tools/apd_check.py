@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check fastdia's C++ AlphaPeptDeep inference against peptdeep itself.
 
-Makes random tryptic-like peptides (carbamidomethyl C, some oxidised M, lengths 7-30, charges 1-4),
+Makes random tryptic-like peptides (carbamidomethyl C, some oxidised M, and on every other peptide a few other
+modifications: N-terminal acetyl, phospho, TMTpro, SILAC labels, ...; lengths 7-30, charges 1-4),
 predicts RT and b/y fragment intensities with peptdeep (PyTorch) and with `fastdia apd-check`, and
 compares them. Run it in the AlphaPeptDeep environment (environment-alphapeptdeep.yml):
 
@@ -28,16 +29,48 @@ AAS = "ACDEFGHIKLMNPQRSTVWY"
 FRAG_TYPES = ["b_z1", "b_z2", "y_z1", "y_z2"]
 
 
+# Modifications to check besides Carbamidomethyl@C / Oxidation@M: terminal ones, isotopes (13C, 15N) and other
+# elements (Na), which go through AlphaPeptDeep's mod_nn layer. (AlphaBase name@site, residue it needs or None)
+EXTRA_MODS = [("Acetyl@Protein_N-term", None, "n"), ("Phospho@S", "S", "r"), ("Phospho@T", "T", "r"),
+              ("Phospho@Y", "Y", "r"), ("Deamidated@N", "N", "r"), ("GG@K", "K", "r"),
+              ("Gln->pyro-Glu@Q^Any_N-term", "Q", "n"), ("TMTpro@K", "K", "r"), ("TMTpro@Any_N-term", None, "n"),
+              ("Label:13C(6)15N(2)@K", "K", "r"), ("Amidated@Any_C-term", None, "c"), ("Cation:Na@D", "D", "r"),
+              ("Methyl@R", "R", "r")]
+
+
 def random_peptides(n, seed):
+    """(sequence, charge, mods, sites): mods/sites as AlphaBase writes them (site 0 = N-term, -1 = C-term)."""
     rng = random.Random(seed)
     out = []
-    for _ in range(n):
+    for i in range(n):
         L = rng.randint(7, 30)
         s = [rng.choice(AAS) for _ in range(L - 1)] + [rng.choice("KR")]
-        # fastdia notation: 'm' = oxidised Met (about a third of the Mets)
-        s = ["m" if c == "M" and rng.random() < 0.35 else c for c in s]
-        out.append(("".join(s), rng.randint(1, 4)))
+        mods = {}
+        for j, c in enumerate(s):
+            if c == "C":
+                mods[j + 1] = "Carbamidomethyl@C"
+            elif c == "M" and rng.random() < 0.35:
+                mods[j + 1] = "Oxidation@M"
+        if i % 2:  # every other peptide gets a few of the other modifications
+            for name, aa, kind in rng.sample(EXTRA_MODS, 3):
+                if kind == "n" and 0 not in mods and (aa is None or s[0] == aa):
+                    mods[0] = name
+                elif kind == "c" and -1 not in mods:
+                    mods[-1] = name
+                elif kind == "r":
+                    free = [j + 1 for j, c in enumerate(s) if c == aa and j + 1 not in mods]
+                    if free:
+                        mods[rng.choice(free)] = name
+        out.append(("".join(s), rng.randint(1, 4), mods))
     return out
+
+
+def fastdia_notation(seq, mods):
+    """Modified sequence for fastdia apd-check: [Name@Site] after its residue, N-terminal ones first."""
+    o = f"[{mods[0]}]" if 0 in mods else ""
+    for j, c in enumerate(seq):
+        o += c + (f"[{mods[j + 1]}]" if j + 1 in mods else "")
+    return o + (f"[{mods[-1]}]" if -1 in mods else "")
 
 
 def peptdeep_predict(peps, nce, instrument):
@@ -50,14 +83,9 @@ def peptdeep_predict(peps, nce, instrument):
     mm.instrument = instrument
     mm.verbose = False
     rows = []
-    for seq, z in peps:
-        mods, sites = [], []
-        for i, c in enumerate(seq):
-            if c == "C":
-                mods.append("Carbamidomethyl@C"); sites.append(str(i + 1))
-            elif c == "m":
-                mods.append("Oxidation@M"); sites.append(str(i + 1))
-        rows.append({"sequence": seq.upper(), "mods": ";".join(mods), "mod_sites": ";".join(sites), "charge": z})
+    for seq, z, m in peps:
+        rows.append({"sequence": seq, "mods": ";".join(m.values()), "mod_sites": ";".join(str(k) for k in m),
+                     "charge": z})
     df = pd.DataFrame(rows)
     df["nAA"] = df["sequence"].str.len()
     df["row"] = np.arange(len(df))
@@ -92,8 +120,8 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         src, dst = os.path.join(d, "in.tsv"), os.path.join(d, "out.tsv")
         with open(src, "w") as f:
-            for s, z in peps:
-                f.write(f"{s}\t{z}\n")
+            for s, z, m in peps:
+                f.write(f"{fastdia_notation(s, m)}\t{z}\n")
         cmd = [a.fastdia, "apd-check", "--in", src, "--out", dst, "--nce", str(a.nce), "--instrument", a.instrument]
         if a.model:
             cmd += ["--model", a.model]

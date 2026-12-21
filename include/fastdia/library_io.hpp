@@ -33,8 +33,9 @@ struct ImportStats {
 //   fragment charge    Fragment.Charge, FragmentCharge
 //   loss (optional)    Fragment.Loss.Type, FragmentLossType (only "noloss" or empty is kept)
 //   decoy (optional)   Decoy, decoy                          (library decoys are dropped)
-// Modifications understood: C(UniMod:4) (carbamidomethyl, fastdia's fixed mod) and
-// M(UniMod:35) (oxidation). Precursors with any other modification are skipped.
+// Modifications: any in fastdia's UniMod list (mods.hpp), written as (UniMod:N), [+mass], a name or a
+// Spectronaut label, after the residue, or before the first residue for N-terminal ones. A C without a
+// modification is plain cysteine. Precursors with a modification not in the list are skipped.
 // Library RTs are min-max scaled to [0, 1]; precursor m/z is recomputed. The result has
 // targets only, in the same state as after steps 1-2: call add_decoys and flatten next.
 Library read_library_table(const std::string& path, const ImportParams& p, ImportStats* stats = nullptr);

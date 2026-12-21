@@ -1,8 +1,11 @@
 #include "fastdia/library_io.hpp"
 
+#include "fastdia/mods.hpp"
 #include "fastdia/pipeline.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -12,33 +15,112 @@
 
 namespace fastdia {
 
+namespace {
+
+std::string lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+bool site_fits(const ModDef& d, int kind, char aa) {  // kind 0 residue, 1 N-term, 2 C-term
+  if (kind == 0) return d.pos == ModPos::Residue && d.aa == aa;
+  if (kind == 1) return (d.pos == ModPos::PeptideN || d.pos == ModPos::ProteinN) && (!d.aa || d.aa == aa);
+  return (d.pos == ModPos::PeptideC || d.pos == ModPos::ProteinC) && (!d.aa || d.aa == aa);
+}
+
+// A modification written in a library ("UniMod:35", "+15.995", "Oxidation", "Oxidation (M)",
+// "Acetyl (Protein N-term)") on residue aa: index into mod_table(), or -1.
+int resolve_mod(const std::string& text, int kind, char aa) {
+  static std::unordered_map<std::string, int> cache;
+  const std::string ck = text + '\x01' + char('0' + kind) + aa;
+  const auto hit = cache.find(ck);
+  if (hit != cache.end()) return hit->second;
+  const auto& t = mod_table();
+  int found = -1;
+  const int direct = find_mod(text);
+  if (direct >= 0 && site_fits(t[direct], kind, aa)) found = direct;
+  const std::string low = lower(text);
+  int unimod = -1;
+  if (low.rfind("unimod:", 0) == 0) unimod = std::atoi(low.c_str() + 7);
+  double mass = 0;
+  bool is_mass = false;
+  if (!low.empty() && (low[0] == '+' || low[0] == '-' || std::isdigit(static_cast<unsigned char>(low[0])))) {
+    char* end = nullptr;
+    mass = std::strtod(low.c_str(), &end);
+    is_mass = end && *end == 0;
+  }
+  // "Oxidation (M)" whose site does not fit exactly: take the name part
+  std::string name = low;
+  const size_t paren = name.rfind(" (");
+  if (paren != std::string::npos) name = name.substr(0, paren);
+  for (int k = 0; found < 0 && k < static_cast<int>(t.size()); ++k) {
+    if (!site_fits(t[k], kind, aa)) continue;
+    if ((unimod >= 0 && t[k].unimod == unimod) || (is_mass && std::abs(t[k].mass - mass) < 0.01) ||
+        (unimod < 0 && !is_mass && lower(t[k].name) == name))
+      found = k;
+  }
+  cache.emplace(ck, found);
+  return found;
+}
+
+}  // namespace
+
 bool parse_modified_sequence(const std::string& in, std::string& out) {
   out.clear();
+  std::vector<Residue> res;
+  std::string pending_n;                 // N-terminal modification written before the first residue
+  std::vector<std::string> after_last;   // modifications after a residue that are not residue mods
   for (size_t i = 0; i < in.size(); ++i) {
     const char c = in[i];
     if (c == '_' || c == '.') continue;
     if (c == '(' || c == '[') {
       const char close = c == '(' ? ')' : ']';
-      const size_t e = in.find(close, i);
-      if (e == std::string::npos || out.empty()) return false;  // N-terminal mods are not supported
-      const std::string mod = in.substr(i + 1, e - i - 1);
-      const char res = out.back();
-      if (res == 'C' && (mod == "UniMod:4" || mod == "+57.021" || mod == "+57.0215" || mod == "Carbamidomethyl" ||
-                         mod == "Carbamidomethyl (C)")) {
-        // fixed mod, C already means carbamidomethylated
-      } else if (res == 'M' && (mod == "UniMod:35" || mod == "+15.995" || mod == "+15.9949" || mod == "Oxidation" ||
-                                mod == "Oxidation (M)")) {
-        out.back() = 'm';
-      } else {
-        return false;
+      // brackets may nest, e.g. [Label:13C(6) (K)]
+      size_t e = i + 1;
+      for (int depth = 1; e < in.size(); ++e) {
+        if (in[e] == c) ++depth;
+        if (in[e] == close && --depth == 0) break;
       }
+      if (e >= in.size()) return false;
+      const std::string mod = in.substr(i + 1, e - i - 1);
       i = e;
+      if (res.empty()) {
+        if (!pending_n.empty()) return false;
+        pending_n = mod;
+        continue;
+      }
+      Residue& r = res.back();
+      if (r.aa == 'C' && r.rmod < 0 &&
+          (mod == "UniMod:4" || mod == "+57.021" || mod == "+57.0215" || mod == "Carbamidomethyl" ||
+           mod == "Carbamidomethyl (C)")) {
+        r.rmod = resolve_mod("UniMod:4", 0, 'C');
+        continue;
+      }
+      const int k = r.rmod < 0 ? resolve_mod(mod, 0, r.aa) : -1;
+      if (k >= 0) { r.rmod = k; continue; }
+      after_last.push_back(mod);  // only valid as a C-terminal modification of the last residue
+      after_last.push_back(std::to_string(res.size()));
       continue;
     }
-    if (residue_mass(c) < 0) return false;
-    out.push_back(c);
+    if (residue_mass(c) < 0 || c < 'A' || c > 'Z') return false;
+    Residue r;
+    r.aa = c;
+    res.push_back(r);
   }
-  return !out.empty();
+  if (res.empty()) return false;
+  if (!pending_n.empty()) {
+    const int k = resolve_mod(pending_n, 1, res.front().aa);
+    if (k < 0) return false;
+    res.front().nmod = k;
+  }
+  for (size_t j = 0; j < after_last.size(); j += 2) {
+    if (std::stoul(after_last[j + 1]) != res.size() || res.back().cmod >= 0) return false;
+    const int k = resolve_mod(after_last[j], 2, res.back().aa);
+    if (k < 0) return false;
+    res.back().cmod = k;
+  }
+  for (const Residue& r : res) out.push_back(residue_code(r));
+  return true;
 }
 
 namespace {
@@ -127,8 +209,8 @@ Library read_library_table(const std::string& path, const ImportParams& p, Impor
         const int z = std::atoi(v[c_z].c_str());
         if (!parse_modified_sequence(v[c_mod], seq)) { ++st.skipped_mods; row_of[key] = -1; continue; }
         const double mz = precursor_mz(seq, z);
-        int n_ox = 0;
-        for (char c : seq) n_ox += c == 'm';
+        int n_ox = 0;  // variable modifications
+        for (char c : seq) n_ox += mod_count(c);
         if (z < p.min_charge || z > p.max_charge || mz < p.min_mz || mz > p.max_mz || n_ox > p.max_var_mods) {
           ++st.skipped_filters; row_of[key] = -1; continue;
         }
@@ -198,8 +280,7 @@ void write_library_table(const std::string& path, const Library& lib) {
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (lib.decoy[i]) continue;
     const std::string mod = diann_style(lib.sequence[i]);
-    std::string stripped = lib.sequence[i], prots;
-    for (char& c : stripped) if (c == 'm') c = 'M';
+    std::string stripped = unmodified_sequence(lib.sequence[i]), prots;
     for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
       prots += (k > lib.prot_start[i] ? ";" : "") + lib.protein_names[lib.prot_ids[k]];
     for (int64_t f = lib.frag_start[i]; f < lib.frag_stop[i]; ++f)
@@ -216,8 +297,7 @@ void write_precursor_table(const std::string& path, const Library& lib) {
   o << "Modified.Sequence\tStripped.Sequence\tPrecursor.Charge\tPrecursor.Mz\tProtein.Ids\n";
   for (int64_t i = 0; i < lib.size(); ++i) {
     if (lib.decoy[i]) continue;
-    std::string stripped = lib.sequence[i], prots;
-    for (char& c : stripped) if (c == 'm') c = 'M';
+    std::string stripped = unmodified_sequence(lib.sequence[i]), prots;
     for (int64_t k = lib.prot_start[i]; k < lib.prot_stop[i]; ++k)
       prots += (k > lib.prot_start[i] ? ";" : "") + lib.protein_names[lib.prot_ids[k]];
     o << diann_style(lib.sequence[i]) << '\t' << stripped << '\t' << int(lib.charge[i]) << '\t' << lib.mz[i] << '\t'
@@ -276,7 +356,11 @@ void save_library(const std::string& path, const Library& lib) {
   std::ofstream o(path, std::ios::binary);
   if (!o) throw std::runtime_error("cannot write " + path);
   o.write(kMagic, sizeof kMagic);
-  put(o, lib.info);
+  std::vector<std::string> info;  // + the meaning of the residue codes it uses (mods.hpp)
+  for (const auto& line : lib.info)
+    if (line.rfind("residue-code-", 0) != 0) info.push_back(line);
+  for (const auto& kv : residue_code_info(lib.sequence)) info.push_back(kv.first + "=" + kv.second);
+  put(o, info);
   put(o, lib.sequence); put(o, lib.charge); put(o, lib.mz); put(o, lib.rt); put(o, lib.decoy); put(o, lib.pair);
   put(o, lib.prot_start); put(o, lib.prot_stop); put(o, lib.prot_ids); put(o, lib.protein_names);
   put(o, lib.frag_start); put(o, lib.frag_stop); put(o, lib.frag_mz); put(o, lib.frag_int);
@@ -302,6 +386,7 @@ Library load_library(const std::string& path) {
   get(in, lib.frag_type); get(in, lib.frag_num); get(in, lib.frag_charge);
   if (v3) get(in, lib.gene_names);
   if (!in) throw std::runtime_error("truncated .fdlib " + path);
+  remap_residue_codes(lib.sequence, lib.info);
   lib.check();
   return lib;
 }

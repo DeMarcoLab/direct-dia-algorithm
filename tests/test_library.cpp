@@ -2,6 +2,7 @@
 #include <set>
 
 #include "check.hpp"
+#include "fastdia/mods.hpp"
 #include "fastdia/library.hpp"
 
 using namespace fastdia;
@@ -60,10 +61,38 @@ TEST(oxidation_variants_and_charges) {
   DigestParams dp;
   dp.min_length = 4; dp.max_var_mods = 1; dp.min_charge = 2; dp.max_charge = 3;
   dp.min_mz = 0; dp.max_mz = 1e9;
+  dp.var_mods = {"Oxidation (M)"}; dp.met_excision = false;
   const auto lib = digest({{"P", "MAMAK", ""}}, dp);
   std::set<std::string> s(lib.sequence.begin(), lib.sequence.end());
   CHECK(s.count("MAMAK") && s.count("mAMAK") && s.count("MAmAK") && !s.count("mAmAK"));
   CHECK(lib.size() == 6);
+}
+
+TEST(spectronaut_default_mods_and_met_excision) {
+  DigestParams dp;  // Carbamidomethyl (C) fixed; Acetyl (Protein N-term), Oxidation (M) variable; Met excision
+  dp.min_length = 4; dp.min_charge = 2; dp.max_charge = 2; dp.min_mz = 0; dp.max_mz = 1e9; dp.missed_cleavages = 0;
+  const auto lib = digest({{"P", "MACDKAMCEK", ""}}, dp);
+  std::set<std::string> s;
+  for (const auto& q : lib.sequence) s.insert(unimod_sequence(q));
+  CHECK(s.count("MAC(UniMod:4)DK") && s.count("(UniMod:1)MAC(UniMod:4)DK") && s.count("M(UniMod:35)AC(UniMod:4)DK"));
+  CHECK(s.count("(UniMod:1)M(UniMod:35)AC(UniMod:4)DK"));
+  CHECK(s.count("AC(UniMod:4)DK") && s.count("(UniMod:1)AC(UniMod:4)DK"));       // initiator Met removed
+  CHECK(s.count("AMC(UniMod:4)EK") && s.count("AM(UniMod:35)C(UniMod:4)EK"));     // internal: no acetyl
+  CHECK(!s.count("(UniMod:1)AMC(UniMod:4)EK"));
+  CHECK(s.size() == 8);
+  // masses: acetyl +42.0106 on the first residue
+  for (int64_t i = 0; i < lib.size(); ++i)
+    if (unimod_sequence(lib.sequence[i]) == "(UniMod:1)AC(UniMod:4)DK")
+      CHECK_NEAR(lib.mz[i], precursor_mz("ACDK", 2) + 42.010565 / 2, 1e-5);
+  // decoy mutation keeps terminal modifications, drops the residue's own
+  for (const auto& q : lib.sequence)
+    if (unimod_sequence(q) == "(UniMod:1)AC(UniMod:4)DK") CHECK(unimod_sequence(mutate_decoy(q)) == "(UniMod:1)ASEK");
+  // a phospho choice with several residues, and an unknown name
+  CHECK(parse_mod_list("Phospho (STY)").size() == 3);
+  CHECK(parse_mod_list("none").empty());
+  bool threw = false;
+  try { parse_mod_list("Nonsense (Q)"); } catch (const std::exception&) { threw = true; }
+  CHECK(threw);
 }
 
 TEST(decoy_mutation_scheme) {
