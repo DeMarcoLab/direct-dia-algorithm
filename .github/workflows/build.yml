@@ -138,6 +138,8 @@ jobs:
         run: python tools/test_workflow.py build/fastdia
       - name: HeLa QC workflow test (simulated runs)
         run: python tools/qc/test_qc_workflow.py build/fastdia
+      - name: QC training from scratch (UniProt stand-in, fake DIA-NN)
+        run: python tools/qc/test_train_qc.py build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Browser GUI test (every option has a field, local server runs a job)
         run: python tools/test_gui.py --fastdia build/fastdia${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Feasibility script imports

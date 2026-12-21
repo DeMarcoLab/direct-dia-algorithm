@@ -12,7 +12,21 @@ flowchart LR
     F -->|above 1 %| X[Do not use:<br/>add runs or check labels]
 ```
 
-One command runs all five steps (see Step by step below).
+## The short way: one command, or the interface
+
+In the [browser interface](gui.md), open **Train the QC model**. Or in a terminal:
+
+```bash
+# 1. the FASTA: proteome + entrapment proteome, each a file or a UniProt ID/name (downloaded once)
+python tools/qc/train_qc.py --proteome human --entrapment arabidopsis --workdir D:/qc/model --until fasta
+# 2. search the QC runs in Spectronaut and/or DIA-NN with the FASTA it printed (D:/qc/model/fasta/human+arabidopsis.fasta)
+# 3. library, config and training (same settings as your label searches)
+python tools/qc/train_qc.py --proteome human --entrapment arabidopsis --workdir D:/qc/model \
+    --diann "C:/DIA-NN/diann.exe" --runs D:/qc/mzml --labels D:/qc/spectronaut/Report.tsv \
+    --min-length 7 --max-length 52 --missed-cleavages 2 --reference-runs "*250pg*" --until train
+```
+
+It runs the steps below for you and resumes where it stopped. The rest of this page explains them one by one.
 
 
 This page takes you from a folder of QC runs to a trained model that `fastdia qc` uses to analyse a new HeLa run

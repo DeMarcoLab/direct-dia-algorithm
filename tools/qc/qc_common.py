@@ -19,18 +19,24 @@ EXCLUDED_FEATURES = {"mass_err_signed", "ms1_ppm_signed", "prot_evidence", "prot
 DUMP_META = ["row", "prec", "mz", "decoy", "entrap", "apex_rt", "lib_rt", "pred_rt", "score", "is_best", "qvalue"]
 
 _SN_MODS = {"C[Carbamidomethyl (C)]": "C(UniMod:4)", "M[Oxidation (M)]": "M(UniMod:35)"}
+# Spectronaut writes N-terminal modifications before the first residue; fastdia (like DIA-NN) writes
+# "(UniMod:n)" there too (unimod_sequence in src/mods.cpp).
+_SN_NTERM = {"[Acetyl (Protein N-term)]": "(UniMod:1)"}
 
 
 def spectronaut_to_diann(pid):
-    """'_PEPC[Carbamidomethyl (C)]M[Oxidation (M)]K_.2' -> 'PEPC(UniMod:4)M(UniMod:35)K2'; None if other mods."""
+    """'_[Acetyl (Protein N-term)]PEPC[Carbamidomethyl (C)]M[Oxidation (M)]K_.2'
+    -> '(UniMod:1)PEPC(UniMod:4)M(UniMod:35)K2'; None if other mods."""
     m = re.match(r"^_?(.*?)_?\.(\d+)$", pid)
     if not m:
         return None
     seq, z = m.group(1), m.group(2)
     for k, v in _SN_MODS.items():
         seq = seq.replace(k, v)
-    # Other modifications, N-terminal ones such as [Acetyl (Protein N-term)] included, are not in the panel's
-    # notation yet: skip the precursor rather than label the unmodified peptide with it.
+    for k, v in _SN_NTERM.items():
+        if seq.startswith(k):
+            seq = v + seq[len(k):]
+    # Any other modification: skip the precursor rather than label the unmodified peptide with it.
     if "[" in seq:
         return None
     # Spectronaut reports carbamidomethyl only where it was set; fastdia/DIA-NN always write it
