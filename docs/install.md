@@ -115,7 +115,9 @@ environment ([Getting started](getting-started.md)); they work with an installed
    the container image, which follows the package's own visibility on GitHub (set it once under the
    organization's Packages).
 
-"Run workflow" on the Actions tab runs the same builds and tests on any branch without releasing; the files are
+If a release run fails part-way, fix the cause on main, then on the Actions tab choose release > "Run workflow" on
+main and enter the tag (e.g. `v0.0.1`): it builds that tag again and attaches the files to its release. Without a
+tag, "Run workflow" runs the same builds and tests on any branch without releasing; the files are
 kept as workflow artifacts (90 days by default).
 
 How the packages are built: Linux and Windows binaries are linked statically (`-DFASTDIA_STATIC=ON`: GCC's C++ and

@@ -20,6 +20,11 @@ on:
     types: [opened, reopened, ready_for_review]
     paths: [".github/workflows/release.yml", "packaging/**", "Dockerfile", ".dockerignore", "CMakeLists.txt"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag (e.g. v0.0.1) to build from and attach the files to; empty = test build only"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -37,17 +42,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - name: Version
         id: v
         shell: bash
         run: |
           version=$(sed -n 's/^project(fastdia VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           [ -n "$version" ] || { echo "::error::no project(VERSION) in CMakeLists.txt"; exit 1; }
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match project(VERSION) $version in CMakeLists.txt"; exit 1
+          tag="${{ inputs.release_tag }}"
+          [ "${GITHUB_REF_TYPE}" = tag ] && tag="${GITHUB_REF_NAME}"
+          if [ -n "$tag" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag $tag does not match project(VERSION) $version in CMakeLists.txt"; exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
@@ -66,6 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - uses: actions/download-artifact@v4
         with:
           name: model
@@ -102,6 +115,8 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - uses: actions/download-artifact@v4
         with:
           name: model
@@ -173,6 +188,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - uses: actions/download-artifact@v4
         with:
           name: model
@@ -206,6 +223,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - uses: actions/download-artifact@v4
         with:
           pattern: "{model,macos-*}"
@@ -230,6 +249,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - name: Build and test the image
         run: |
           docker build -t fastdia:test .
@@ -238,7 +259,7 @@ jobs:
           printf ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTFISLLFLFSSAYSRGVFRRDAHKSEVAHRFKDLGEENFKALVLIAFAQYLQQCPFEDHVKLVNEVTEFAKTCVADESAENCDKSLHTLFGDKLCTVATLRETYGEMADCCAKQEPERNECFLQHKDDNPNLPRLVRPEVDVMCTAFHDNEETFLKKYLYEIARRHPYFYAPELLFFAKRYKAAFTECCQAADKAACLLPKLDELRDEGKASSAKQRLKCASLQKFGERAFKAWAVARLSQRFPKAEFAEVSKLVTDLTKVHTECCHGDLLECADDRADLAKYICENQDSISSKLKECCEKPLLEKSHCIAEVENDEMPADLPSLAADFVESKDVCKNYAEAKDVFLGMFLYEYARRHPDYSVVLLLRLAKTYETTLEKCCAAADPHECYAKVFDEFKPLVEEPQNLIKQNCELFEQLGEYKFQNALLVRYTKKVPQVSTPTLVEVSRNLGKVGSKCCKHPEAKRMPCAEDYLSVVLNQLCVLHEKTPVSDRVTKCCTESLVNRRPCFSALEVDETYVPKEFNAETFTFHADICTLSEKERQIKKQTALVELVKHKPKATKEQLKAVMDDFAAFVEKCCKADDKETCFAEEGKKLVAASQAALGL\n" > t.fasta
           docker run --rm -v "$PWD":/data fastdia:test predict-lib --fasta t.fasta --out-lib t.fdlib
       - name: Push ghcr.io image (tags only)
-        if: github.ref_type == 'tag'
+        if: needs.prepare.outputs.tag != ''
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           image=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
@@ -249,13 +270,16 @@ jobs:
 
   # Draft release with every download and a SHA256SUMS file (tags only). Publishing it is a manual step.
   release:
-    if: github.ref_type == 'tag'
-    needs: [prepare, linux, windows, macos-package, docker]
+    # Not tied to the docker job: a refused image push must not hold back the downloads.
+    if: needs.prepare.outputs.tag != ''
+    needs: [prepare, linux, windows, macos-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
@@ -264,6 +288,7 @@ jobs:
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
           v=${{ needs.prepare.outputs.version }}
@@ -271,8 +296,8 @@ jobs:
             packaging/release-notes.md > notes.md
           # A release made on GitHub's Releases page ("Draft a new release", new tag, Publish) creates the tag
           # first: then the files are added to that release instead.
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "${GITHUB_REF_NAME}" --draft --title "fastdia $v" --notes-file notes.md dist/*
+            gh release create "$TAG" --draft --title "fastdia $v" --notes-file notes.md dist/*
           fi
