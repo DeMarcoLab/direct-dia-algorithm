@@ -1,8 +1,9 @@
 name: release
 
 # Ready-to-run downloads and installers (docs/install.md).
-#  - Pushing a tag vX.Y.Z (X.Y.Z must equal project(VERSION) in CMakeLists.txt) builds everything, attaches it
-#    to a DRAFT GitHub release (nothing is public until someone presses "Publish release") and pushes the
+#  - Pushing a tag vX.Y.Z (X.Y.Z must equal project(VERSION) in CMakeLists.txt), or publishing a release with a
+#    new tag vX.Y.Z on GitHub's Releases page, builds everything, attaches it to a DRAFT GitHub release (or to
+#    the release that made the tag) (nothing is public until someone presses "Publish release") and pushes the
 #    container image ghcr.io/demarcolab/fastdia:X.Y.Z and :latest.
 #  - "Run workflow" (workflow_dispatch) on any branch builds and tests everything and keeps the files as
 #    workflow artifacts only: no release, no image push.
@@ -268,4 +269,10 @@ jobs:
           v=${{ needs.prepare.outputs.version }}
           sed "s/@VERSION@/$v/g; s#@IMAGE@#ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')#g" \
             packaging/release-notes.md > notes.md
-          gh release create "${GITHUB_REF_NAME}" --draft --title "fastdia $v" --notes-file notes.md dist/*
+          # A release made on GitHub's Releases page ("Draft a new release", new tag, Publish) creates the tag
+          # first: then the files are added to that release instead.
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" --draft --title "fastdia $v" --notes-file notes.md dist/*
+          fi
