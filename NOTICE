@@ -41,3 +41,7 @@ Methods reimplemented:
   The release packages (docs/install.md) include a trimmed copy of it to run the browser interface
   (tools/gui.py); its license is kept in share/fastdia/python*/ (lib/python3.12/LICENSE.txt, or LICENSE.txt on
   Windows). It is not part of the source code or the fastdia binary.
+- ThermoRawFileParser (compomics/ThermoRawFileParser, Hulstaert et al., J. Proteome Res. 2020), Apache License 2.0,
+  which includes Thermo Fisher Scientific's RawFileReader under the RawFileReader license. The release packages
+  (docs/install.md) include an unmodified copy in share/fastdia/thermorawfileparser/, with its license files, so the
+  browser interface can convert Thermo .raw files to mzML. It is not part of the source code or the fastdia binary.

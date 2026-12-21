@@ -33,5 +33,12 @@ if [ -n "$py" ]; then
           --run sim.mzML --predictor alphapeptdeep --generate --yes --fastdia "$exe" --threads 2 --out r.tsv)
   test -s "$tmp/r.tsv"
   echo "interface Python and Analyse-runs route passed: $py"
+  trfp=$(ls "$tools/../thermorawfileparser/ThermoRawFileParser" "$tools/../thermorawfileparser/ThermoRawFileParser.exe" 2>/dev/null | head -1 || true)
+  if [ -n "$trfp" ]; then
+    out=$("$trfp" --version 2>&1 || true)
+    echo "$out" | head -3
+    echo "$out" | grep -qiE "[0-9]+\.[0-9]+\.[0-9]+|ThermoRawFileParser" || { echo "ThermoRawFileParser does not start" >&2; exit 1; }
+    echo "bundled ThermoRawFileParser starts: $trfp"
+  fi
 fi
 echo "smoke test passed: $cmd"
