@@ -967,12 +967,23 @@ class PyRandom {
 
 std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& proteins, uint32_t seed) {
   PyRandom rng(seed);
+  std::unordered_map<std::string, std::string> decoy_of;  // tryptic segment -> its shuffled copy
   std::vector<Protein> out;
   out.reserve(proteins.size());
   for (const Protein& p : proteins) {
     Protein d;
     d.accession = "DECOY_" + p.accession;
     std::string seg;
+    // The same segment gets the same decoy in every protein. Otherwise the near-copies of a protein in TrEMBL (or
+    // isoforms), which share their target peptides, would each add decoys of their own: many more decoys than
+    // targets. Repeats still draw from the generator, so the first occurrences do not depend on them.
+    auto flush = [&]() {
+      if (seg.empty()) return;
+      std::string mixed = seg;
+      rng.shuffle(mixed);
+      d.sequence += decoy_of.emplace(seg, std::move(mixed)).first->second;
+      seg.clear();
+    };
     // an initiator Met stays in front (tools/entrapment.py shuffle_tryptic does the same), so decoys also get
     // Met-excised and protein N-terminal peptides
     const bool met = !p.sequence.empty() && p.sequence[0] == 'M';
@@ -980,16 +991,13 @@ std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& protein
     for (size_t i = met ? 1 : 0; i < p.sequence.size(); ++i) {
       const char c = p.sequence[i];
       if (c == 'K' || c == 'R') {
-        rng.shuffle(seg);
-        d.sequence += seg;
+        flush();
         d.sequence += c;
-        seg.clear();
       } else {
         seg += c;
       }
     }
-    rng.shuffle(seg);
-    d.sequence += seg;
+    flush();
     out.push_back(std::move(d));
   }
   return out;

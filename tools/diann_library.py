@@ -279,16 +279,17 @@ DECOY_SEED = 20261216
 
 def decoy_fasta(fasta, out):
     """Shuffled copy of the FASTA (residues shuffled inside each tryptic segment, K/R kept at its end), so
-    every target peptide has a decoy of the same composition and length. Accessions get a DECOY_ prefix."""
+    every target peptide has a decoy of the same composition and length. The same segment gets the same decoy in every
+    protein, so near-copies of a protein (TrEMBL, isoforms) do not multiply the decoys. Accessions get a DECOY_ prefix."""
     from entrapment import shuffle_tryptic
     import random
     rng = random.Random(DECOY_SEED)
-    name, seq = None, []
+    name, seq, seen = None, [], {}
 
     def flush(f):
         if name is not None:
             acc = name.split()[0]
-            f.write(f">DECOY_{acc}\n{shuffle_tryptic(''.join(seq), rng)}\n")
+            f.write(f">DECOY_{acc}\n{shuffle_tryptic(''.join(seq), rng, seen=seen)}\n")
 
     with open(fasta) as src, open(out + ".part", "w") as f:
         for line in src:

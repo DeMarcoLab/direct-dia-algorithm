@@ -48,21 +48,26 @@ def read_fasta(path):
     return out
 
 
-def shuffle_tryptic(seq, rng, keep_first_met=True):
+def shuffle_tryptic(seq, rng, keep_first_met=True, seen=None):
     """Shuffle residues inside each tryptic segment, keeping the cleavage residue (K/R) at its end, and an initiator
-    Met in front, so the shuffled protein also has peptides without it (Met excision) and protein N-terminal ones."""
+    Met in front, so the shuffled protein also has peptides without it (Met excision) and protein N-terminal ones.
+    seen: a dict shared by the proteins of a FASTA; a segment met before then gets the same shuffled copy again."""
     out, seg = [], []
+
+    def mixed():
+        orig = "".join(seg)
+        rng.shuffle(seg)  # also for repeats, so the first occurrences do not depend on them
+        return "".join(seg) if seen is None else seen.setdefault(orig, "".join(seg))
+
     if keep_first_met and seq.startswith("M"):
         out, seq = ["M"], seq[1:]
     for c in seq:
         if c in "KR":
-            rng.shuffle(seg)
-            out += seg + [c]
+            out += [mixed(), c]
             seg = []
         else:
             seg.append(c)
-    rng.shuffle(seg)
-    return "".join(out + seg)
+    return "".join(out + [mixed()])
 
 
 def entrap_header(name, k):
@@ -146,6 +151,9 @@ def self_test():
     rng = random.Random(1)
     s = shuffle_tryptic("ABCDKEFGRHIJ", rng)
     assert s[4] == "K" and s[8] == "R" and sorted(s) == sorted("ABCDKEFGRHIJ"), s
+    seen = {}
+    a, b = (shuffle_tryptic("ABCDEFGHKLMNPQSTVWK", rng, seen=seen) for _ in range(2))
+    assert a == b, (a, b)
     rows = [("P1", 0.001)] * 98 + [("ENTRAP_0_P2", 0.005)] + [("P3;ENTRAP_0_P4", 0.005)] + [("ENTRAP_0_P5", 0.5)]
     n_t, n_e, fdp = evaluate_rows(rows, 1, 0.01)
     assert (n_t, n_e) == (99, 1) and abs(fdp - 0.02) < 1e-12, (n_t, n_e, fdp)

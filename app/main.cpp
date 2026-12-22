@@ -427,6 +427,13 @@ int predict_lib_cmd(const Args& a) {
   const auto proteins = read_fasta(get(a, "fasta", ""));
   const DigestParams dp = digest_params(a);
   FragmentParams fp;
+  int64_t unreviewed = 0;  // entrapment proteins (tools/entrapment.py) are written as tr| too
+  for (const auto& p : proteins)
+    unreviewed += p.accession.rfind("tr|", 0) == 0 && p.accession.find("ENTRAP_") == std::string::npos;
+  if (2 * unreviewed > static_cast<int64_t>(proteins.size()))
+    std::cerr << "note: " << progress::count(unreviewed) << " of " << progress::count(static_cast<int64_t>(proteins.size()))
+              << " proteins are unreviewed (TrEMBL). The library takes several times longer to make and to search than "
+              << "with reviewed (Swiss-Prot) proteins only.\n";
   progress::stage("digesting " + std::to_string(proteins.size()) + " proteins");
   Library lib = digest(proteins, dp);
   const bool two = decoys == "predicted";

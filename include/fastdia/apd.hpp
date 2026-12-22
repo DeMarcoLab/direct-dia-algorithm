@@ -89,7 +89,7 @@ class ApdPredictor : public Predictor {
 
 // Shuffled decoy proteome, identical to tools/diann_library.py decoy_fasta(): residues shuffled inside
 // each tryptic segment (K/R kept at its end) with Python's random.Random(seed).shuffle, so the C++ and
-// Python routes give the same decoys. Accessions get a DECOY_ prefix (first token only).
+// Python routes give the same decoys. A segment that occurs in several proteins gets the same decoy in all. Accessions get a DECOY_ prefix (first token only).
 std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& proteins, uint32_t seed = 20261216);
 
 }  // namespace fastdia
