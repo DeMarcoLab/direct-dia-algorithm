@@ -391,6 +391,28 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
 
 }  // namespace
 
+FdrResult rank_scored_candidates(const Library& lib, const std::vector<int32_t>& window, const Candidates& c,
+                                 const std::vector<float>& cand_score, const CompetitionParams& comp, int top_f,
+                                 int64_t* n_competed) {
+  FdrResult f;
+  f.cand_score = cand_score;
+  f.best.assign(lib.size(), -1);
+  f.qvalue.assign(lib.size(), 1.f);
+  for (size_t k = 0; k < cand_score.size(); ++k) {
+    int64_t& b = f.best[c.query[k]];
+    if (b < 0 || cand_score[k] > cand_score[b]) b = static_cast<int64_t>(k);
+  }
+  requalify(lib, f);
+  if (comp.enabled) {
+    QueryArrays qa;
+    qa.window = window;
+    const int64_t lost = compete(lib, qa, c, comp, top_f, f.best, f.cand_score, f.qvalue);
+    if (n_competed) *n_competed = lost;
+    requalify(lib, f);
+  }
+  return f;
+}
+
 RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, const SearchParams& p,
                  StepTimes* times) {
   const auto t0 = std::chrono::steady_clock::now();

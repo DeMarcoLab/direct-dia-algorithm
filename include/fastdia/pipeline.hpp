@@ -123,6 +123,12 @@ struct RunResult {
   int64_t n_ids(double fdr, const Library& lib) const;
 };
 
+// Steps 9-9b for scores made outside fastdia (tools/match/): each precursor's best candidate, target-decoy q-values,
+// shared-signal competition, and q-values again. window[i] = isolation window of library row i.
+FdrResult rank_scored_candidates(const Library& lib, const std::vector<int32_t>& window, const Candidates& c,
+                                 const std::vector<float>& cand_score, const CompetitionParams& comp, int top_f,
+                                 int64_t* n_competed = nullptr);
+
 RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, const SearchParams& p,
                  StepTimes* times = nullptr);
 

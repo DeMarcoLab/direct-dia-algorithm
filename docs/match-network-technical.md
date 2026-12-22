@@ -1,0 +1,202 @@
+# The matching network: what it does and how
+
+This page describes the code on `branch-optim` exactly. To run it, see [match-network.md](match-network.md).
+
+**Status (22 December 2026):** the code has been run on simulated spectra only. There is no result on real runs yet,
+so nothing here says how many peptides it will find.
+
+## 1. The question it answers
+
+> Here is one entry of a predicted library, and here is the raw signal of a run at the places where that entry says
+> signal should be. Did this entry make this signal?
+
+The answer is one number per candidate peak. A higher number means a better match. The network is not told which
+peptide it is looking at, so it cannot answer "I have seen this peptide before". It has to compare the prediction with
+the signal.
+
+| It sees | It does not see |
+|---|---|
+| the raw trace of each predicted fragment around the peak | the sequence, the length or the modifications |
+| the mass error of every point | any m/z value, of the precursor or the fragments |
+| the predicted relative intensity, b or y, and charge of each fragment | the ion number (b3, y7) |
+| the three MS1 isotope traces and their expected ratios | the protein, the species, the sample or the run |
+| the distance from the predicted retention time | the retention time itself |
+| the precursor charge | whether the entry is a target or a decoy |
+| | any of fastdia's hand-made scores |
+
+## 2. The whole path
+
+```mermaid
+flowchart TD
+    L[Predicted library<br/>targets + decoys] --> C
+    R[Run .mzML] --> C[1 Calibrate and find candidate peaks<br/>C++, as in fastdia search]
+    C --> X[2 Cut out the raw signal of each peak<br/>15 traces x 21 cycles]
+    X --> N[3 Network: one score per peak]
+    N --> Q[4 Best peak per precursor, shared-signal<br/>competition, target-decoy q-values: C++]
+    Q --> O[Normal fastdia report]
+```
+
+| Step | Code |
+|---|---|
+| 1, 2, 4 | `src/match_io.cpp`, program `fastdia-match` (`app/match_main.cpp`) |
+| 3, the network and the changes made to its input | `tools/match/match_net.py` (PyTorch) |
+| reading the files, choosing examples, splitting peptides | `tools/match/match_data.py` |
+| training, testing, the rule check | `tools/match/match.py` |
+
+## 3. Input: one candidate peak
+
+**Finding candidates.** fastdia calibrates the run (retention time curve, mass offset, tolerances) and picks up to 3
+candidate peaks per precursor with its normal first step. A candidate is kept when at least 3 of its predicted fragments
+have signal within one cycle of the apex. Targets and decoys pass exactly the same steps.
+
+**Cutting out the signal.** Around the apex, 10 cycles on each side are kept, 21 in all, for 15 channels:
+
+- 12 channels: the library's fragments, strongest prediction first. Each value is the summed intensity within the
+  run's calibrated mass tolerance.
+- 3 channels: the precursor's isotopes M0, M1 and M2 in MS1.
+
+Each channel also carries its **prediction**: for fragments the library's relative intensity (strongest = 1), for isotopes
+the ratios expected for an average peptide of that mass (M1/M0 = 0.000555 x mass, M2/M0 = half of that squared). Every
+point carries its mass error, after calibration, divided by the tolerance, so it lies between -1 and 1.
+
+**What is computed from this inside the network.** For every channel, six values per cycle:
+
+1. log2(1 + intensity) / 20
+2. square root of the intensity relative to the strongest point of the peak (MS2 and MS1 scaled separately)
+3. intensity relative to the channel's own maximum, which shows its elution shape
+4. mass error
+5. 1 where there is signal, 0 where there is none
+6. square root of the summed trace of all **other** fragments, scaled to 1. This puts each fragment next to its
+   companions, so co-elution can be read directly.
+
+And nine values per channel: the square root and the log of the prediction; the **observed share** of the signal (apex ± 2
+cycles) and the **predicted share**, both as square roots, and their difference x 4; whether it is a b ion, a y ion or an
+isotope; and the fragment charge / 4.
+
+And eight values for the peak as a whole: the retention time error divided by the run's own tolerance (signed and absolute,
+cut at 3), the log intensity of the strongest MS2 and MS1 point, the share of the 12 fragment places that are filled, and
+the precursor charge (up to 2, 3, 4 or more).
+
+Dividing by the run's own tolerances is deliberate. "One tolerance away" means the same in a sharp run and in a
+poor one.
+
+## 4. The network
+
+```mermaid
+flowchart LR
+    T[each channel:<br/>6 x 21 values] --> K[same small convolution<br/>for every channel]
+    P[each channel:<br/>9 values] --> E[2 linear layers]
+    K --> S((+))
+    E --> S
+    W[whole peak:<br/>8 values] --> V[2 linear layers]
+    S --> A[Transformer, 3 layers:<br/>the 15 channels and the peak<br/>look at each other]
+    V --> A
+    A --> H[summary token] --> Y[score]
+```
+
+| Part | What it is | Parameters |
+|---|---|---|
+| Trace encoder | convolution over time, 6 → 48 channels, width 5; GELU; convolution 48 → 48, width 3; GELU; linear layer to 128 values | 137,600 |
+| Channel description | linear 9 → 128, GELU, linear 128 → 128; added to the trace encoding | 17,792 |
+| Peak description | linear 8 → 128, GELU, linear 128 → 128; becomes the summary token | 17,664 |
+| Comparison | transformer encoder, 3 layers, 4 heads, width 128, feed-forward 256, dropout 0.1, normalisation first | 397,440 |
+| Output | normalisation, linear 128 → 128, GELU, linear 128 → 1 | 16,897 |
+| **Total** | per network; two networks are trained (section 6) | **587,393** |
+
+**Why these parts.** The convolution sees one fragment at a time and describes its shape. Every channel uses the same
+weights, so what is learned about one fragment holds for all. The transformer then compares the fragments with each
+other: do they rise and fall together, are their proportions as predicted, does one stand out as interference? It gets no
+position numbers, so the fragments are a set and only their predictions tell them apart. Missing channels are masked out,
+so peptides with fewer than 12 fragments and runs without MS1 work without special treatment.
+
+The output is a logit. It becomes a probability only through the q-values of section 7, not by itself.
+
+## 5. What it learns from
+
+| Example | Taught as |
+|---|---|
+| the peak that DIA-NN and Spectronaut reported for a precursor (within 0.3 min; with both tools, both must agree) | match |
+| another peak of the same precursor, more than 0.9 min away: right peptide, wrong place | no match |
+| candidate peaks of decoys: 20,000 decoys drawn at random per run, and 20,000 from the 80,000 that look best to fastdia's first step | no match |
+| the true peak with its **predicted intensities shuffled** among the fragments | must score lower than the same peak with the real prediction |
+| a target that no tool reported | **not used**: it may well be there |
+| entrapment (Arabidopsis) peptides | **not used**, so they stay an honest test |
+
+The first three are trained with binary cross-entropy. The shuffled pairs add 0.2 x softplus(shuffled score - real score),
+for a random half of the matches in each batch.
+
+The shuffled pairs matter. Without them, a network can learn "strong co-eluting peaks are real" and ignore the library. In
+the first simulated test it did just that: it preferred the real prediction over a shuffled one in only 63-65 % of the true
+peaks, where 50 % is guessing. With the shuffled pairs and the observed and predicted shares side by side, it was 97 %. That
+is as good as a plain spectral cosine on the same simulated data.
+
+**Small random changes during training**, so that it cannot lean on the scale of one run or the exact fingerprint of one
+peptide: all intensities x 0.5 to 2; predictions x a random factor (about ± 15 %); MS1 removed in 10 % of the peaks; in 30 % of
+the peaks, each fragment dropped with a chance of 15 %.
+
+**Settings.** AdamW, weight decay 0.01, peak learning rate 0.001 with a warm-up and a cosine decay, batches of 2,048, gradients
+clipped at 1. It trains until it has seen 60 million examples or for 30 epochs, whichever is less. After each epoch it is
+checked on 5 % of the peptides that were set aside, and the best epoch is kept.
+
+## 6. No peptide is judged by a network that has seen it
+
+The same peptides occur in every HeLa run, and the same decoys in every search. A network trained on them could remember them,
+and remembered decoys would make the q-values too good. Holding out runs does not prevent this. So the peptides themselves
+are split:
+
+1. Every peptide goes to half 0 or half 1, by a fixed hash of its last 7 residues (I = L). Peptides that end the same share
+   their y ions, for example those that differ by a missed cleavage at the start, and stay in the same half.
+2. Network 0 never trains on half 0, and network 1 never trains on half 1.
+3. When a run is scored, each network scores only the half it never trained on.
+
+So **every** peptide in a report, target or decoy, is new to the network that judged it. The two networks' scores are put
+on one scale by their decoys: 0 is the median decoy precursor and 1 is the score that 0.5 % of the decoys beat.
+
+One leak is left: peptides that share their beginning but not their end share b ions and can fall in different halves.
+
+## 7. From scores to a report
+
+`fastdia-match report` keeps the best peak of each precursor and computes q-values as decoys / targets above each score. Of
+precursors that claim the same signal (same window, within 6 cycles, at least 3 shared fragments), only the best stays.
+Then the q-values are computed again and the normal fastdia report is written, with fastdia's own protein-group q-values.
+No classifier is trained on the run, and no evidence is passed from one peptide of a protein to another.
+
+## 8. How we will know whether it learned the principle
+
+`test_summary.tsv` has one line per test run, and one for fastdia on the same run and library if you ask for it:
+
+- `real_error_percent`: the error measured with entrapment peptides, which cannot be in the sample. It must stay below 1.
+- `labels_found_percent`: how many of the peptides the other tools reported are found at the same time.
+- `found_percent_shared` against `found_percent_only_in_this_species`: peptides that also exist in the training species, and
+  those that do not. **If the principle was learned, the two are about equal.**
+
+`rules.tsv` changes one thing in the input of the trained network, for targets and decoys alike, and counts again:
+
+| Change | Rule it tests |
+|---|---|
+| predicted intensities shuffled, or all equal | the proportions must be as predicted |
+| each fragment's trace moved by 3-7 cycles | fragments of one peptide elute together |
+| mass errors random within the tolerance | the masses must agree |
+| predicted retention time shifted by one tolerance | the peak must be where it was predicted |
+| MS1 removed | the precursor must be there too |
+
+`true_match_preferred_percent` says how often a known true peak scores higher with its real input than with the changed
+one: 50 % means the network does not care, 100 % means it always notices. `precursors` says what the rule is worth in
+identifications. The two can differ: a rule can be noticed and still not be needed.
+
+## 9. Limits
+
+- **Labels.** It learns from what DIA-NN and Spectronaut found, so it can take over their blind spots. Adding synthetic
+  peptides to real background, where the truth is known, is not built.
+- **Candidates.** It only judges peaks that fastdia's first step proposes. A peptide whose peak is not among the best 3, or
+  that shows fewer than 3 fragments, is lost before the network sees it.
+- **One peak at a time.** It does not see which other library entries claim the same signal. The competition in section 7
+  handles that, with a fixed rule.
+- **Cycles, not seconds.** The time axis is counted in cycles. A method with a very different number of points per peak, such
+  as on the Astral Zoom, needs its own test and probably its own training runs.
+- **Speed.** It scores the whole library. The trained network also runs on a CPU, but slowly: about 2,800 peaks per second on the
+  4 cores it was tried on, against millions of peaks per run. It has not been timed on a GPU.
+
+An earlier attempt on this project fed raw traces, library intensities and fastdia's scores to a plain network, trained it on
+two runs, and found 14.4k precursors where fastdia found 14.8k. What is different here: no hand-made scores, fragments treated as
+a set, a loss that forces the prediction to be used, peptides split instead of runs, and many more runs to learn from.

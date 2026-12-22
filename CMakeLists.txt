@@ -50,6 +50,7 @@ add_library(fastdia_core STATIC
   src/synthetic.cpp
   src/qc_model.cpp
   src/qc.cpp
+  src/match_io.cpp
   src/platform.cpp
   src/mods.cpp)
 target_include_directories(fastdia_core PUBLIC include)
@@ -135,12 +136,20 @@ if(NOT MSVC)
   target_compile_options(fastdia PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
 endif()
 
+# Library-to-spectrum matching network (tools/match/): a separate program, not installed or packaged.
+add_executable(fastdia-match app/match_main.cpp)
+target_link_libraries(fastdia-match PRIVATE fastdia_core)
+if(NOT MSVC)
+  target_compile_options(fastdia-match PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
+endif()
+
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
                                tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
                                tests/test_protein_fdr.cpp
-                               tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp)
+                               tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp
+                               tests/test_match.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   if(NOT MSVC)
     target_compile_options(fastdia_tests PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
@@ -151,6 +160,7 @@ endif()
 if(FASTDIA_STATIC AND NOT MSVC AND NOT APPLE)
   # Linux and MinGW: one self-contained binary (libstdc++, libgcc, libgomp, libc / winpthreads inside).
   target_link_options(fastdia PRIVATE -static)
+  target_link_options(fastdia-match PRIVATE -static)
 endif()
 
 install(TARGETS fastdia RUNTIME DESTINATION bin)

@@ -50,20 +50,27 @@ def run_name(path):
     return base.split(".")[0]
 
 
-def read_table(path):
+# Every column read_report() looks at, for all report types.
+REPORT_COLUMNS = {"run", "precursor_id", "q", "rt", "irt", "Run", "Precursor.Id", "Q.Value", "RT", "iRT", "Decoy", "qvalue",
+                  "rt_obs", "decoy", "EG.PrecursorId", "EG.Qvalue", "EG.ApexRT", "EG.RTEmpirical", "EG.MeanApexRT",
+                  "EG.iRTEmpirical", "EG.iRTPredicted", "R.FileName", "R.Label", "EG.IsDecoy"}
+
+
+def read_table(path, columns=None):
     pd = require("pandas", "reading search reports")
     if str(path).endswith(".parquet"):
         require("pyarrow", "reading parquet reports")
         return pd.read_parquet(path)
     sep = "\t" if str(path).endswith((".tsv", ".txt", ".xls")) else ","
-    return pd.read_csv(path, sep=sep, low_memory=False)
+    # Spectronaut exports of many runs are several GB: read only the columns read_report() uses
+    return pd.read_csv(path, sep=sep, low_memory=False, usecols=(lambda c: c in columns) if columns else None)
 
 
 def read_report(path, q=0.01):
     """Target precursors at q <= `q` from a DIA-NN, Spectronaut or fastdia report, as a standard table."""
     pd = require("pandas", "reading search reports")
     np = require("numpy", "reading search reports")
-    df = read_table(path)
+    df = read_table(path, REPORT_COLUMNS)
     cols = set(df.columns)
     if {"run", "precursor_id", "q", "rt"} <= cols:  # already standard (labels split per run by train_pipeline.py)
         out = df[["run", "precursor_id", "q", "rt"] + (["irt"] if "irt" in cols else [])].copy()
