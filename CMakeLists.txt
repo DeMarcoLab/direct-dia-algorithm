@@ -51,6 +51,7 @@ add_library(fastdia_core STATIC
   src/qc_model.cpp
   src/qc.cpp
   src/platform.cpp
+  src/progress.cpp
   src/mods.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
@@ -140,7 +141,8 @@ if(FASTDIA_TESTS)
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
                                tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
                                tests/test_protein_fdr.cpp
-                               tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp)
+                               tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp
+                               tests/test_progress.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
   if(NOT MSVC)
     target_compile_options(fastdia_tests PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)

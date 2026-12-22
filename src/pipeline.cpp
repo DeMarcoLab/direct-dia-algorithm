@@ -4,6 +4,7 @@
 #include "fastdia/qc_model.hpp"
 #include "fastdia/gbt.hpp"
 #include "fastdia/ext_features.hpp"
+#include "fastdia/progress.hpp"
 #include "fastdia/protein_fdr.hpp"
 #include "fastdia/experiments.hpp"
 
@@ -706,7 +707,9 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
 
 RunResult search_run(const Library& lib, const DiaRun& run, const SearchParams& p, Calibration* cal_out,
                      StepTimes* times) {
+  progress::stage("calibrating");
   Calibration cal = calibrate(lib, run, p, times);
+  progress::stage("searching the whole library");
   RunResult r = search(lib, run, cal, p, times);
   bool second = p.second_pass;
   if (const char* e = std::getenv("FASTDIA_SECOND_PASS")) second = std::atoi(e) != 0;  // developer aid

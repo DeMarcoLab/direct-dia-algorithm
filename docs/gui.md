@@ -40,6 +40,10 @@ If the browser does not open, copy the link the terminal prints (it starts with 
 | **Plots and statistics** | Plots for any report, DIA-NN comparison, QC report or folder of QC reports |
 | **All commands** | Every fastdia command and helper script, with all their options |
 
+While a job runs, a bar above the messages shows what fastdia is doing, how far it is and about how long is left:
+for the library prediction by peptides done, for a search by runs done ("run 3 of 130"). Steps whose length is not
+known show a moving bar instead.
+
 The most used options are shown first; the rest are under **More options**. Your last entries are remembered.
 
 Modifications are picked from two tick-box dropdowns, **Fixed modifications** and **Variable modifications**.

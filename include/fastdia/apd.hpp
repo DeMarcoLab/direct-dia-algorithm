@@ -20,6 +20,7 @@
 
 namespace fastdia {
 
+struct ApdScratch;  // work buffers of one thread
 struct ApdWeights;  // tensors of the .fdmodel file
 
 class ApdModel {
@@ -45,6 +46,13 @@ class ApdModel {
   void predict_ms2_batch(const std::vector<const std::string*>& seqs, const std::vector<int>& charges,
                          double nce, int instrument, std::vector<std::vector<float>>& out) const;
 
+  // The same with the caller's buffers, reused from batch to batch (one ApdScratch per thread).
+  void predict_ms2_batch(const std::vector<const std::string*>& seqs, const std::vector<int>& charges,
+                         double nce, int instrument, std::vector<std::vector<float>>& out, ApdScratch& buf) const;
+
+  // The matrix kernel picked for this CPU: "AVX-512", "AVX2" or "portable".
+  static const char* kernel();
+
   // "key=value" lines from the model file (source, sha256, license).
   const std::vector<std::string>& info() const;
 
@@ -65,6 +73,8 @@ class ApdPredictor : public Predictor {
  public:
   ApdPredictor(const ApdModel& model, double nce, const std::string& instrument, int max_fragments = 12);
   void predict(Library& lib, const FragmentParams& fp) const override;
+  // How the next predict() shows up in the progress lines: a name such as "targets", and its share of the whole job.
+  void set_step(const std::string& name, double from, double to) { step_ = ", " + name; from_ = from; to_ = to; }
   std::string description() const;  // e.g. "AlphaPeptDeep pretrained v3 in fastdia, nce 28, QE"
 
  private:
@@ -73,6 +83,8 @@ class ApdPredictor : public Predictor {
   std::string group_;  // before instrument_: the constructor fills it while computing instrument_
   int instrument_;
   int max_fragments_;
+  std::string step_;
+  double from_ = 0, to_ = 1;
 };
 
 // Shuffled decoy proteome, identical to tools/diann_library.py decoy_fasta(): residues shuffled inside

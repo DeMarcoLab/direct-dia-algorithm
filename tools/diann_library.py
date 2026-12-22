@@ -189,10 +189,22 @@ def library_key(fasta, settings):
 
 def run(cmd, log):
     print("$ " + " ".join(cmd), file=sys.stderr)
-    with open(log, "a") as f:
-        p = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
-    if p.returncode != 0:
-        sys.exit(f"command failed ({p.returncode}); see {log}")
+    print(f"messages are also saved in {log}", file=sys.stderr, flush=True)
+    logged = 0.0
+    with open(log, "a", encoding="utf-8") as f:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             text=True, encoding="utf-8", errors="replace", bufsize=1)
+        for line in p.stdout:
+            print(line, end="", file=sys.stderr, flush=True)
+            if line.startswith("progress:"):  # the log keeps one a minute
+                if time.time() - logged < 60:
+                    continue
+                logged = time.time()
+            f.write(line)
+            f.flush()
+        code = p.wait()
+    if code != 0:
+        sys.exit(f"command failed ({code}); see {log}")
 
 
 def is_library_table(path):

@@ -252,6 +252,12 @@ reimplementation of their inference, `src/apd.cpp`); no PyTorch and no second en
   targets (digest, RT and MS2) against 121 s for peptdeep with 4 worker processes; the decoys take as long again.
   The matrix products use AVX-512 or AVX2+FMA when the CPU has them (picked at run time) and a portable kernel
   otherwise (NEON on Apple silicon); `FASTDIA_APD_PLAIN=1` forces the portable one.
+- The time grows with the number of precursors, which predict-lib prints before it starts. Variable modifications
+  multiply it: on 100 human proteins, adding Deamidated (NQ) to the defaults gave 4.6 times as many precursors and
+  adding Phospho (STY) 16 times (up to 5 per peptide). Tick only what the experiment needs, or lower `--var-mods`.
+- Progress: predict-lib, search and qc write lines such as `progress: [12.3%] predicting spectra, ..., about 21 min
+  left` to stderr, every 30 s; `FASTDIA_PROGRESS=N` (environment variable) sets the seconds between them, 0 turns
+  them off. The library's `.log` file keeps one a minute.
 - `fastdia predict-lib --fasta F --out-lib F.fdlib --instrument QE --nce 28 --threads N` does the same without the
   wrapper (see `fastdia help`).
 
