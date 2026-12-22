@@ -106,6 +106,12 @@ def add_library_args(ap):
                          "FDR in an entrapment test, docs/reports/fastdia-id-gap.md)")
 
 
+def uniprot_fasta(spec):
+    """A FASTA path stays as it is; a UniProt proteome ID or name (human, UP000005640) is downloaded once."""
+    import fetch_fasta
+    return fetch_fasta.resolve(spec, log=lambda m: print(m, file=sys.stderr))
+
+
 def settings_of(a):
     s = {k: getattr(a, k) for k in DEFAULTS}
     s["fixed_mods"] = modlist.normalise(s["fixed_mods"])  # canonical names, so the library name is stable
@@ -588,13 +594,15 @@ def print_libraries(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--fasta")
+    ap.add_argument("--fasta", help="FASTA file, or a UniProt proteome ID or name (UP000005640, human, mouse, yeast, ...), downloaded once")
     ap.add_argument("--fastdia", default="build/fastdia")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--list", action="store_true", help="list the libraries in the library folder and exit")
     add_library_args(ap)
     add_settings_args(ap)
     a = ap.parse_args()
+    if a.fasta:
+        a.fasta = uniprot_fasta(a.fasta)
     if a.list:
         print_libraries(lib_dir(a))
         return

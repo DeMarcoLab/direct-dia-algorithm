@@ -34,7 +34,7 @@ If the browser does not open, copy the link the terminal prints (it starts with 
 | **Analyse runs** | Find peptides and proteins in your runs (makes the library the first time) |
 | **HeLa QC check** | Check the instrument in seconds, with a clear "looks normal" or "check" verdict |
 | **Make a library** | Predict the library for a FASTA once, with DIA-NN or AlphaPeptDeep |
-| **Train the QC model** | Make the QC model from many runs; includes an editor for the config file |
+| **Train the QC model** | Make the QC model from many runs: proteome and entrapment proteome from a file or UniProt, library, training; with an editor for the config file |
 | **Check the error rate** | Entrapment test |
 | **Compare with DIA-NN** | Run both and compare |
 | **Plots and statistics** | Plots for any report, DIA-NN comparison, QC report or folder of QC reports |
@@ -48,6 +48,12 @@ variable). The list shows the common modifications; type in the search box to fi
 "Show all UniMod modifications". **Default** restores Spectronaut's defaults, **Clear** removes all.
 
 ![HeLa QC check in the browser](gui-qc.png)
+
+## FASTA from UniProt
+
+Every **FASTA** box takes a file or a UniProt proteome ID or name: `human` (UP000005640), `mouse`, `yeast`,
+`arabidopsis`, or any ID such as `UP000006548`. It is downloaded once (reviewed Swiss-Prot entries) into
+`~/.fastdia/fasta` and reused.
 
 ## Giving runs
 

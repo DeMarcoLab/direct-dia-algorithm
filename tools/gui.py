@@ -181,7 +181,7 @@ FASTDIA_COMMANDS = {  # command: (title, description, [(option, required, overri
 PY_TOOLS = ["fastdia_run.py", "diann_library.py", "compare_with_diann.py", "entrapment.py", "diann_scout.py",
             "mzml_index.py", "alphapeptdeep_library.py", "apd_weights.py", "apd_check.py", "check_env.py",
             "qc/train_pipeline.py", "qc/build_panel.py", "qc/make_training_set.py", "qc/train_qc_model.py",
-            "qc/add_reference.py", "qc/entrapment_ids.py"]
+            "qc/add_reference.py", "qc/entrapment_ids.py", "qc/train_qc.py", "fetch_fasta.py"]
 
 # The guided pages: (id, menu group, title, description, form, options shown first, preset values)
 GUIDED = [
@@ -200,9 +200,13 @@ GUIDED = [
       "list"],
      {"generate": True, "yes": True}),
     ("train", "Set up", "Train the QC model",
-     "Train the HeLa QC model on many runs (docs/qc-training.md). First 'init' writes a config file; fill in the "
-     "paths with the editor below, then run 'all' (or 'slurm' on the cluster).", "py:qc/train_pipeline.py",
-     ["step", "config"], {"step": "init"}),
+     "Train the HeLa QC model from scratch (docs/qc-training.md). Give the proteome and the entrapment proteome "
+     "(a FASTA file, or a UniProt ID or name such as human or arabidopsis: downloaded once). First run with "
+     "'Until' = fasta and search your runs in Spectronaut/DIA-NN with the FASTA it prints; then give the runs and "
+     "those reports and run again with 'Until' = train. Every step resumes where it stopped.", "py:qc/train_qc.py",
+     ["proteome", "entrapment", "until", "diann", "runs", "labels", "workdir", "description", "reference-runs",
+      "test-runs", "min-length", "max-length", "missed-cleavages", "fixed-mods", "variable-mods"],
+     {"until": "fasta"}),
     ("entrapment", "Check", "Check the error rate",
      "Entrapment test: 'make' adds proteins that cannot be in the sample; after a search, 'evaluate' counts them "
      "to measure the real error rate.", "py:entrapment.py", None, {}),
@@ -316,8 +320,9 @@ except Got as g:
 """
 
 
-PATH_YES = {"qc-json", "data", "src", "dst", "precursors", "zip"}
-PATH_NO = {"diann-extra", "expand-extra", "run-name", "test-runs", "label", "scores"}
+PATH_YES = {"qc-json", "data", "src", "dst", "precursors", "zip", "proteome", "entrapment"}
+PATH_NO = {"diann-extra", "expand-extra", "run-name", "test-runs", "reference-runs", "label", "scores",
+           "description", "model-name"}
 
 
 def looks_like_path(f):
@@ -387,7 +392,7 @@ def find_fastdia():
     return shutil.which("fastdia") or os.path.join(ROOT, "build", "fastdia" + exe)
 
 
-RUN_FIELDS = {"run", "diann-run"}  # fields that take runs: files, folders, wildcards, .raw (converted first)
+RUN_FIELDS = {"run", "diann-run", "runs"}  # fields that take runs: files, folders, wildcards, .raw (converted first)
 RUN_EXT = (".mzml", ".raw")
 
 
@@ -1002,7 +1007,7 @@ function field(f, control, label) {
   if (f.required) lab.append(el('span', {className: 'req', textContent: ' *'}));
   const d = el('div', {className: 'field'}, lab, control);
   let h = f.help || '';
-  if (['run', 'diann-run'].includes(f.name)) h = 'Files, folders (every .mzML and .raw inside) or wildcards such as data/*.mzML, one per line. .raw files are converted to mzML first.'; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
+  if (['run', 'diann-run', 'runs'].includes(f.name)) h = 'Files, folders (every .mzML and .raw inside) or wildcards such as data/*.mzML, one per line. .raw files are converted to mzML first.'; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
   if (h) d.append(el('div', {className: 'help', textContent: h}));
   return d;
 }
@@ -1150,7 +1155,7 @@ function showQc(box, list) {
 function configEditor() {
   const c = el('div', {className: 'card'});
   const t = el('textarea', {style: 'min-height:260px'}); const msg = el('span', {className: 'small'});
-  const name = () => CUR.values.config || 'qc_train.json';
+  const name = () => CUR.values.config || ((CUR.values.workdir || 'qc_model').replace(/[\\/]+$/, '') + '/qc_train.json');
   const load = async () => { try { const r = await api('/api/text?path=' + encodeURIComponent(name())); t.value = r.text; msg.textContent = 'opened ' + r.path; } catch (e) { msg.textContent = e.message + ' (run the step "init" first)'; } };
   const save = async () => { try { const r = await api('/api/text', {path: name(), text: t.value}); msg.textContent = 'saved ' + r.path; } catch (e) { msg.textContent = e.message; } };
   window.reloadConfig = () => load().catch(() => {}); load();

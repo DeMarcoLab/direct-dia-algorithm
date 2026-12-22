@@ -284,7 +284,7 @@ def self_test():
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--fasta")
+    ap.add_argument("--fasta", help="FASTA file, or a UniProt proteome ID or name (UP000005640, human, mouse, yeast, ...), downloaded once")
     ap.add_argument("--run", action="append", default=[], help="mzML run (repeat for several)")
     ap.add_argument("--diann-run", action="append", default=[],
                     help="give DIA-NN these files instead of --run (e.g. the original .raw files)")
@@ -301,6 +301,8 @@ def main():
     dl.add_settings_args(ap)
     ap.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    if a.fasta:
+        a.fasta = dl.uniprot_fasta(a.fasta)
     if a.self_test:
         return self_test()
 
