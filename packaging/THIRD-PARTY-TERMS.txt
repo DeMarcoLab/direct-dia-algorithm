@@ -4,6 +4,9 @@ By installing or using a fastdia package (installer, archive, AppImage or contai
 on this page.
 
 1. fastdia itself is open source under the MIT license (file LICENSE).
+   It is free of charge and provided "as is", without warranty of any kind. You use it at your own risk: the
+   documentation describes what it does, and its authors are not responsible for how it is used or for any damage
+   or loss that results from using it.
 
 2. The packages also contain Thermo Fisher Scientific's RawFileReader, which reads Thermo .raw files. It is NOT
    open source and not covered by the MIT license. It is inside two programs in share/fastdia: fastdia-raw (reads
