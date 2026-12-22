@@ -19,12 +19,17 @@ chmod 755 "$stage/bin/fastdia"
 codesign --force --sign - "$stage/bin/fastdia"   # ad-hoc signature (Apple silicon refuses unsigned code)
 lipo -info "$stage/bin/fastdia"
 cp "$model" "$stage/share/fastdia/models/alphapeptdeep-v3.fdmodel"
-cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$stage/share/doc/fastdia/"
+cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$here/packaging/THIRD-PARTY-TERMS.txt" "$stage/share/doc/fastdia/"
 cp "$here/third_party/alphapeptdeep/LICENSE" "$stage/share/doc/fastdia/LICENSE-alphapeptdeep"
 
 "$here/packaging/add-gui.sh" "$stage" "$py_arm" arm64
 "$here/packaging/add-gui.sh" "$stage" "$py_x86" x86_64
-[ -z "${ADD_TRFP:-}" ] || "$here/packaging/add-trfp.sh" "$stage" macos
+# ADD_RAW=1: the Thermo .raw helpers (ThermoRawFileParser, and fastdia-raw, which needs the .NET SDK to build).
+if [ -n "${ADD_RAW:-}" ]; then
+  "$here/packaging/add-trfp.sh" "$stage" macos
+  "$here/packaging/build-rawreader.sh" "$stage/share/fastdia/rawreader-arm64" osx-arm64
+  "$here/packaging/build-rawreader.sh" "$stage/share/fastdia/rawreader-x86_64" osx-x64
+fi
 
 tar -C "$work" -czf "$out/fastdia-$version-macos-universal.tar.gz" "fastdia-$version-macos-universal"
 
@@ -83,7 +88,7 @@ cat > "$work/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
   <title>fastdia $version</title>
-  <license file="LICENSE"/>
+  <license file="LICENSE.txt" mime-type="text/plain"/>
   <conclusion mime-type="text/plain">fastdia is installed. Open it from Applications (or Launchpad): it opens in your browser.
 Command line: open Terminal and type fastdia help</conclusion>
   <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
@@ -94,7 +99,10 @@ Command line: open Terminal and type fastdia help</conclusion>
 </installer-gui-script>
 XML
 mkdir -p "$work/resources"
-cp "$here/LICENSE" "$work/resources/LICENSE"
+# The license page: the package terms (Thermo's RawFileReader included), then fastdia's MIT license. The byte order
+# mark makes Installer read it as UTF-8.
+{ printf '\xef\xbb\xbf'; cat "$here/packaging/THIRD-PARTY-TERMS.txt"; printf '\n\nfastdia license (MIT)\n\n'; cat "$here/LICENSE"; } \
+  > "$work/resources/LICENSE.txt"
 productbuild --distribution "$work/distribution.xml" --resources "$work/resources" --package-path "$work" \
   "$out/fastdia-$version-macos-universal.pkg"
 ls -la "$out"

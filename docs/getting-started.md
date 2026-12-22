@@ -6,7 +6,7 @@ This guide takes you from nothing to a results table. You type the commands in a
 ```mermaid
 flowchart TD
     S1[1. Install the tools<br/>once] --> S2[2. Build fastdia<br/>once]
-    S2 --> S3[3. Convert raw files to mzML<br/>once per run]
+    S2 --> S3[3. Raw files<br/>Thermo .raw or mzML]
     S3 --> S4[4. Search<br/>the library is made the first time]
     S4 --> S5[5. Open the report]
 ```
@@ -39,16 +39,18 @@ cmake --build build --parallel
 This creates the program `build/fastdia` (on Windows `build\Release\fastdia.exe` or `build\fastdia.exe`). To test it:
 `build/fastdia help`.
 
-## 3. Convert raw files to mzML
+## 3. Raw files
 
-fastdia reads **mzML**, an open file format. Convert Thermo `.raw` files with
-[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser/releases):
+The [installed packages](install.md) read Thermo `.raw` files directly: use them as they are. A fastdia you built
+yourself needs one extra helper for that
+([how to build it](usage.md#thermo-raw-read-directly)), or mzML files, made with
+[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser/releases), several at once:
 
 ```bash
-ThermoRawFileParser -d=raw_folder/ -o=mzml/ -f=2
+python tools/convert_raw.py --raw raw_folder/ --out-dir mzml/
 ```
 
-Keep `-f=2`. Other instruments and options: [command reference, section 3](usage.md#3-prepare-the-input).
+Other instruments and options: [command reference, section 3](usage.md#3-prepare-the-input).
 
 ## 4. Search
 

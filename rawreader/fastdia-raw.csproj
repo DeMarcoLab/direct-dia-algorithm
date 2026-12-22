@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- fastdia-raw: reads a Thermo .raw file with Thermo's RawFileReader and streams its spectra to fastdia
+       (rawreader/README.md). A separate program: the fastdia binary itself stays plain C++. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>fastdia-raw</AssemblyName>
+    <RootNamespace>FastdiaRaw</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>1.0.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <DebugType>none</DebugType>
+    <!-- Publishing (packaging/build-rawreader.sh): one file with its own .NET, so users install nothing. Not trimmed:
+         Thermo's library is used exactly as Thermo ships it. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ThermoFisher.CommonCore.Data" Version="[8.0.42]" />
+    <PackageReference Include="ThermoFisher.CommonCore.RawFileReader" Version="[8.0.42]" />
+  </ItemGroup>
+</Project>

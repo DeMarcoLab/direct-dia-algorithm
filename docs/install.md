@@ -91,7 +91,14 @@ apptainer exec fastdia.sif fastdia search --lib human.fdlib --run run1.mzML \
 
 Apptainer sees your home and current folder by default; add `--bind /path/to/data` for other folders. To build
 the image yourself from the source: `docker build -t fastdia .` in the repository folder (the build downloads
-AlphaPeptDeep's model from GitHub).
+AlphaPeptDeep's model and Thermo's RawFileReader from GitHub).
+
+## License terms
+
+fastdia is open source (MIT). The packages and the container image also contain Thermo Fisher Scientific's
+RawFileReader, which reads `.raw` files and has its own license: by installing or using a package you accept
+[these terms](../packaging/THIRD-PARTY-TERMS.txt). Among other things, you may not pass RawFileReader on to others or
+exploit it commercially. A build from the source code does not contain it.
 
 ## First search
 
@@ -105,16 +112,16 @@ fastdia search --lib human.fdlib --run run1.mzML --run run2.mzML --out report.ts
 ```
 
 Use your method's instrument and collision energy ([command reference, section 4](usage.md#predicting-with-alphapeptdeep)).
-fastdia reads mzML; convert Thermo `.raw` files first ([section 3](usage.md#3-prepare-the-input)). Every option:
+After version 0.0.8, Thermo `.raw` files work in place of the `.mzML` files (`--run run1.raw`;
+[section 3](usage.md#3-prepare-the-input)). Every option:
 `fastdia help` and the [command reference](usage.md).
 
 The model file sits next to the program (`share/fastdia/models/alphapeptdeep-v3.fdmodel`). fastdia uses it unless
 `$FASTDIA_MODEL_DIR` is set, `~/.fastdia/models/alphapeptdeep-v3.fdmodel` exists, or `--model` names another file.
 
 In the interface started from the icon, **Analyse runs** and **Make a library** use the bundled AlphaPeptDeep
-model, and Thermo `.raw` files can be given directly (from version 0.0.3): the packages include
-[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser), which converts them to mzML first
-(1.4.5 on Windows; on macOS and Linux its 2.0.0-dev pre-release, the only version that needs no Mono there).
+model. Thermo `.raw` files are read directly after version 0.0.8 (0.0.3 to 0.0.8 convert them to mzML first). For making
+mzML files the packages include [ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser) (1.4.5 on Windows; on macOS and Linux its 2.0.0-dev pre-release, the only version that needs no Mono there).
 What the downloads do not include: DIA-NN (fastdia's other predictor; install it separately and choose
 predictor "diann" with its path, which needs pandas and pyarrow from the source download's conda environment), and
 the Python libraries of the training and comparison helpers (numpy, pandas). For those, use the source download and

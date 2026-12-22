@@ -57,8 +57,7 @@ struct IndexParams {
 // to a cycle (n-th occurrence of its window), and builds the XIC index.
 DiaRun index_run(const RawRun& raw, const IndexParams& p);
 
-// Reads a run by file extension: .mzML (see mzml.hpp). Thermo .raw must be converted to
-// mzML first (docs/usage.md); Bruker .d is not supported yet.
+// Reads a run by file extension: .mzML (mzml.hpp) or Thermo .raw (thermo_raw.hpp). Bruker .d is not supported yet.
 RawRun read_run(const std::string& path);
 
 }  // namespace fastdia

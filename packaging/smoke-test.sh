@@ -22,6 +22,15 @@ mkdir -p "$tmp/home"
 (cd "$tmp" && HOME="$tmp/home" USERPROFILE="$tmp/home" $cmd predict-lib --fasta t.fasta --out-lib t.fdlib --threads 2)
 test -s "$tmp/t.fdlib"
 (cd "$tmp" && $cmd bench --proteins 200 --threads 2)
+# EXPECT_RAW=1: the package must read a Thermo .raw file directly (its fastdia-raw helper).
+if [ -n "${EXPECT_RAW:-}" ]; then
+  grep "^Thermo .raw reader: " "$tmp/v.txt" | grep -qv "not installed" || { echo "no .raw helper in the package" >&2; exit 1; }
+  grep -q "RawFileReader. Copyright" "$tmp/v.txt"
+  bash "$(dirname "$0")/fetch-test-raw.sh" "$tmp/small.RAW"
+  (cd "$tmp" && $cmd search --lib t.fdlib --run small.RAW --out raw.tsv --threads 2 2>&1 | tee raw.log) || true
+  grep -q "^small: 48 spectra" "$tmp/raw.log" || { echo "the .raw file was not read" >&2; exit 1; }
+  echo "Thermo .raw file read directly"
+fi
 if [ -n "$py" ]; then
   case "$py" in /*) ;; *) py="$PWD/$py" ;; esac
   case "$tools" in /*) ;; *) tools="$PWD/$tools" ;; esac

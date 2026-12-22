@@ -9,7 +9,7 @@ whose engine is closed.
 ```mermaid
 flowchart LR
     A[Protein list<br/>FASTA] --> B[Predicted library<br/>made once]
-    R[Raw files<br/>from the instrument] --> C[mzML files]
+    R[Raw files<br/>from the instrument] --> C[Thermo .raw<br/>or mzML]
     B --> S[fastdia search]
     C --> S
     S --> T[Report:<br/>peptides, proteins,<br/>amounts]
