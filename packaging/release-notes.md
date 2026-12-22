@@ -15,7 +15,11 @@ training/comparison helpers still use the source download and its conda environm
 "Windows protected your PC" (click **More info**, then **Run anyway**), macOS says it cannot verify the developer
 (right-click the .pkg and choose **Open**). `SHA256SUMS` lists the checksums of all files.
 
-fastdia is open source (MIT). The packages also contain Thermo Fisher Scientific's RawFileReader, which reads `.raw` files
+fastdia is free and open source under the [MIT license](https://github.com/DeMarcoLab/fastdia/blob/main/LICENSE). It is provided "as is", without warranty of any
+kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
+that results from using it.
+
+The packages also contain Thermo Fisher Scientific's RawFileReader, which reads `.raw` files
 and has its own license. By downloading, installing or using a package you accept
 [these terms](https://github.com/DeMarcoLab/fastdia/blob/main/packaging/THIRD-PARTY-TERMS.txt).
 RawFileReader. Copyright © 2016-2026 by Thermo Fisher Scientific, Inc. All rights reserved.

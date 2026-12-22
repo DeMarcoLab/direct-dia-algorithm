@@ -1023,7 +1023,8 @@ async function init() {
   nav.append(all);
   if (Object.keys(SPEC.errors).length) nav.append(el('p', {className: 'small', textContent: 'Not available: ' + Object.keys(SPEC.errors).join(', ')}));
   nav.append(el('a', {textContent: 'About and licenses', onclick: aboutPage, id: 'nav-about', style: 'margin-top:18px'}));
-  nav.append(el('div', {className: 'foot', textContent: 'fastdia keeps running while this page is open, and stops by itself a few minutes after you close it.'}),
+  nav.append(el('div', {className: 'foot', textContent: 'Free software under the MIT license, provided "as is": use it at your own risk.'}),
+             el('div', {className: 'foot', textContent: 'fastdia keeps running while this page is open, and stops by itself a few minutes after you close it.'}),
              el('button', {className: 'quit', textContent: '⏻ Quit fastdia', onclick: quit}));
   setInterval(() => api('/api/ping').catch(() => {}), 20000);
   show({guided: SPEC.guided[0]});
@@ -1033,8 +1034,9 @@ async function aboutPage() {
   document.querySelectorAll('nav a').forEach(a => a.classList.remove('on')); $('#nav-about').classList.add('on');
   const r = await api('/api/about'), m = $('#main'); m.innerHTML = '';
   const card = el('div', {className: 'card'});
-  m.append(el('h2', {textContent: 'About fastdia'}), el('p', {className: 'desc', textContent: 'Fast library-free DIA proteomics search. Open source (MIT license), DeMarcoLab.'}), card);
-  card.append(el('p', {}, el('b', {textContent: r.version})),
+  m.append(el('h2', {textContent: 'About fastdia'}), el('p', {className: 'desc', textContent: 'Fast library-free DIA proteomics search. Free and open source, by DeMarcoLab.'}), card);
+  const mit = 'fastdia is used under the MIT license. It is provided "as is", without warranty of any kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss that results from using it.';
+  card.append(el('p', {}, el('b', {textContent: r.version})), el('p', {textContent: mit}),
     el('p', {textContent: 'Thermo .raw files: ' + (r.raw_reader ? 'read directly.' : r.converter ? 'converted to mzML first (no direct reader in this copy).' : 'no reader or converter found.')}),
     ...r.notices.map(t => el('p', {className: 'small', textContent: t})),
     el('p', {className: 'small', textContent: 'fastdia is not provided or endorsed by Thermo Fisher Scientific.'}));

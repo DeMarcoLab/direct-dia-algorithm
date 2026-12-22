@@ -95,7 +95,11 @@ AlphaPeptDeep's model and Thermo's RawFileReader from GitHub).
 
 ## License terms
 
-fastdia is open source (MIT). The packages and the container image also contain Thermo Fisher Scientific's
+fastdia is free and open source under the [MIT license](../LICENSE). It is provided "as is", without warranty of any
+kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
+that results from using it.
+
+The packages and the container image also contain Thermo Fisher Scientific's
 RawFileReader, which reads `.raw` files and has its own license: by installing or using a package you accept
 [these terms](../packaging/THIRD-PARTY-TERMS.txt). Among other things, you may not pass RawFileReader on to others or
 exploit it commercially. A build from the source code does not contain it.

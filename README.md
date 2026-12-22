@@ -80,6 +80,10 @@ Step by step, with explanations: [Getting started](docs/getting-started.md).
 
 ## License and credits
 
+fastdia is free and open source under the [MIT license](LICENSE). It is provided "as is", without warranty of any
+kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
+that results from using it.
+
 fastdia is written from scratch. Some methods follow published papers (DIA-NN, AlphaDIA, Percolator and others),
 and each one is cited in the code. AlphaDIA and AlphaPeptDeep (Apache-2.0) parts are credited in
 [NOTICE](NOTICE). No DIA-NN code is used.
