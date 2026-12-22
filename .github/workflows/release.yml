@@ -261,19 +261,29 @@ jobs:
           (cd "$(dirname "$pydir")" && tar -czf "$GITHUB_WORKSPACE/python-${{ matrix.arch }}.tar.gz" \
             -s "#^$(basename "$pydir")#python#" "$(basename "$pydir")")   # macOS tar: -s renames the folder
           packaging/add-gui.sh stage "$pydir"
-          bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}" \
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      # Built and tested here, on its own processor; macos-package only copies it.
+      - name: Add fastdia-raw (reads Thermo .raw files directly), and the interface route
+        run: |
+          packaging/build-rawreader.sh stage/share/fastdia/rawreader osx-${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+          EXPECT_RAW=1 bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}" \
             stage/share/fastdia/python/bin/python3 stage/share/fastdia/tools
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
           path: |
             stage/bin/fastdia
+            stage/share/fastdia/rawreader
             python-${{ matrix.arch }}.tar.gz
 
   # One universal binary (Apple silicon + Intel), a .tar.gz and an installer package.
+  # On an Intel runner: GitHub often has no Apple silicon runner free for hours, and nothing here needs one (the
+  # Apple silicon programs were tested in the macos job).
   macos-package:
     needs: [prepare, macos]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -281,13 +291,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: "{model,macos-*}"
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
       - name: Package (.tar.gz, .pkg)
         run: |
           for a in arm64 x86_64; do mkdir -p py-$a && tar -C py-$a -xzf macos-$a/python-$a.tar.gz; done
-          export ADD_RAW=1
+          export RAWREADER_ARM64=macos-arm64/stage/share/fastdia/rawreader
+          export RAWREADER_X86_64=macos-x86_64/stage/share/fastdia/rawreader
           packaging/macos/build-pkg.sh "${{ needs.prepare.outputs.version }}" macos-arm64/stage/bin/fastdia \
             macos-x86_64/stage/bin/fastdia model/$MODEL dist py-arm64/python py-x86_64/python
       - name: Install the .pkg, run the installed fastdia
