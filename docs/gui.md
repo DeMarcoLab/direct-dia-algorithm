@@ -1,7 +1,7 @@
 # Browser interface
 
 Use fastdia by clicking instead of typing commands. Every command and every option has a form; the page shows
-the exact command it runs, so you can also copy it into a terminal later.
+the exact command it runs (click "Show the command that will run" under the form; hidden by default), so you can also copy it into a terminal later.
 
 ```mermaid
 flowchart LR

@@ -878,6 +878,8 @@ h3.pgroup{margin:22px 0 8px;font-size:16px}
 table.data{border-collapse:collapse;font-size:12.5px;margin:6px 0}table.data td,table.data th{border-bottom:1px solid #eef0f3;padding:3px 10px 3px 0;text-align:left;white-space:nowrap}
 #tip{position:fixed;display:none;pointer-events:none;background:#fff;border:1px solid #d0d6de;border-radius:6px;padding:6px 9px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:20}
 .cmd{white-space:pre-wrap}
+.linkbtn{background:none;border:none;box-shadow:none;color:inherit;opacity:.75;text-decoration:underline;cursor:pointer;padding:4px 6px;font-size:13px}
+.linkbtn:hover{opacity:1}
 h2{margin:0 0 6px;font-size:26px;letter-spacing:-.02em;display:inline-block;background:linear-gradient(transparent 68%,rgba(245,196,49,.55) 68%,rgba(245,196,49,.55) 92%,transparent 92%)}.desc{color:var(--muted);margin:0 0 16px}
 .card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--acc);border-radius:14px;padding:16px 20px;margin-bottom:16px;box-shadow:0 1px 0 rgba(22,35,58,.04),0 6px 18px -12px rgba(22,35,58,.25)}
 .field{display:grid;grid-template-columns:200px 1fr;gap:4px 14px;padding:9px 0;border-top:1px dashed #ebe6da}
@@ -994,7 +996,12 @@ function show(sel) {
   const prev = el('div', {className: 'cmd', id: 'preview'});
   const run = el('button', {className: 'primary', textContent: '▶ Run', onclick: start});
   const reset = el('button', {textContent: 'Reset form', onclick: () => { store.set('v:' + key, null); show(sel); }});
-  m.append(el('div', {className: 'actions'}, run, reset), el('div', {className: 'small', textContent: 'Command that will run (you can copy it into a terminal):'}), prev);
+  // The command is hidden by default; the choice is remembered. Errors in the form are shown either way.
+  const cmdLabel = () => (store.get('showcmd') ? '▾ Hide the command' : '▸ Show the command that will run');
+  const tog = el('button', {className: 'linkbtn', id: 'cmdtoggle', textContent: cmdLabel(),
+                            title: 'The command line you can copy into a terminal',
+                            onclick: () => { store.set('showcmd', !store.get('showcmd')); tog.textContent = cmdLabel(); cmdVisibility(); }});
+  m.append(el('div', {className: 'actions'}, run, reset, tog), prev);
   window.reloadConfig = null;
   if (g && g.id === 'train') m.append(configEditor());
   m.append(el('div', {id: 'job'}));
@@ -1090,6 +1097,10 @@ function modPicker(f, v, set) {
 }
 
 let PT = null;
+function cmdVisibility() {
+  const p = $('#preview'); if (!p) return;
+  p.style.display = (store.get('showcmd') || p.classList.contains('err')) ? '' : 'none';
+}
 function preview() {
   clearTimeout(PT);
   PT = setTimeout(async () => {
@@ -1097,6 +1108,7 @@ function preview() {
     try { const r = await api('/api/preview', {form: CUR.formId, values: CUR.values, sub: CUR.sub});
           p.className = 'cmd'; p.textContent = r.steps.map(st => st.map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(' ')).join('\n'); }
     catch (e) { p.className = 'cmd err'; p.textContent = e.message; }
+    cmdVisibility();
   }, 150);
 }
 
