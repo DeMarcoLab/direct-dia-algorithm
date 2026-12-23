@@ -136,8 +136,8 @@ Look at these tables in the `workdir`. `network` in them is the set network:
 - **`compare.tsv`**: each network against the simpler one it is built on, for every run and seed. `gain_percent` counts only if
   `real_error_percent` is below 1. A gain of 1-2 % can be chance: trust it only if all repeats show it.
   `found_percent_weakest_tenth` is the share found of the weakest tenth of the labels, where fastdia loses most.
-- **`model\pretrain_..._check.tsv`**: did the pretraining learn anything? `signal_explained_percent` should be well above 0 for reported
-  peaks. `invented_percent` for wrong peaks should be low; if not, it makes noise look like a peak.
+- **`model\pretrain_..._check.tsv`**: did the pretraining learn anything? `signal_explained_percent` should be above 0 (the
+  simulated runs give 2-10 % for reported peaks after a short training). `invented_percent` for wrong peaks should be low; if not, it makes noise look like a peak.
 - **`rules.tsv`**: what is still found when one rule is broken on purpose.
 
 The files `model\..._history.tsv` have the loss of every epoch. If the validation loss rises while the training loss falls, it needs more runs.
