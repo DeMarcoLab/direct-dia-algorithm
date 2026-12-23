@@ -29,7 +29,11 @@ if [ -n "${EXPECT_RAW:-}" ]; then
   bash "$(dirname "$0")/fetch-test-raw.sh" "$tmp/small.RAW"
   (cd "$tmp" && $cmd search --lib t.fdlib --run small.RAW --out raw.tsv --threads 2 2>&1 | tee raw.log) || true
   grep -q "Read small: 48 spectra" "$tmp/raw.log" || { echo "the .raw file was not read" >&2; exit 1; }
-  echo "Thermo .raw file read directly"
+  (cd "$tmp" && $cmd convert --raw small.RAW)
+  tail -c 200 "$tmp/small.mzML" | grep -q "</indexedmzML>" || { echo "the .raw file was not converted" >&2; exit 1; }
+  (cd "$tmp" && $cmd search --lib t.fdlib --run small.mzML --out mzml.tsv --threads 2 2>&1 | tee mzml.log) || true
+  grep -q "Read small: 48 spectra" "$tmp/mzml.log" || { echo "the converted file was not read" >&2; exit 1; }
+  echo "Thermo .raw file read directly and converted"
 fi
 if [ -n "$py" ]; then
   case "$py" in /*) ;; *) py="$PWD/$py" ;; esac
@@ -42,15 +46,5 @@ if [ -n "$py" ]; then
           --run sim.mzML --predictor alphapeptdeep --generate --yes --fastdia "$exe" --threads 2 --out r.tsv)
   test -s "$tmp/r.tsv"
   echo "interface Python and Analyse-runs route passed: $py"
-  trfp=$("$py" -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import gui; print(gui.find_raw_converter())" "$tools")
-  case "$trfp" in *thermorawfileparser*) ;; *) trfp="" ;; esac   # only the bundled copy is checked here
-  if [ -n "$trfp" ]; then
-    command -v cygpath >/dev/null && trfp=$(cygpath -u "$trfp")
-    case "$trfp" in *.exe) [ "${OS:-}" = Windows_NT ] || trfp="mono $trfp" ;; esac
-    out=$($trfp --version 2>&1 || true)
-    echo "$out" | head -3
-    echo "$out" | grep -qiE "[0-9]+\.[0-9]+\.[0-9]+|ThermoRawFileParser" || { echo "ThermoRawFileParser does not start" >&2; exit 1; }
-    echo "bundled ThermoRawFileParser starts: $trfp"
-  fi
 fi
 echo "smoke test passed: $cmd"

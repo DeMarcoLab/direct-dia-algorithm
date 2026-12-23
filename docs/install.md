@@ -113,10 +113,8 @@ conda activate fastdia                   # in every new terminal
 python tools/check_env.py                # what is installed, what is missing
 ```
 
-Update it with `conda env update -n fastdia -f environment.yml --prune`. Two optional additions:
-
-- `conda env update -n fastdia -f environment-raw.yml`: ThermoRawFileParser (Linux and Intel macOS).
-- `conda env create -f environment-alphapeptdeep.yml`: the original AlphaPeptDeep in PyTorch, for GPU prediction.
+Update it with `conda env update -n fastdia -f environment.yml --prune`. Optional: `conda env create -f environment-alphapeptdeep.yml` installs
+the original AlphaPeptDeep in PyTorch, for GPU prediction.
 
 ### Thermo .raw reader
 

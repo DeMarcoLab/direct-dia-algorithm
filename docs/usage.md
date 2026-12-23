@@ -13,13 +13,13 @@
 | `fastdia digest` | write the precursors of a FASTA as a table |
 | `fastdia mods` | list the modifications (`--all`: all of UniMod) |
 | `fastdia bench`, `fastdia simulate` | [synthetic data](#8-try-it-without-data) |
+| `fastdia convert` | [Thermo `.raw` to mzML](#3-prepare-the-input), for other programs |
 | `fastdia version` | version, and whether `.raw` files can be read |
 
 | Helper script | Purpose |
 |---|---|
 | `tools/fastdia_run.py` | find or make the library, then search |
 | `tools/diann_library.py` | find, make or import a library only |
-| `tools/convert_raw.py` | convert `.raw` to mzML |
 | `tools/compare_with_diann.py` | [compare with DIA-NN](#6-compare-with-dia-nn) |
 | `tools/entrapment.py` | [check the error rate](#7-check-the-fdr-with-entrapment) |
 | `tools/diann_scout.py` | [scout-then-expand search with DIA-NN](#9-scout-then-expand-with-dia-nn) |
@@ -42,15 +42,18 @@
 | mzML | centroided, uncompressed or zlib; MS-Numpress is not supported |
 | Bruker `.d`, Sciex `.wiff` | not supported |
 
-**Convert `.raw` to mzML**, for other programs or without `fastdia-raw`:
+**Convert `.raw` to mzML**, for other programs:
 
 ```bash
-python tools/convert_raw.py --raw raw_folder/ --out-dir mzml/ --at-once 4
+fastdia convert --raw raw_folder/ --out-dir mzml/      # a folder, or files: --raw a.raw --raw b.raw
 ```
 
-It uses [ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser), skips files that are already converted and
-needs up to 1.3 GB of memory per file. If you run ThermoRawFileParser yourself, use `-f=2` (indexed mzML): DIA-NN silently
-skips mzML files without an index. `tools/mzml_index.py plain.mzML indexed.mzML` adds one. With msconvert:
+This writes indexed, centroided mzML with 64-bit values, next to the `.raw` files if there is no `--out-dir`. Files that
+are already converted are skipped (`--overwrite` converts them again). Only MS1 and MS2 spectra are written. It needs
+`fastdia-raw`, like reading `.raw` directly.
+
+mzML from other converters works too. DIA-NN silently skips mzML files without an index;
+`tools/mzml_index.py plain.mzML indexed.mzML` adds one. With msconvert:
 
 ```bash
 msconvert run1.raw --mzML --zlib --filter "peakPicking vendor msLevel=1-" -o mzml/

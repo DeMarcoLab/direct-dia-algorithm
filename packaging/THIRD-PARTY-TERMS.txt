@@ -9,8 +9,7 @@ on this page.
    or loss that results from using it.
 
 2. The packages also contain Thermo Fisher Scientific's RawFileReader, which reads Thermo .raw files. It is NOT
-   open source and not covered by the MIT license. It is inside two programs in share/fastdia: fastdia-raw (reads
-   .raw files directly) and ThermoRawFileParser (converts them to mzML).
+   open source and not covered by the MIT license. It is inside one program in share/fastdia: fastdia-raw.
 
    RawFileReader. Copyright © 2016-2026 by Thermo Fisher Scientific, Inc. All rights reserved.
    RawFileReader reading tool. Copyright © 2016 by Thermo Fisher Scientific, Inc. All rights reserved.

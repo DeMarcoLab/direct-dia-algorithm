@@ -25,9 +25,8 @@ cp "$here/third_party/alphapeptdeep/LICENSE" "$stage/share/doc/fastdia/LICENSE-a
 "$here/packaging/add-gui.sh" "$stage" "$py_arm" arm64
 "$here/packaging/add-gui.sh" "$stage" "$py_x86" x86_64
 # RAWREADER_ARM64, RAWREADER_X86_64: fastdia-raw folders made by packaging/build-rawreader.sh. With them, the package
-# gets the Thermo .raw helpers (fastdia-raw and ThermoRawFileParser).
+# can read Thermo .raw files.
 if [ -n "${RAWREADER_ARM64:-}" ]; then
-  "$here/packaging/add-trfp.sh" "$stage" macos
   cp -R "$RAWREADER_ARM64" "$stage/share/fastdia/rawreader-arm64"
   cp -R "$RAWREADER_X86_64" "$stage/share/fastdia/rawreader-x86_64"
   chmod 755 "$stage"/share/fastdia/rawreader-*/fastdia-raw   # workflow artifacts lose the permission

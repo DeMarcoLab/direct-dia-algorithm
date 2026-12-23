@@ -96,12 +96,10 @@ jobs:
           uv python install 3.12
           py=$(uv python find --managed-python 3.12); pydir=$(dirname "$(dirname "$(readlink -f "$py")")")
           packaging/add-gui.sh stage "$pydir"
-      - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
-        run: packaging/add-trfp.sh stage linux
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Add fastdia-raw (reads Thermo .raw files directly)
+      - name: Add fastdia-raw (reads Thermo .raw files)
         run: packaging/build-rawreader.sh stage/share/fastdia/rawreader linux-x64
       - name: Check the binary is self-contained, finds its bundled model, and the interface route works
         run: |
@@ -164,12 +162,10 @@ jobs:
           "PYDIR=$(Split-Path (Resolve-Path $py))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Add the browser interface
         run: packaging/add-gui.sh stage "$(cygpath -u "$PYDIR")"
-      - name: Add ThermoRawFileParser (Thermo .raw -> mzML)
-        run: packaging/add-trfp.sh stage windows
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Add fastdia-raw (reads Thermo .raw files directly)
+      - name: Add fastdia-raw (reads Thermo .raw files)
         shell: bash
         run: packaging/build-rawreader.sh stage/share/fastdia/rawreader win-x64
       - name: Check the .exe needs only Windows' own DLLs, finds its bundled model, and the interface route works
@@ -264,7 +260,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       # Built and tested here, on its own processor; macos-package only copies it.
-      - name: Add fastdia-raw (reads Thermo .raw files directly), and the interface route
+      - name: Add fastdia-raw (reads Thermo .raw files), and the interface route
         run: |
           packaging/build-rawreader.sh stage/share/fastdia/rawreader osx-${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
           EXPECT_RAW=1 bash packaging/smoke-test.sh stage/bin/fastdia "${{ needs.prepare.outputs.version }}" \

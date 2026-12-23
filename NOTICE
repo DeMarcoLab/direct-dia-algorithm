@@ -46,8 +46,6 @@ Methods reimplemented:
   The release packages (docs/install.md) include a trimmed copy of it to run the browser interface
   (tools/gui.py); its license is kept in share/fastdia/python*/ (lib/python3.12/LICENSE.txt, or LICENSE.txt on
   Windows). It is not part of the source code or the fastdia binary.
-  rawreader/Program.cs chooses peaks and isolation windows the way its mzML writer does (Writer/SpectrumWriter.cs,
-  Writer/MzMlSpectrumWriter.cs).
 - RawFileReader 8.0.42 (https://github.com/thermofisherlsms/RawFileReader), under Thermo's own license, not open source:
   RawFileReader. Copyright © 2016-2026 by Thermo Fisher Scientific, Inc. All rights reserved.
   The release packages include it inside fastdia-raw (rawreader/), the helper program that reads Thermo .raw files
@@ -55,7 +53,6 @@ Methods reimplemented:
   packaging/THIRD-PARTY-TERMS.txt. It is not part of the source code or the fastdia binary.
 - OpenMcdf (https://github.com/ironfede/openmcdf, MPL-2.0), CommandLineParser
   (https://github.com/commandlineparser/commandline, MIT) and the .NET runtime (MIT), unmodified inside fastdia-raw.
-- ThermoRawFileParser (compomics/ThermoRawFileParser, Hulstaert et al., J. Proteome Res. 2020), Apache License 2.0,
-  which includes Thermo Fisher Scientific's RawFileReader under the RawFileReader license. The release packages
-  (docs/install.md) include an unmodified copy (1.4.5 on Windows, 2.0.0-dev on macOS and Linux) in share/fastdia/thermorawfileparser*/, with its license files, so the
-  browser interface can convert Thermo .raw files to mzML. It is not part of the source code or the fastdia binary.
+- ThermoRawFileParser (compomics/ThermoRawFileParser, Hulstaert et al., J. Proteome Res. 2020), Apache License 2.0:
+  the choice of peaks, isolation windows and scan details (rawreader/Program.cs) and the names of instruments,
+  analyzers and activation types in mzML files (src/convert.cpp) follow it. It is not included.
