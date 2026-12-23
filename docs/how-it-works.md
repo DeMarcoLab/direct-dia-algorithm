@@ -14,7 +14,7 @@ flowchart TD
     F[Protein list - FASTA] --> D[1 - Cut proteins into peptides]
     D --> P[2 - Predict each peptide:<br/>fragments, retention time]
     P --> L[(Predicted library<br/>made once, reused)]
-    M[Run file - mzML] --> C
+    M[Run file<br/>Thermo .raw or mzML] --> C
     L --> C[3 - Calibrate:<br/>line up masses and times<br/>with a few sure hits]
     C --> X[4 - Find peaks:<br/>where do the fragments<br/>rise and fall together?]
     X --> S[5 - Score each peak<br/>with a small neural network]

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(fastdia VERSION 0.0.8 LANGUAGES C CXX)
+project(fastdia VERSION 0.0.9 LANGUAGES C CXX)
 
 # Portable by default: C++17, no required third-party libraries, OpenMP if the
 # compiler has it (falls back to single-threaded), no -march=native unless asked.
@@ -52,6 +52,7 @@ add_library(fastdia_core STATIC
   src/qc.cpp
   src/platform.cpp
   src/progress.cpp
+  src/thermo_raw.cpp
   src/mods.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
@@ -139,11 +140,15 @@ endif()
 if(FASTDIA_TESTS)
   enable_testing()
   add_executable(fastdia_tests tests/test_main.cpp tests/test_library.cpp tests/test_kernels.cpp
-                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_scout.cpp tests/test_library_io.cpp
+                               tests/test_pipeline.cpp tests/test_mzml.cpp tests/test_thermo_raw.cpp tests/test_scout.cpp tests/test_library_io.cpp
                                tests/test_protein_fdr.cpp
                                tests/test_ms1_mlp.cpp tests/test_qc.cpp tests/test_apd.cpp
                                tests/test_progress.cpp)
   target_link_libraries(fastdia_tests PRIVATE fastdia_core)
+  # Stands in for fastdia-raw, the .NET helper for Thermo .raw files (rawreader/), which this build does not need.
+  add_executable(fake_raw_reader tests/fake_raw_reader.cpp)
+  add_dependencies(fastdia_tests fake_raw_reader)
+  target_compile_definitions(fastdia_tests PRIVATE FAKE_RAW_READER="$<TARGET_FILE:fake_raw_reader>")
   if(NOT MSVC)
     target_compile_options(fastdia_tests PRIVATE -Wall -Wextra -Wno-unknown-pragmas $<$<BOOL:${FASTDIA_WERROR}>:-Werror>)
   endif()
@@ -159,6 +164,6 @@ install(TARGETS fastdia RUNTIME DESTINATION bin)
 if(FASTDIA_MODEL_FILE)
   install(FILES "${FASTDIA_MODEL_FILE}" DESTINATION share/fastdia/models RENAME alphapeptdeep-v3.fdmodel)
 endif()
-install(FILES LICENSE NOTICE README.md DESTINATION share/doc/fastdia)
+install(FILES LICENSE NOTICE README.md packaging/THIRD-PARTY-TERMS.txt DESTINATION share/doc/fastdia)
 install(FILES third_party/alphapeptdeep/LICENSE DESTINATION share/doc/fastdia RENAME LICENSE-alphapeptdeep)
 install(FILES third_party/alphabase/LICENSE DESTINATION share/doc/fastdia RENAME LICENSE-alphabase)

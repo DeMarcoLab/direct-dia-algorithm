@@ -10,3 +10,6 @@
 !third_party
 !tools/apd_weights.py
 !tools/_deps.py
+!rawreader
+!packaging/build-rawreader.sh
+!packaging/THIRD-PARTY-TERMS.txt

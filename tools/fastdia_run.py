@@ -28,7 +28,7 @@ import diann_library as dl  # noqa: E402
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fasta", help="protein FASTA file, or a UniProt proteome ID or name (UP000005640, human, mouse, yeast, ...), downloaded once (not needed with --library pointing to a ready .fdlib or its label)")
-    ap.add_argument("--run", action="append", default=[], help="mzML run (repeat for several)")
+    ap.add_argument("--run", action="append", default=[], help="a run, .mzML or Thermo .raw (repeat for several)")
     ap.add_argument("--list", action="store_true", help="list the saved libraries and exit")
     ap.add_argument("--fastdia", default="build/fastdia")
     ap.add_argument("--out", default="report.tsv")

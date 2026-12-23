@@ -39,7 +39,7 @@ ctest --test-dir build -C Release --output-on-failure
 | 2 Predict RT / MS2 | `src/apd.cpp`, `src/library_io.cpp`, `tools/diann_library.py`, `tools/apd_weights.py`, `tools/alphapeptdeep_library.py` | **From a pre-trained predictor, chosen with `--predictor`**: DIA-NN's (default; `.predicted.speclib` → `.parquet` → `.tsv` → `.fdlib`) or AlphaPeptDeep's, **run inside fastdia** (`fastdia predict-lib`: C++ inference of the released MS2 transformer and RT CNN-LSTM, AVX-512/AVX2/portable matrix kernels, equal to peptdeep to ~1e-5; weights converted once by `tools/apd_weights.py`) or through peptdeep (`--apd-backend python`: `fastdia digest` → AlphaPeptDeep in env `fastdia-apd` → `.tsv` → `.fdlib`), found/generated once per FASTA + settings in `~/.fastdia/libraries`. The `.fdlib` (format 2) stores steps 1-4 done plus provenance (source, predictor, decoys, settings, label); `search --lib X.fdlib` skips steps 1-4, `--save-lib` writes one, `lib-info` shows it. `HeuristicPredictor` remains as a stand-in for tests. |
 | 3 Decoys | `src/library.cpp` `add_decoys` | DIA-NN's published residue-mutation scheme; target/decoy rows are paired. |
 | 4 Flatten | `src/library.cpp` `flatten`, `subset` | Top-k fragments, normalised; precursors sorted by m/z. `subset` is the hook for calibration and scout/expand. |
-| 5 Raw data | `src/mzml.cpp`, `src/run.cpp`, `src/run_index.cpp` | mzML reader (zlib via vendored miniz; spectra decoded in parallel), isolation-scheme detection, cycle assignment, **log-m/z bucketed, cycle-sorted index** built in parallel per window. |
+| 5 Raw data | `src/mzml.cpp`, `src/thermo_raw.cpp`, `src/run.cpp`, `src/run_index.cpp` | mzML reader (zlib via vendored miniz; spectra decoded in parallel), Thermo `.raw` through the separate `fastdia-raw` program (`rawreader/`, .NET, streams spectra over a pipe), isolation-scheme detection, cycle assignment, **log-m/z bucketed, cycle-sorted index** built in parallel per window. |
 | 6 Calibration | `src/pipeline.cpp` `calibrate` | Random target subset (+ decoys), doubling until enough 1 % IDs; piecewise-linear RT fit; MS2 ppm offset and tolerance from residual quantiles; iterates to convergence. |
 | 7 Selection | `src/selection.cpp` | **Fresh kernel**: per precursor, fragment XICs from the index, Gaussian smoothing, log-weighted co-elution score scaled by the fraction of fragments present, top-C separated apexes. OpenMP over precursors. |
 | 8 Scoring | `src/scoring.cpp` | **Fresh kernel**: 12 features (co-elution, spectral angle, mass error, RT error, matched fraction, hyperscore, ...). |
@@ -97,7 +97,7 @@ above the nominal 1 %; MS1 features are the planned fix.
 
 ## Next steps, in order
 
-1. ~~Read real data~~ (mzML done; Thermo `.raw` via ThermoRawFileParser/msconvert, see usage.md). Test on a
+1. ~~Read real data~~ (mzML done; Thermo `.raw` directly through `fastdia-raw`, see usage.md). Test on a
    small public DIA dataset and compare with DIA-NN using `tools/compare_with_diann.py`.
 2. ~~Real predicted library~~: imported from DIA-NN (Alex, 2026-12-14: generate with DIA-NN once, then import).
    Later option: AlphaPeptDeep models inside fastdia via ONNX Runtime, so DIA-NN is not needed at all.

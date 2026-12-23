@@ -10,6 +10,9 @@
 #ifndef StageDir
   #define StageDir "..\..\stage"
 #endif
+#ifndef LicensePage
+  #define LicensePage "..\THIRD-PARTY-TERMS.txt"
+#endif
 #ifndef OutDir
   #define OutDir "..\..\dist"
 #endif
@@ -28,7 +31,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
-LicenseFile={#StageDir}\share\doc\fastdia\LICENSE
+; Must be accepted to install: Thermo's license for RawFileReader asks for that (packaging/THIRD-PARTY-TERMS.txt).
+LicenseFile={#LicensePage}
 OutputDir={#OutDir}
 OutputBaseFilename=fastdia-{#AppVersion}-windows-x64-setup
 Compression=lzma2

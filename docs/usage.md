@@ -133,9 +133,39 @@ The build log says `fastdia: OpenMP enabled` when multithreading is on.
 
 ## 3. Prepare the input
 
-fastdia reads **centroided mzML**. It does not read Thermo `.raw` directly yet.
+fastdia reads **Thermo `.raw`** files directly, and **centroided mzML**.
+
+### Thermo .raw, read directly
+
+```bash
+fastdia search --lib human.fdlib --run run1.raw --run run2.raw --out report.tsv
+```
+
+Only Thermo's own .NET library (RawFileReader) can read `.raw` files, so a small separate program, `fastdia-raw`,
+reads the file and passes the spectra straight to fastdia, with no mzML file in between. It uses the same peaks and
+isolation windows as ThermoRawFileParser's mzML: on a public 800 MB DIA file, all 96,288 spectra were identical.
+On that file, with 4 cores, reading the `.raw` took 5 s; converting it took 111 s.
+
+- The [release packages](install.md) and the container image include `fastdia-raw`; nothing else to install.
+  `fastdia version` shows whether it was found. Thermo's license applies to it
+  ([packaging/THIRD-PARTY-TERMS.txt](../packaging/THIRD-PARTY-TERMS.txt)).
+- In a source checkout, build it once with the [.NET 8 SDK](https://dotnet.microsoft.com/download) or newer:
+  `packaging/build-rawreader.sh build/rawreader linux-x64` (or `osx-arm64`, `osx-x64`, `win-x64`; on Windows run it
+  in Git Bash, and use the folder that holds `fastdia.exe`).
+- `FASTDIA_RAW_READER=/path/to/fastdia-raw` points fastdia to a copy somewhere else.
 
 ### Thermo .raw → mzML
+
+Only needed for other programs, to keep an open copy of the data, or without `fastdia-raw`.
+**Many files at once**: `tools/convert_raw.py` runs ThermoRawFileParser (Option A) on several files at the same time,
+skips the ones already converted and never leaves a half-written mzML behind:
+
+```bash
+python tools/convert_raw.py --raw raw_folder/ --out-dir mzml/ --at-once 4
+```
+
+Each conversion keeps one processor core busy and used up to 1.3 GB of memory in our test (three 800 MB files at once
+took as long as one).
 
 **Option A: ThermoRawFileParser** (Linux, macOS, Windows; [releases](https://github.com/compomics/ThermoRawFileParser/releases)
 or `conda env update -n fastdia -f environment-raw.yml` on Linux and Intel macOS, see section 1). Its defaults (vendor peak picking, zlib compression) are what
@@ -652,4 +682,4 @@ build/fastdia`, run in CI) the frozen model gives the same IDs as the per-run cl
   a real DIA-NN binary: the first real run should check the import log (columns used, precursors skipped).
 - No MBR and no cross-run normalisation yet. Protein inference is the simple shared-protein grouping of the picked
   protein FDR (docs/usage.md, report columns).
-- Input: centroided mzML only (no Thermo .raw, Bruker .d, Sciex .wiff); the whole mzML is read into memory.
+- Input: Thermo .raw and centroided mzML only (no Bruker .d, Sciex .wiff); the whole run is read into memory.

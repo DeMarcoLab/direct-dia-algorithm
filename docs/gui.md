@@ -35,9 +35,11 @@ If the browser does not open, copy the link the terminal prints (it starts with 
 | **HeLa QC check** | Check the instrument in seconds, with a clear "looks normal" or "check" verdict |
 | **Make a library** | Predict the library for a FASTA once, with DIA-NN or AlphaPeptDeep |
 | **Train the QC model** | Make the QC model from many runs: proteome and entrapment proteome from a file or UniProt, library, training; with an editor for the config file |
+| **Convert .raw to mzML** | Make mzML files from Thermo `.raw` files, several at once (fastdia itself does not need them) |
 | **Check the error rate** | Entrapment test |
 | **Compare with DIA-NN** | Run both and compare |
 | **Plots and statistics** | Plots for any report, DIA-NN comparison, QC report or folder of QC reports |
+| **About and licenses** | Version, how `.raw` files are read, third-party terms |
 | **All commands** | Every fastdia command and helper script, with all their options |
 
 While a job runs, a bar above the messages shows what fastdia is doing, how far it is and about how long is left:
@@ -67,10 +69,18 @@ In any **Runs** box you can mix, one per line:
 - folders: `D:/data/2026-12-20` takes every `.mzML` and `.raw` file in it (**Add folder…**)
 - wildcards: `D:/data/*_250pg_*.mzML`
 
-`.raw` files are converted to mzML first, next to the `.raw` file, with
-[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser) (install once:
-`conda install -c bioconda thermorawfileparser`). A `.raw` file that already has its `.mzML` is not converted
-again.
+**Thermo .raw files** sets what happens with `.raw` files:
+
+- **read directly** (the default for searches and the QC check): no mzML file is made. Needs the `fastdia-raw` helper,
+  which the installed packages include; without it the files are converted.
+- **convert to mzML first**: the `.mzML` is saved next to the `.raw` file and reused. **Files at once** sets how many are
+  converted at the same time. **Compare with DIA-NN** starts with this, so both programs read the same file, and the
+  QC training always uses it.
+
+A folder or wildcard that holds both `x.raw` and `x.mzML` uses the `.mzML`. To only convert, use
+**Convert .raw to mzML** in the left menu. Conversion uses
+[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser), also in the packages (source checkout:
+`conda install -c bioconda thermorawfileparser`).
 
 ## Plots and statistics
 
