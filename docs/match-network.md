@@ -17,7 +17,7 @@ flowchart LR
 | Runs | Centroided mzML. Convert Thermo files with `ThermoRawFileParser -d=raw_folder -o=mzml_folder -f=2` |
 | Labels, for training | The DIA-NN `report.parquet` and/or the Spectronaut report of the same runs. Spectronaut needs the columns `R.FileName`, `EG.PrecursorId`, `EG.Qvalue` and **`EG.ApexRT`** |
 | Library | One `.fdlib` per species, with Arabidopsis added so the real error can be measured (step 2) |
-| Disk | About 0.2 GB per training run, plus 20 GB |
+| Disk | About 0.2 GB per training run (0.3 GB with pretraining), plus 20 GB |
 
 Test samples do not need labels. Without them you still get the number of precursors and the real error.
 
@@ -99,45 +99,63 @@ Use a new `workdir` and all the samples. Train on the human ones and only test o
 With `test_runs` empty, 10 % of the runs of each training sample (at most 5) are also held out. A training sample needs labels;
 leave it out if it has none yet.
 
-## Two networks, side by side
+## The networks you can compare
 
-| `networks` | What it knows |
+| `networks` | What it is |
 |---|---|
-| `set` | each fragment's signal and prediction |
+| `set` | sees each fragment's signal and prediction |
 | `graph` | the same, plus which fragments are neighbours in the peptide, which are b/y pairs, and which rise and fall together |
+| `set+pretrain`, `graph+pretrain` | first learns without labels: one fragment, or MS1, is hidden and predicted from the rest (Noise2Void idea) |
+| `set+pretrain+errors`, `graph+pretrain+errors` | also sees how wrong those predictions are. Up to 13 extra passes per peak, so much slower |
 
-Both are trained by default, one after the other, on the same examples, and tested on the same held-out runs. To train one
-only, write `"networks": ["set"]` or `"networks": ["graph"]`.
+`set` and `graph` are trained by default. All of them learn from the same labels and are tested on the same held-out runs.
 
-A `workdir` from before the graph network can be used again: a trained `model\match.pt` is kept, but every run is cut out
-once more, because the old files do not say which ion each fragment is.
+**To try the pretraining**, add this to the config of step 3 or 4, then run `all` again:
+
+```json
+  "networks": ["set", "graph", "set+pretrain", "graph+pretrain"],
+```
+
+Leave the two `+errors` networks for later, if the pretraining helps. **To see how much is chance**, set `"repeats": 3` in `train`: every
+network is then trained three times, with other random numbers and the same held-out runs. That takes three times as long:
+
+```json
+  "train": {"repeats": 3}
+```
+
+You can use the same `workdir`. Trained networks are kept. The runs are cut out again when a network needs something the old files lack: the
+ion numbers (`graph`), or targets that nobody reported (`pretrain`).
 
 ## Reading the result
 
-Look at three tables in the `workdir`. `network` in them is the set network:
+Look at these tables in the `workdir`. `network` in them is the set network:
 
 - **`test_summary.tsv`**. `real_error_percent` must be below 1; if not, ignore the other numbers. Then compare `precursors` with
   the `fastdia` line of the same run, and `found_percent_shared` with `found_percent_only_in_this_species`: about equal means it
   learned to match, not to remember.
-- **`compare.tsv`**: the graph network against the set network, run by run. `graph_gain_percent` counts only if
-  `real_error_percent_graph` is below 1. Two trainings of the same network also differ a little, so do not trust a gain of 1-2 %
-  before repeating it: keep a copy of the tables, rename the folder `model`, set `train.seed` to 2, and run `train` and `test` again.
-  The held-out runs stay the same.
+- **`compare.tsv`**: each network against the simpler one it is built on, for every run and seed. `gain_percent` counts only if
+  `real_error_percent` is below 1. A gain of 1-2 % can be chance: trust it only if all repeats show it.
+  `found_percent_weakest_tenth` is the share found of the weakest tenth of the labels, where fastdia loses most.
+- **`model\pretrain_..._check.tsv`**: did the pretraining learn anything? `signal_explained_percent` should be well above 0 for reported
+  peaks. `invented_percent` for wrong peaks should be low; if not, it makes noise look like a peak.
 - **`rules.tsv`**: what is still found when one rule is broken on purpose.
 
-`model\history.tsv` and `model\history_graph.tsv` have the loss of every epoch. If the validation loss rises while the training loss falls, it needs more runs.
+The files `model\..._history.tsv` have the loss of every epoch. If the validation loss rises while the training loss falls, it needs more runs.
 
 ## Settings you may want to change
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `networks` | `["set", "graph"]` | which networks to train and test |
+| `unlabelled` | 40,000 | unreported targets per run, only for the pretraining |
+| `train.repeats` | 1 | trainings of each network, with seeds `train.seed`, `train.seed` + 1, ... |
+| `train.pretrain_rows` | 30,000,000 | how long the pretraining runs |
 | `label_mode` | `consensus` | `consensus`: only what all tools report. `any`: what at least one reports |
 | `threads`, `jobs` | 16, 2 | runs extracted at once and threads for each; their product should not exceed the number of cores |
 | `train.rows_total` | 60,000,000 | how long it trains |
 | `train.batch` | 2048 | lower it if the GPU runs out of memory |
 | `train.shard_gb` | 4 | training data read at a time; up to about 4 times this much RAM is used |
-| `train.start_from` | empty | a trained `match.pt` or `graph.pt` to go on from, for example to fine-tune on one sample (use a new `workdir` with only that kind in `networks`, and a lower `train.lr`, such as 0.0001) |
+| `train.start_from` | empty | a trained network (`model\match.pt`, ...) to go on from, for example to fine-tune on one sample (use a new `workdir` with only that network in `networks`, and a lower `train.lr`, such as 0.0001) |
 
 To search one new run with a trained model:
 

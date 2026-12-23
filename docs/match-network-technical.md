@@ -4,7 +4,7 @@ This page describes the code on `branch-optim` exactly. To run it, see [match-ne
 
 Two networks share everything except the comparison step: the **set network** (section 4) and the **graph network**
 (section 4b), which also knows how the fragments are related in the peptide. Both are trained on the same examples and
-tested on the same runs, so that the graph has to earn its place.
+tested on the same runs, so that the graph has to earn its place. Either can also learn without labels first (section 5b).
 
 **Status (23 December 2026):** the code has been run on simulated spectra only. There is no result on real runs yet,
 so nothing here says how many peptides it will find.
@@ -44,6 +44,7 @@ flowchart TD
 |---|---|
 | 1, 2, 4 | `src/match_io.cpp`, program `fastdia-match` (`app/match_main.cpp`) |
 | 3, the network and the changes made to its input | `tools/match/match_net.py` (PyTorch) |
+| the hidden-channel prediction | `tools/match/match_denoise.py` |
 | reading the files, choosing examples, splitting peptides | `tools/match/match_data.py` |
 | training, testing, the rule check | `tools/match/match.py` |
 
@@ -193,6 +194,44 @@ the peaks, each fragment dropped with a chance of 15 %.
 clipped at 1. It trains until it has seen 60 million examples or for 30 epochs, whichever is less. After each epoch it is
 checked on 5 % of the peptides that were set aside, and the best epoch is kept.
 
+## 5b. Learning without labels first (optional)
+
+This follows Noise2Void (Krull et al., CVPR 2019): hide one part of the data and predict it from the rest. Noise cannot be
+predicted, so what is learned is what the parts have in common. There the parts are pixels. Here they are the 15 channels of a
+candidate peak. Not the points in time: a weak peak is only one or two cycles wide.
+
+```mermaid
+flowchart LR
+    A[15 channels] --> H[hide one fragment,<br/>or MS1] --> N[same network<br/>as section 4 or 4b] --> P[predicted trace<br/>of the hidden channel]
+    N -- its weights are the start --> M[normal training<br/>with labels, section 5]
+    P -- optional: how wrong was it? --> M
+```
+
+**What is hidden.** In 40 % of the peaks that have MS1: one isotope, or all three together, half of the time each. In the others: one
+fragment. The two groups count the same in the loss, or 12 fragments would drown out MS1.
+
+**No leak.** The signal of the hidden channel is removed before anything is computed. The summed trace of the other fragments, the
+observed shares, the strongest points and the correlations are made without it. A test changes the hidden values and checks that
+the prediction stays exactly the same. One trace of it is left: fastdia chose the apex with all fragments, the hidden one included.
+
+**What is predicted.** For each of the 21 cycles, whether there is signal (cross-entropy), and where there is, its log2 intensity
+relative to the strongest visible fragment point, divided by 4 (smooth L1).
+
+**Learned from.** All candidate peaks of the training runs, targets and decoys alike, without saying which is which. Besides the
+examples of section 5, 40,000 targets per run that no tool reported are added, half at random and half from the 80,000 that look
+best. They are never used with labels. Entrapment peptides are left out. The two halves of section 6 hold here too: each network
+has its own pretraining, without the peptides it will score. 30 million peaks, or 30 epochs if that is less.
+
+**`+pretrain`.** All weights except the score's own layers are taken over, and the training of section 5 follows unchanged.
+
+**`+pretrain+errors`.** The pretrained network is also kept as it is. For every peak, each fragment is hidden in turn, then the three
+isotopes together. Three values per channel go into the matching network: the loss of the signal / no signal guess, the
+intensity error, and the signed intensity error at the apex. They always come from the pretrained network that never saw the
+peptide. This takes up to 13 extra passes per peak, in training and in scoring.
+
+**Risk.** Something that has learned what peaks look like can see them in noise. `pretrain_..._check.tsv` counts how often it expects
+signal at empty points near the apex of wrong peaks, and the Arabidopsis error shows whether the final score suffers.
+
 ## 6. No peptide is judged by a network that has seen it
 
 The same peptides occur in every HeLa run, and the same decoys in every search. A network trained on them could remember them,
@@ -225,7 +264,9 @@ No classifier is trained on the run, and no evidence is passed from one peptide 
 - `found_percent_shared` against `found_percent_only_in_this_species`: peptides that also exist in the training species, and
   those that do not. **If the principle was learned, the two are about equal.**
 
-`compare.tsv` puts the two networks side by side for every test run: precursors, real error and share of the labels found.
+`compare.tsv` puts each network next to the simpler one it is built on, for every test run and seed: precursors, real error,
+share of the labels found, and share found of the weakest tenth of the labels (by the intensity in the DIA-NN report, or in
+the other tool's if there is none).
 
 `rules.tsv` changes one thing in the input of the trained network, for targets and decoys alike, and counts again:
 

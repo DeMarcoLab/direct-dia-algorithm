@@ -70,13 +70,14 @@ def is_validation(fold):
 
 
 class TrainingSet:
-    def __init__(self, prefixes, rt_tol, shard_gb=4.0, seed=1):
+    def __init__(self, prefixes, rt_tol, shard_gb=4.0, seed=1, unlabelled=False):
+        """`unlabelled`: every peak except entrapment, for learning without labels; y = -1 where there is no label."""
         self.seed, self.runs, self.n, self.positives = seed, [], 0, 0
         self.shard_rows = max(1, int(shard_gb * 1e9 / SIGNAL_BYTES))
         for p in prefixes:
             e = Extract(p)
             y = example_labels(e.rows, rt_tol)
-            keep = np.flatnonzero(y >= 0)
+            keep = np.flatnonzero(e.rows["entrapment"] == 0) if unlabelled else np.flatnonzero(y >= 0)
             self.runs.append((p, keep, y[keep].astype(np.float32), e.rows["fold"][keep], e.scalars()[keep]))
             self.n += len(keep)
             self.positives += int((y == 1).sum())

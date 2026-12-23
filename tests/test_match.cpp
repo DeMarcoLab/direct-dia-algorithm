@@ -103,9 +103,24 @@ TEST(match_extract_and_report) {
   match_extract(lib, run, SearchParams{}, p, prefix);
   std::unordered_map<int64_t, int> dec;
   ok = true;
-  for (const auto& r : read_all<MatchRow>(prefix + ".rows.bin")) {
+  const auto labelled_only = read_all<MatchRow>(prefix + ".rows.bin");
+  for (const auto& r : labelled_only) {
     if (r.decoy) dec[r.lib_row]++;
     else ok = ok && !std::isnan(r.label_rt);
+  }
+  {  // unreported targets for the pretraining come on top; the labelled examples and the decoys stay the same
+    p.unlabelled = 60;
+    match_extract(lib, run, SearchParams{}, p, prefix);
+    std::unordered_map<int64_t, int> extra;
+    size_t same = 0;
+    for (const auto& r : read_all<MatchRow>(prefix + ".rows.bin")) {
+      if (!r.decoy && std::isnan(r.label_rt)) { extra[r.lib_row]++; continue; }
+      ok = ok && same < labelled_only.size() && labelled_only[same].lib_row == r.lib_row && labelled_only[same].apex == r.apex;
+      ++same;
+    }
+    CHECK(same == labelled_only.size());
+    CHECK(!extra.empty() && extra.size() <= 60);
+    p.unlabelled = 0;
   }
   CHECK(ok);
   CHECK(!dec.empty() && dec.size() <= 90);

@@ -22,7 +22,7 @@ namespace {
 const char* kUsage = R"(fastdia-match - raw signal in, scores back out, for the matching network (tools/match/match.py runs it)
 
   fastdia-match extract --lib FILE.fdlib --run FILE.mzML --out PREFIX [--labels FILE.tsv]
-                        [--entrapment-fasta FILE] [--train 1 --decoys-random N --decoys-hard N --seed N]
+                        [--entrapment-fasta FILE] [--train 1 --decoys-random N --decoys-hard N --unlabelled N --seed N]
                         [--candidates N] [--min-matched N] [--threads N]
       writes PREFIX.x.bin (raw signal next to the prediction), PREFIX.rows.bin and PREFIX.json
   fastdia-match report  --lib FILE.fdlib --in PREFIX --scores FILE --run-name NAME --out REPORT.tsv [--fdr Q]
@@ -35,7 +35,7 @@ using Args = std::map<std::string, std::string>;
 
 Args parse(int argc, char** argv) {
   static const std::set<std::string> known = {"lib", "run", "out", "labels", "entrapment-fasta", "train", "decoys-random",
-                                              "decoys-hard", "seed", "candidates", "min-matched", "threads", "in",
+                                              "decoys-hard", "unlabelled", "seed", "candidates", "min-matched", "threads", "in",
                                               "scores", "run-name", "fdr"};
   Args a;
   for (int i = 2; i < argc; i += 2) {
@@ -66,6 +66,7 @@ int extract_cmd(const Args& a) {
   p.train = get(a, "train", "0") != "0";
   p.decoys_random = std::stoll(get(a, "decoys-random", std::to_string(p.decoys_random)));
   p.decoys_hard = std::stoll(get(a, "decoys-hard", std::to_string(p.decoys_hard)));
+  p.unlabelled = std::stoll(get(a, "unlabelled", "0"));
   p.seed = std::stoull(get(a, "seed", "1"));
   p.n_candidates = std::stoi(get(a, "candidates", std::to_string(p.n_candidates)));
   p.min_matched = std::stoi(get(a, "min-matched", std::to_string(p.min_matched)));

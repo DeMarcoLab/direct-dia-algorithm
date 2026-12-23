@@ -129,9 +129,9 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
     }
 
   QueryArrays qa = make_queries(lib, run, cal);
-  if (p.train)  // unlabelled targets may be real peptides nobody reported: they are never training examples
+  if (p.train)  // unlabelled targets may be real peptides nobody reported: they are never examples of right or wrong
     for (int64_t i = 0; i < n; ++i)
-      if (!lib.decoy[i] && (std::isnan(label_rt[i]) || ent[i])) qa.window[i] = -1;
+      if (!lib.decoy[i] && (ent[i] || (std::isnan(label_rt[i]) && p.unlabelled <= 0))) qa.window[i] = -1;
   const Queries q = qa.view(lib);
   SelectionParams sel = sp.selection;
   sel.n_candidates = p.n_candidates;
@@ -143,21 +143,29 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
 
   std::vector<uint8_t> use(n, 1);
   if (p.train) {
-    std::vector<std::pair<float, int64_t>> dec;  // (best selection score, row)
-    for (int64_t k = 0; k < nc; ++k)
-      if (c.rank[k] == 0 && lib.decoy[c.query[k]]) { dec.emplace_back(c.score[k], c.query[k]); use[c.query[k]] = 0; }
-    std::sort(dec.begin(), dec.end(), [](const auto& a, const auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
-    // hard decoys: drawn from the best 4 x decoys_hard, so that runs do not all contribute the same ones
-    auto draw = [&](int64_t from, int64_t to, int64_t want) {
-      std::vector<std::pair<uint64_t, int64_t>> h;
-      for (int64_t k = from; k < to; ++k)
-        h.emplace_back(match_hash(std::to_string(dec[k].second) + "/" + std::to_string(p.seed)), dec[k].second);
-      std::sort(h.begin(), h.end());
-      for (int64_t k = 0; k < std::min<int64_t>(want, h.size()); ++k) use[h[k].second] = 1;
+    // Hard ones are drawn from the best 4 x `hard`, so that runs do not all contribute the same ones.
+    auto sample = [&](bool decoys, int64_t hard, int64_t random) {
+      std::vector<std::pair<float, int64_t>> all;  // (best selection score, row)
+      for (int64_t k = 0; k < nc; ++k) {
+        const int64_t i = c.query[k];
+        if (c.rank[k] != 0 || (lib.decoy[i] != 0) != decoys || !std::isnan(label_rt[i])) continue;
+        all.emplace_back(c.score[k], i);
+        use[i] = 0;
+      }
+      std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+      auto draw = [&](int64_t to, int64_t want) {
+        std::vector<std::pair<uint64_t, int64_t>> h;
+        for (int64_t k = 0; k < to; ++k)
+          h.emplace_back(match_hash(std::to_string(all[k].second) + "/" + std::to_string(p.seed)), all[k].second);
+        std::sort(h.begin(), h.end());
+        for (int64_t k = 0; k < std::min<int64_t>(want, h.size()); ++k) use[h[k].second] = 1;
+      };
+      const int64_t m = static_cast<int64_t>(all.size());
+      draw(std::min(m, 4 * hard), hard);
+      draw(m, random);
     };
-    const int64_t nd = static_cast<int64_t>(dec.size()), top = std::min(nd, 4 * p.decoys_hard);
-    draw(0, top, p.decoys_hard);
-    draw(0, nd, p.decoys_random);
+    sample(true, p.decoys_hard, p.decoys_random);
+    if (p.unlabelled > 0) sample(false, p.unlabelled / 2, p.unlabelled - p.unlabelled / 2);
   }
 
   std::ofstream fx(prefix + ".x.bin", std::ios::binary), fr(prefix + ".rows.bin", std::ios::binary);
@@ -268,7 +276,7 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
   j.precision(8);
   j << "{\"format\": " << kMatchFormat << ", \"rows\": " << written << ", \"channels\": " << kMatchChan << ", \"cycles\": " << kMatchT
     << ", \"signal_bytes\": " << sizeof(MatchSignal) << ", \"row_bytes\": " << sizeof(MatchRow)
-    << ", \"train\": " << (p.train ? "true" : "false") << ", \"library_rows\": " << n << ", \"sample_targets\": " << searched
+    << ", \"train\": " << (p.train ? "true" : "false") << ", \"unlabelled\": " << (p.train ? p.unlabelled : 0) << ", \"library_rows\": " << n << ", \"sample_targets\": " << searched
     << ", \"entrapment_targets\": " << n_ent << ", \"decoys\": " << n_dec << ", \"labels_given\": " << labels.size()
     << ", \"labels_in_library\": " << n_label << ", \"calibration_ids\": " << cal.n_ids << ", \"rt_tol\": " << cal.rt_tol
     << ", \"ppm_tol\": " << cal.ppm_tol << ", \"ppm_offset\": " << cal.ppm_offset << ", \"ms1_ppm_tol\": " << cal.ms1_ppm_tol

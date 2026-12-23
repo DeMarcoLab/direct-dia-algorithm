@@ -7,13 +7,15 @@
 
 Steps (run again after a stop: finished runs are skipped):
   extract  training runs: raw signal of every reported precursor, and of a sample of decoys
-  train    for each kind in "networks" (set, graph), two networks, each on one half of the peptides
-           -> <workdir>/model/match.pt and graph.pt
+  train    for each entry of "networks", two networks, each on one half of the peptides -> <workdir>/model/
+           set, graph                     two ways to compare the fragments (match_net.py)
+           ... +pretrain                  first learns, without labels, to predict a hidden channel (match_denoise.py)
+           ... +pretrain+errors           and also sees how wrong those predictions are
   test     test runs: every precursor of the library, scored by the network that never saw its peptide; fastdia's own
            target-decoy q-values; compared with the label reports and with fastdia -> <workdir>/test_summary.tsv;
-           the graph network against the set network -> <workdir>/compare.tsv
+           the networks against each other -> <workdir>/compare.tsv
   rules    changes one thing in the input at a time and counts what is still found -> <workdir>/rules.tsv
-  score    one new run:  match.py score match.json --run FILE.mzML --library FILE.fdlib --out REPORT.tsv [--network graph]
+  score    one new run:  match.py score match.json --run FILE.mzML --library FILE.fdlib --out REPORT.tsv [--network NAME]
 """
 import argparse
 import concurrent.futures
@@ -57,10 +59,25 @@ EXAMPLE = {
     "jobs": 2,
     "decoys_random": 20000,
     "decoys_hard": 20000,
+    "unlabelled": 40000,
     "keep_signal": False,
     "train": {"device": "auto", "rows_total": 60000000, "max_epochs": 30, "batch": 2048, "lr": 0.001, "width": 128,
-              "layers": 3, "shuffled_share": 0.5, "shuffled_weight": 0.2, "shard_gb": 4, "seed": 1, "start_from": ""},
+              "layers": 3, "shuffled_share": 0.5, "shuffled_weight": 0.2, "shard_gb": 4, "seed": 1, "repeats": 1, "pretrain_rows": 30000000,
+              "start_from": ""},
 }
+
+
+NETWORK_NAMES = ["set", "graph", "set+pretrain", "graph+pretrain", "set+pretrain+errors", "graph+pretrain+errors"]
+
+
+def method(name):
+    """The name in the result tables."""
+    kind, *more = name.split("+")
+    return {"set": "network", "graph": "graph network"}[kind] + "".join({"pretrain": ", pretrained", "errors": " + errors"}[m] for m in more)
+
+
+def seeds(cfg):
+    return [cfg["train"]["seed"] + k for k in range(cfg["train"]["repeats"])]
 
 
 def log(msg):
@@ -84,10 +101,12 @@ def load_config(path):
         if os.name == "nt" and out[k] and not os.path.exists(out[k]) and os.path.exists(out[k] + ".exe"):
             out[k] += ".exe"
     out["train"]["start_from"] = full(out["train"]["start_from"])
-    if not out["networks"] or len(set(out["networks"])) != len(out["networks"]) or set(out["networks"]) - {"set", "graph"}:
-        sys.exit('error: networks must be ["set"], ["graph"] or ["set", "graph"]')
-    if out["train"]["start_from"] and len(out["networks"]) > 1:
-        sys.exit("error: train.start_from goes on from one kind of network; name only that kind in networks")
+    if not out["networks"] or len(set(out["networks"])) != len(out["networks"]) or set(out["networks"]) - set(NETWORK_NAMES):
+        sys.exit(f"error: networks must be a list of {', '.join(NETWORK_NAMES)}")
+    if int(out["train"]["repeats"]) < 1:
+        sys.exit("error: train.repeats must be at least 1")
+    if out["train"]["start_from"] and (len(out["networks"]) > 1 or out["train"]["repeats"] > 1):
+        sys.exit("error: train.start_from goes on from one network; name only that one in networks, with repeats 1")
     names = [s.get("name") for s in out["samples"]]
     if len(set(names)) != len(names) or not all(n and re.fullmatch(r"[\w.-]+", n) for n in names):
         sys.exit("error: every sample needs its own name (letters, digits, _ - .)")
@@ -169,10 +188,17 @@ def label_path(cfg, run):
     return os.path.join(folder(cfg, "labels"), run.id + ".tsv")
 
 
+def has_labels(cfg, run):
+    if not os.path.exists(label_path(cfg, run)):
+        return False
+    with open(label_path(cfg, run)) as f:
+        return "quantity" in f.readline()  # older label files have none
+
+
 def make_labels(cfg, runs):
-    """One small table per run (precursor_id, rt). With several tools, 'consensus' keeps what all of them report."""
+    """One small table per run (precursor_id, rt, quantity; DIA-NN's quantity if there is one). With several tools, 'consensus' keeps what all of them report."""
     for s in cfg["samples"]:
-        mine = [r for r in runs if r.sample is s and not os.path.exists(label_path(cfg, r))]
+        mine = [r for r in runs if r.sample is s and not has_labels(cfg, r)]
         files = expand(s["labels"])
         if s["labels"] and not files:
             sys.exit(f"error: sample {s['name']}: no label reports match {s['labels']}")
@@ -182,18 +208,20 @@ def make_labels(cfg, runs):
         for f in files:
             tool = report_tool(f)
             log(f"{s['name']}: reading {tool} report {f}")
-            t = read_report(f, cfg["label_q"])
+            t = read_report(f, cfg["label_q"], quantity=True)
             t = t[t["run"].isin([r.name for r in mine])]
             if len(t) and t["rt"].isna().all():
                 sys.exit(f"error: {f} has no retention times; in Spectronaut add EG.ApexRT to the report and export again")
             tools.setdefault(tool, []).append(t.dropna(subset=["rt"]))
         for r in mine:
-            per = []
-            for tool, parts in tools.items():
+            per, amount = [], None
+            for tool, parts in sorted(tools.items(), key=lambda x: "DIA-NN" not in x[0]):
                 t = pd.concat(parts, ignore_index=True)
-                t = t[t["run"] == r.name].drop_duplicates("precursor_id").set_index("precursor_id")["rt"]
+                t = t[t["run"] == r.name].drop_duplicates("precursor_id").set_index("precursor_id")
                 if len(t):
-                    per.append(t.rename(tool))
+                    per.append(t["rt"].rename(tool))
+                    if amount is None and t["quantity"].notna().any():
+                        amount = t["quantity"]
             if not per:
                 log(f"  warning: no labels for run {r.name}")
                 continue
@@ -201,6 +229,7 @@ def make_labels(cfg, runs):
             if len(per) > 1:  # the tools must mean the same peak
                 join = join[(join.max(axis=1) - join.min(axis=1)) <= cfg["rt_tolerance"]]
             out = join.median(axis=1).rename("rt").rename_axis("precursor_id").reset_index()
+            out["quantity"] = out["precursor_id"].map(amount) if amount is not None else np.nan
             out.to_csv(label_path(cfg, r), sep="\t", index=False)
 
 
@@ -215,18 +244,25 @@ def call(cmd, logfile):
     return r.stdout
 
 
-def is_extracted(cfg, prefix):
+def is_extracted(cfg, prefix, train=False):
     from match_data import ION_FORMAT
     if not os.path.exists(prefix + ".json"):
         return False
     with open(prefix + ".json") as f:
-        return "graph" not in cfg["networks"] or json.load(f)["format"] >= ION_FORMAT
+        info = json.load(f)
+    if any(n.startswith("graph") for n in cfg["networks"]) and info["format"] < ION_FORMAT:
+        return False
+    return not (train and pretrains(cfg)) or info.get("unlabelled", 0) == cfg["unlabelled"]
+
+
+def pretrains(cfg):
+    return any("pretrain" in n for n in cfg["networks"])
 
 
 def extract_run(cfg, run, prefix, train, seed=1):
-    if is_extracted(cfg, prefix):
+    if is_extracted(cfg, prefix, train):
         return False
-    if os.path.exists(prefix + ".json"):  # from before the graph network; written last, so remove it first
+    if os.path.exists(prefix + ".json"):  # lacks something a network needs; written last, so remove it first
         os.remove(prefix + ".json")
     cmd = [cfg["fastdia_match"], "extract", "--lib", run.sample["library"], "--run", run.path, "--out", prefix,
            "--threads", cfg["threads"]]
@@ -236,6 +272,8 @@ def extract_run(cfg, run, prefix, train, seed=1):
         cmd += ["--labels", label_path(cfg, run)]
     if train:
         cmd += ["--train", 1, "--decoys-random", cfg["decoys_random"], "--decoys-hard", cfg["decoys_hard"], "--seed", seed]
+        if pretrains(cfg):
+            cmd += ["--unlabelled", cfg["unlabelled"]]
     call(cmd, os.path.join(folder(cfg, "logs"), f"extract.{run.id}.log"))
     return True
 
@@ -280,27 +318,45 @@ def pick_device(cfg):
     return dev
 
 
-METHOD = {"set": "network", "graph": "graph network"}  # as named in the result tables
+def model_file(cfg, name, seed, what=""):
+    first = {"set": "match", "graph": "graph"}[name.split("+")[0]] + name[len(name.split("+")[0]):]
+    return os.path.join(folder(cfg, "model"), what + first + ("" if seed == cfg["train"]["seed"] else f".seed{seed}"))
 
 
-def model_file(cfg, kind):
-    return os.path.join(folder(cfg, "model"), {"set": "match.pt", "graph": "graph.pt"}[kind])
+class Model:
+    """The two networks of one training and, if they use prediction errors, the two denoisers that make them. Network k and
+    denoiser k have never seen a peptide of half k."""
+
+    def __init__(self, nets, denoisers=None, note=""):
+        self.nets, self.denoisers, self.note = nets, denoisers, note
+
+    def eval(self):
+        for m in self.nets + (self.denoisers or []):
+            m.eval()
+        return self
 
 
-def load_nets(path, device, kind):
+def load_model(path, device, name):
     import torch
+    from match_denoise import Denoiser
     from match_net import NETWORKS
     if not os.path.exists(path):
         sys.exit(f"error: {path} not found; run the train step first")
     ck = torch.load(path, map_location=device, weights_only=True)
-    if ck.get("kind", "set") != kind:
-        sys.exit(f"error: {path} holds a {ck.get('kind', 'set')} network, not a {kind} network")
-    nets = []
-    for sd in ck["nets"]:
-        n = NETWORKS[kind](**ck["args"]).to(device)
-        n.load_state_dict(sd)
-        nets.append(n.eval())
-    return nets, ck
+    if ck.get("kind", "set") != name:
+        sys.exit(f"error: {path} holds the network {ck.get('kind', 'set')}, not {name}")
+    make = NETWORKS[name.split("+")[0]]
+
+    def load(module, weights):
+        module.load_state_dict(weights)
+        return module.to(device)
+    nets = [load(make(**ck["args"]), w) for w in ck["nets"]]
+    den = [load(Denoiser(make(**{**ck["args"], "errors": False})), w) for w in ck["denoisers"]] if ck.get("denoisers") else None
+    return Model(nets, den, ck["note"]).eval()
+
+
+def load_all(cfg, device):
+    return {(n, sd): load_model(model_file(cfg, n, sd) + ".pt", device, n) for n in cfg["networks"] for sd in seeds(cfg)}
 
 
 def found_at_1pct(score, y):
@@ -311,41 +367,151 @@ def found_at_1pct(score, y):
 
 
 def step_train(cfg):
-    for kind in cfg["networks"]:
-        train_kind(cfg, kind)
+    for seed in seeds(cfg):
+        for name in cfg["networks"]:
+            train_network(cfg, name, seed)
 
 
-def train_kind(cfg, kind):
+def train_files(cfg):
+    train, _ = split_runs(cfg)
+    prefixes = [os.path.join(folder(cfg, "train"), r.id) for r in train]
+    prefixes = [p for p in prefixes if is_extracted(cfg, p, True)]
+    if not prefixes:
+        sys.exit("error: nothing extracted; run the extract step first")
+    return prefixes, sorted({r.sample["name"] for r in train})
+
+
+def on_device(batch, dev):
+    import torch
+    return [torch.from_numpy(v).to(dev, non_blocking=True) for v in batch]
+
+
+def cpu_copy(module):
+    return {a: w.detach().cpu().clone() for a, w in module.state_dict().items()}
+
+
+def pretrain(cfg, kind, seed, dev):
+    """Two denoisers, each without the peptides of its half. No labels are used; targets and decoys count alike."""
+    import torch
+    from match_data import TrainingSet
+    from match_denoise import Denoiser, choose_hidden, explained
+    from match_net import NETWORKS, augment, autocast, decode, learning_rate
+    T, base = cfg["train"], model_file(cfg, kind, seed, "pretrain_")
+    make = lambda: Denoiser(NETWORKS[kind](d=T["width"], layers=T["layers"])).to(dev)  # noqa: E731
+    if os.path.exists(base + ".pt"):
+        log(f"pretrain: using {base}.pt")
+        out = [make(), make()]
+        for m, w in zip(out, torch.load(base + ".pt", map_location=dev, weights_only=True)["denoisers"]):
+            m.load_state_dict(w)
+        return out
+    prefixes, _ = train_files(cfg)
+    torch.manual_seed(seed)
+    data = TrainingSet(prefixes, cfg["rt_tolerance"], T["shard_gb"], seed, unlabelled=True)
+    epochs = max(1, min(T["max_epochs"], round(T["pretrain_rows"] / data.n)))
+    steps = epochs * (data.n // T["batch"] + 1)
+    log(f"pretrain the {method(kind)}, seed {seed}: {data.n} peaks without labels, {epochs} epochs")
+    nets = [make() for _ in range(2)]
+    opt = [torch.optim.AdamW(n.parameters(), T["lr"], weight_decay=0.01) for n in nets]
+    vx, vs, vy, vh = data.validation()
+    best, best_loss, step, history, t0 = [None, None], [float("inf")] * 2, 0, [], time.time()
+
+    def held_out(k):
+        m = np.flatnonzero(vh != k)
+        for a in range(0, len(m), 4096):
+            i = m[a:a + 4096]
+            yield decode(*on_device([vx[i], vs[i]], dev))
+
+    for ep in range(epochs):
+        tot, seen = 0.0, 0
+        for n in nets:
+            n.train()
+        for b in data.epoch(ep, T["batch"]):
+            x, sc, _, half = on_device(b, dev)
+            lr = learning_rate(step, steps, T["lr"])
+            step += 1
+            for k, net in enumerate(nets):
+                m = half != k
+                if int(m.sum()) < 2:
+                    continue
+                s = augment(decode(x[m], sc[m]))
+                with autocast(dev):
+                    loss = net.training_loss(s, choose_hidden(s))
+                opt[k].param_groups[0]["lr"] = lr
+                opt[k].zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                opt[k].step()
+                if step % 20 == 0:
+                    tot += float(loss.detach())
+                    seen += 1
+        row = {"epoch": ep + 1, "train_loss": tot / max(1, seen), "minutes": (time.time() - t0) / 60}
+        for k, net in enumerate(nets):
+            net.eval()
+            val, count = 0.0, 0
+            with torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []), torch.no_grad():
+                torch.manual_seed(0)  # the same channels hidden after every epoch
+                for s in held_out(k):
+                    with autocast(dev):
+                        val += float(net.training_loss(s, choose_hidden(s))) * len(s["kind"])
+                    count += len(s["kind"])
+            row[f"val_loss_{k}"] = val / max(1, count)
+            if row[f"val_loss_{k}"] < best_loss[k]:
+                best_loss[k], best[k] = row[f"val_loss_{k}"], cpu_copy(net)
+        if not np.isfinite(row["val_loss_0"] + row["val_loss_1"]):
+            sys.exit("error: pretraining diverged; lower train.lr")
+        history.append(row)
+        pd.DataFrame(history).to_csv(base + "_history.tsv", sep="\t", index=False)
+        log(f"  epoch {ep + 1}/{epochs}: loss {row['train_loss']:.4f}, validation {row['val_loss_0']:.4f} / {row['val_loss_1']:.4f}")
+    table = []
+    for k, net in enumerate(nets):
+        net.load_state_dict(best[k])
+        with torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []), autocast(dev):
+            torch.manual_seed(0)
+            table += [{"network": k, **r} for r in explained(net, held_out(k), vy[vh != k])]
+    pd.DataFrame(table).to_csv(base + "_check.tsv", sep="\t", index=False)
+    for r in table:
+        log(f"  hidden {r['hidden']}, {r['peaks']}: {r['signal_explained_percent']} % explained, "
+            f"{r['invented_percent']} % of the empty points at the apex filled in")
+    torch.save({"kind": kind, "denoisers": best}, base + ".pt")
+    log(f"wrote {base}.pt ({(time.time() - t0) / 60:.1f} min)")
+    return nets
+
+
+def train_network(cfg, name, seed):
     torch = require("torch", "the matching network")
     import torch.nn.functional as nnf
     from match_data import TrainingSet
     from match_net import NETWORKS, augment, autocast, decode, learning_rate, shuffle_prediction
-    T = cfg["train"]
-    if os.path.exists(model_file(cfg, kind)):
-        log(f"train: {model_file(cfg, kind)} exists; delete it to train again")
+    T, base = cfg["train"], model_file(cfg, name, seed)
+    kind, more = name.split("+")[0], name.split("+")[1:]
+    if os.path.exists(base + ".pt"):
+        log(f"train: {base}.pt exists; delete it to train again")
         return
-    train, _ = split_runs(cfg)
-    prefixes = [os.path.join(folder(cfg, "train"), r.id) for r in train]
-    prefixes = [p for p in prefixes if is_extracted(cfg, p)]
-    if not prefixes:
-        sys.exit("error: nothing extracted; run the extract step first")
-    torch.manual_seed(T["seed"])
+    prefixes, samples = train_files(cfg)
     dev = pick_device(cfg)
-    data = TrainingSet(prefixes, cfg["rt_tolerance"], T["shard_gb"], T["seed"])
+    if T["start_from"]:  # fine-tuning: halves stay the same, so each network goes on with the peptides it knows
+        model = load_model(T["start_from"], dev, name)
+        log(f"starting from {T['start_from']} ({model.note})")
+        torch.manual_seed(seed)
+    else:
+        den = pretrain(cfg, kind, seed, dev) if "pretrain" in more else None
+        torch.manual_seed(seed)
+        model = Model([NETWORKS[kind](d=T["width"], layers=T["layers"], errors="errors" in more).to(dev) for _ in range(2)],
+                      den if "errors" in more else None)
+        for net, d in zip(model.nets, den or []):
+            left = net.load_state_dict(d.body.state_dict(), strict=False)
+            assert not left.unexpected_keys and all(a.startswith("errors.") for a in left.missing_keys)
+    model.eval()
+    nets = model.nets
+    data = TrainingSet(prefixes, cfg["rt_tolerance"], T["shard_gb"], seed)
     if data.positives < 100:
         sys.exit(f"error: only {data.positives} labelled peaks matched a candidate; check the labels and rt_tolerance")
     epochs = max(1, min(T["max_epochs"], round(T["rows_total"] / data.n)))
     steps = epochs * (data.n // T["batch"] + 1)
-    log(f"train the {METHOD[kind]}: {len(prefixes)} runs, {data.positives} true and {data.n - data.positives} false peaks, {epochs} epochs")
-    nets = [NETWORKS[kind](d=T["width"], layers=T["layers"]).to(dev) for _ in range(2)]
-    if T["start_from"]:  # fine-tuning: halves stay the same, so each network goes on with the peptides it knows
-        nets, ck = load_nets(T["start_from"], dev, kind)
-        log(f"starting from {T['start_from']} ({ck['note']})")
+    log(f"train the {method(name)}, seed {seed}: {len(prefixes)} runs, {data.positives} true and {data.n - data.positives} false peaks, "
+        f"{epochs} epochs")
     opt = [torch.optim.AdamW(n.parameters(), T["lr"], weight_decay=0.01) for n in nets]
     log(f"  2 networks of {sum(p.numel() for p in nets[0].parameters())} parameters")
-
-    def tensors(b):
-        return [torch.from_numpy(v).to(dev, non_blocking=True) for v in b]
 
     vx, vs, vy, vh = data.validation()
     best, best_loss, step, history, t0 = [None, None], [float("inf")] * 2, 0, [], time.time()
@@ -354,7 +520,7 @@ def train_kind(cfg, kind):
         for n in nets:
             n.train()
         for b in data.epoch(ep, T["batch"]):
-            x, sc, y, half = tensors(b)
+            x, sc, y, half = on_device(b, dev)
             lr = learning_rate(step, steps, T["lr"])
             step += 1
             for k, net in enumerate(nets):
@@ -368,8 +534,10 @@ def train_kind(cfg, kind):
                 pos = torch.nonzero(t == 1).squeeze(1)
                 pos = pos[torch.rand(len(pos), device=dev) < T["shuffled_share"]]
                 wrong = shuffle_prediction({a: v[pos] for a, v in s.items()})
+                both = {a: torch.cat([v, wrong[a]]) for a, v in s.items()}
                 with autocast(dev):
-                    out = net({a: torch.cat([v, wrong[a]]) for a, v in s.items()})
+                    # errors always come from the denoiser that never saw the peptide: these are of half 1 - k
+                    out = net(both, model.denoisers[1 - k].errors(both)) if model.denoisers else net(both)
                 loss = nnf.binary_cross_entropy_with_logits(out[:len(t)], t)
                 if len(pos):
                     loss = loss + T["shuffled_weight"] * nnf.softplus(out[len(t):] - out[pos]).mean()
@@ -384,27 +552,26 @@ def train_kind(cfg, kind):
         row = {"epoch": ep + 1, "train_loss": tot / max(1, seen_rows), "minutes": (time.time() - t0) / 60}
         for k, net in enumerate(nets):
             m = vh != k  # validation peptides of the half this network may see; it is never judged on the other half
-            p = predict(net, vx[m], vs[m], dev)
+            p = predict(net, vx[m], vs[m], dev, denoiser=model.denoisers[1 - k] if model.denoisers else None)
             v = float(nnf.binary_cross_entropy_with_logits(torch.from_numpy(p), torch.from_numpy(vy[m])))
             row[f"val_loss_{k}"], row[f"val_found_{k}"] = v, found_at_1pct(p, vy[m])
             if v < best_loss[k]:
-                best_loss[k] = v
-                best[k] = {a: w.detach().cpu().clone() for a, w in net.state_dict().items()}
+                best_loss[k], best[k] = v, cpu_copy(net)
         if not np.isfinite(row["val_loss_0"] + row["val_loss_1"]):
             sys.exit("error: training diverged; lower train.lr")
         history.append(row)
-        pd.DataFrame(history).to_csv(os.path.join(folder(cfg, "model"), "history.tsv" if kind == "set" else f"history_{kind}.tsv"), sep="\t", index=False)
+        pd.DataFrame(history).to_csv(base + "_history.tsv", sep="\t", index=False)
         log(f"  epoch {ep + 1}/{epochs}: loss {row['train_loss']:.4f}, validation {row['val_loss_0']:.4f} / {row['val_loss_1']:.4f}, "
             f"finds {100 * row['val_found_0']:.1f} / {100 * row['val_found_1']:.1f} % of the true peaks at 1 % false")
-    torch.save({"kind": kind, "args": nets[0].args, "nets": best, "note": f"trained on {len(prefixes)} runs of "
-                + ", ".join(sorted({r.sample['name'] for r in train})), "runs": [os.path.basename(p) for p in prefixes]},
-               model_file(cfg, kind))
-    log(f"wrote {model_file(cfg, kind)} ({(time.time() - t0) / 60:.1f} min)")
+    torch.save({"kind": name, "args": nets[0].args, "nets": best, "denoisers": [cpu_copy(d) for d in model.denoisers or []],
+                "note": f"trained on {len(prefixes)} runs of " + ", ".join(samples), "runs": [os.path.basename(p) for p in prefixes]},
+               base + ".pt")
+    log(f"wrote {base}.pt ({(time.time() - t0) / 60:.1f} min)")
 
 
 # ---------------------------------------------------------------- scoring
 
-def predict(net, signal, scalars, dev, change=None, batch=8192):
+def predict(net, signal, scalars, dev, change=None, batch=8192, denoiser=None):
     import torch
     from match_net import autocast, decode
     net.eval()
@@ -413,12 +580,13 @@ def predict(net, signal, scalars, dev, change=None, batch=8192):
         for a in range(0, len(out), batch):
             x = torch.from_numpy(np.array(signal[a:a + batch])).to(dev)
             s = decode(x, torch.from_numpy(scalars[a:a + batch]).to(dev))
+            s = change(s) if change else s
             with autocast(dev):
-                out[a:a + batch] = net(change(s) if change else s).cpu().numpy()
+                out[a:a + batch] = net(s, denoiser.errors(s) if denoiser else None).cpu().numpy()
     return out
 
 
-def score_extract(nets, e, dev, change=None):
+def score_extract(model, e, dev, change=None):
     """Each row is scored by the network that did not train on its peptide. The two networks' scores are then put on one
     scale by their decoys: 0 = the median decoy precursor, 1 = the decoy that 0.5 % of the decoys beat.
     Returns (scores on that scale, the networks' own scores)."""
@@ -427,11 +595,11 @@ def score_extract(nets, e, dev, change=None):
     half, raw = half_of(rows["fold"]), np.zeros(len(rows), np.float32)
     for a in range(0, len(rows), chunk):
         x = np.asarray(e.signal[a:a + chunk])
-        for k, net in enumerate(nets):
+        for k, net in enumerate(model.nets):
             m = np.flatnonzero(half[a:a + chunk] == k)
-            raw[a + m] = predict(net, x[m], sc[a + m], dev, change)
+            raw[a + m] = predict(net, x[m], sc[a + m], dev, change, denoiser=model.denoisers[k] if model.denoisers else None)
     out = np.zeros_like(raw)
-    for k in range(len(nets)):
+    for k in range(len(model.nets)):
         m = np.flatnonzero(half == k)
         b = best_per_precursor(rows[m], raw[m])
         d = raw[m][b][rows["decoy"][m][b] == 1]
@@ -442,12 +610,12 @@ def score_extract(nets, e, dev, change=None):
     return out, raw
 
 
-def score_run(cfg, nets, dev, run, prefix, report):
+def score_run(cfg, model, dev, run, prefix, report):
     """`seconds` leaves out the extraction, which the networks share."""
     from match_data import Extract
     t0 = time.time()
     e = Extract(prefix)
-    score_extract(nets, e, dev)[0].astype("<f4").tofile(prefix + ".scores.bin")
+    score_extract(model, e, dev)[0].astype("<f4").tofile(prefix + ".scores.bin")
     e.close()
     out = call([cfg["fastdia_match"], "report", "--lib", run.sample["library"], "--in", prefix, "--scores", prefix + ".scores.bin",
                 "--run-name", run.name, "--out", report], os.path.join(folder(cfg, "logs"), f"report.{run.id}.log"))
@@ -515,6 +683,11 @@ def judge(cfg, run, report, info, train_peptides):
         row["labels_only_in_this_species"] = int((~shared).sum())
         row["found_percent_shared"] = round(100 * ok[shared].mean(), 1) if shared.any() else None
         row["found_percent_only_in_this_species"] = round(100 * ok[~shared].mean(), 1) if (~shared).any() else None
+        # the weakest and the strongest tenth of the labels, by the intensity in the label report
+        rank = lab["quantity"].rank(pct=True).to_numpy() if "quantity" in lab else np.full(len(lab), np.nan)
+        if np.isfinite(rank).sum() >= 100:
+            row["found_percent_weakest_tenth"] = round(100 * ok[rank <= 0.1].mean(), 1)
+            row["found_percent_strongest_tenth"] = round(100 * ok[rank > 0.9].mean(), 1)
         row["at_another_peak"] = int((rt.notna().to_numpy() & ~ok).sum())
     return row
 
@@ -525,7 +698,7 @@ def step_test(cfg):
         sys.exit("error: no test runs")
     make_labels(cfg, test)
     dev = pick_device(cfg)
-    models = {kind: load_nets(model_file(cfg, kind), dev, kind)[0] for kind in cfg["networks"]}
+    models = load_all(cfg, dev)
     train_libs = {s["library"] for s in cfg["samples"] if s["role"] == "train"}
     train_peptides = np.unique(np.concatenate([library_peptides(cfg, lib) for lib in train_libs]))
     d, table, failed = folder(cfg, "test"), [], []
@@ -535,10 +708,10 @@ def step_test(cfg):
             t0, new = time.time(), []
             extract_run(cfg, run, p, False)
             cut = time.time() - t0
-            for kind, nets in models.items():
-                rep = p + (".report.tsv" if kind == "set" else f".{kind}.report.tsv")
-                made, info = score_run(cfg, nets, dev, run, p, rep)
-                new.append({"sample": run.sample["name"], "run": run.name, "method": METHOD[kind], **judge(cfg, run, rep, info, train_peptides),
+            for (name, seed), model in models.items():
+                rep = p + f".{name}.seed{seed}.report.tsv"
+                made, info = score_run(cfg, model, dev, run, p, rep)
+                new.append({"sample": run.sample["name"], "run": run.name, "method": method(name), "seed": seed, **judge(cfg, run, rep, info, train_peptides),
                             "protein_groups": made["protein_groups"], "seconds": round(cut + made["seconds"], 1)})
             if cfg["fastdia"]:
                 rep, t0 = p + ".fastdia.tsv", time.time()
@@ -554,7 +727,7 @@ def step_test(cfg):
             continue
         table += new
         for row in new:
-            log(f"  [{k + 1}/{len(test)}] {run.id} {row['method']}: {row['precursors']} precursors, real error "
+            log(f"  [{k + 1}/{len(test)}] {run.id} {row['method']}{f", seed {row['seed']}" if 'seed' in row else ''}: {row['precursors']} precursors, real error "
                 f"{row.get('real_error_percent', '?')} %, finds {row.get('labels_found_percent', '?')} % of the labels")
         # keep the signal of one run per sample for the rules step; a whole library is several GB
         first = run.id == next(r.id for r in test if r.sample is run.sample and r.id not in failed)
@@ -565,32 +738,42 @@ def step_test(cfg):
     if not table:
         sys.exit("error: every test run failed")
     log(f"wrote {os.path.join(cfg['workdir'], 'test_summary.tsv')}")
-    for kind in models:
-        bad = [r["run"] for r in table if r["method"] == METHOD[kind] and r.get("real_error_percent", 0) > 1]
+    for name in cfg["networks"]:
+        bad = sorted({r["run"] for r in table if r["method"] == method(name) and r.get("real_error_percent", 0) > 1})
         if bad:
-            log(f"warning: the real error of the {METHOD[kind]} is above 1 % in {bad}: do not trust its counts there")
-    if len(models) == 2:
-        compare(cfg, table)
+            log(f"warning: the real error of the {method(name)} is above 1 % in {bad}: do not trust its counts there")
+    compare(cfg, table)
 
 
 def compare(cfg, table):
-    """The graph network against the set network, run by run."""
-    by, out = {(r["sample"], r["run"], r["method"]): r for r in table}, []
-    for (sample, run, method), a in by.items():
-        b = by.get((sample, run, METHOD["graph"]))
-        if method != METHOD["set"] or not b:
-            continue
-        row = {"sample": sample, "run": run}
-        for name in ("precursors", "real_error_percent", "labels_found_percent"):
-            if name in a and name in b:
-                row[name + "_set"], row[name + "_graph"] = a[name], b[name]
-        row["graph_gain_percent"] = round(100 * (b["precursors"] / max(1, a["precursors"]) - 1), 1)
-        out.append(row)
+    """Each network against the simpler one it is built on, run by run and seed by seed: the graph against the set network,
+    and a pretrained network against the same one without pretraining."""
+    by = {(r["sample"], r["run"], r["method"], r["seed"]): r for r in table if "seed" in r}
+    pairs = [(n, "set" if n == "graph" else n.split("+")[0]) for n in cfg["networks"] if n != "set"]
+    out = []
+    for name, against in pairs:
+        for (sample, run, m, seed), b in by.items():
+            a = by.get((sample, run, method(against), seed))
+            if m != method(name) or not a:
+                continue
+            row = {"sample": sample, "run": run, "seed": seed, "network": m, "against": method(against),
+                   "gain_percent": round(100 * (b["precursors"] / max(1, a["precursors"]) - 1), 1)}
+            for c in ("precursors", "real_error_percent", "labels_found_percent", "found_percent_weakest_tenth"):
+                if a.get(c) is not None and b.get(c) is not None:
+                    row[c], row[c + "_against"] = b[c], a[c]
+            out.append(row)
+    if not out:
+        return
     t = pd.DataFrame(out)
     t.to_csv(os.path.join(cfg["workdir"], "compare.tsv"), sep="\t", index=False)
-    for sample, g in t.groupby("sample", sort=False):
-        log(f"  {sample}: the graph network finds more in {int((g['graph_gain_percent'] > 0).sum())} of {len(g)} runs, median "
-            f"{g['graph_gain_percent'].median():+.1f} %")
+    for (sample, m, against), g in t.groupby(["sample", "network", "against"], sort=False):
+        per_seed = g.groupby("seed")["gain_percent"].median()
+        weak = ""
+        if "found_percent_weakest_tenth" in g and g["found_percent_weakest_tenth"].notna().any():
+            weak = f"; weakest tenth {g['found_percent_weakest_tenth_against'].median():.1f} -> {g['found_percent_weakest_tenth'].median():.1f} %"
+        log(f"  {sample}: {m} against {against}: median gain per seed " + ", ".join(f"{v:+.1f} %" for v in per_seed) + weak)
+    if cfg["train"]["repeats"] == 1:
+        log("  one training each: a gain of 1-2 % can be chance; set train.repeats to 3 to see how much it varies")
     log(f"wrote {os.path.join(cfg['workdir'], 'compare.tsv')}")
 
 
@@ -607,7 +790,7 @@ def step_rules(cfg):
     if not prefixes:
         sys.exit("error: no test run is extracted; run the test step first")
     dev = pick_device(cfg)
-    models = {kind: load_nets(model_file(cfg, kind), dev, kind)[0] for kind in cfg["networks"]}
+    models = {n: m for (n, sd), m in load_all(cfg, dev).items() if sd == cfg["train"]["seed"]}
     table, seen = [], set()
     for run, p in prefixes:
         if run.sample["name"] in seen:  # one run per sample
@@ -616,25 +799,25 @@ def step_rules(cfg):
         e = Extract(p)
         # the reported peaks of reported precursors, if the run has labels
         true = np.flatnonzero(example_labels(e.rows, cfg["rt_tolerance"]) == 1)
-        for kind, nets in models.items():
+        for kind, model in models.items():
             base = unchanged = None
             for name, change in RULES.items():
-                if (name == "MS1 removed" and not e.info["has_ms1"]) or (name == "ion numbers shuffled" and kind == "set"):
+                if (name == "MS1 removed" and not e.info["has_ms1"]) or (name == "ion numbers shuffled" and kind.startswith("set")):
                     continue
                 torch.manual_seed(0)
-                s, raw = score_extract(nets, e, dev, change)
+                s, raw = score_extract(model, e, dev, change)
                 s.astype("<f4").tofile(p + ".rule.bin")
                 out = call([cfg["fastdia_match"], "report", "--lib", run.sample["library"], "--in", p, "--scores", p + ".rule.bin",
                             "--run-name", run.name, "--out", p + ".rule.tsv"], os.path.join(folder(cfg, "logs"), f"rules.{run.id}.log"))
                 n = json.loads(out)["precursors"]
                 if base is None:
                     base, unchanged = n, raw
-                row = {"sample": run.sample["name"], "run": run.name, "method": METHOD[kind], "change": name, "precursors": n,
+                row = {"sample": run.sample["name"], "run": run.name, "method": method(kind), "change": name, "precursors": n,
                        "percent_of_unchanged": round(100 * n / max(1, base), 1)}
                 if len(true) and name != "nothing changed":
                     row["true_match_preferred_percent"] = round(100 * float((unchanged[true] > raw[true]).mean()), 1)
                 table.append(row)
-                log(f"  {run.id} {METHOD[kind]}: {name}: {n} precursors ({row['percent_of_unchanged']} %), true match preferred in "
+                log(f"  {run.id} {method(kind)}: {name}: {n} precursors ({row['percent_of_unchanged']} %), true match preferred in "
                     f"{row.get('true_match_preferred_percent', '-')} %")
         e.close()
         for ext in (".rule.bin", ".rule.tsv"):
@@ -686,7 +869,7 @@ def step_check(cfg):
             if a and not any(r in lab for r in a):
                 names = sorted({r.name for r in a})[:3]
                 problems.append(f"{s['name']}: no labels match the run names, e.g. {names} (the mzML and the searched file need the same name)")
-        need = 0.2 * len(train) + 20
+        need = (0.3 if pretrains(cfg) else 0.2) * len(train) + 20
         free = shutil.disk_usage(cfg["workdir"]).free / 1e9
         log(f"disk: about {need:.0f} GB needed in {cfg['workdir']}, {free:.0f} GB free")
         if free < need:
@@ -703,7 +886,7 @@ def step_score(cfg, a):
     kind = a.network or cfg["networks"][0]
     if kind not in cfg["networks"]:
         sys.exit(f"error: {kind} is not in networks in {a.config}")
-    nets, _ = load_nets(model_file(cfg, kind), dev, kind)
+    model = load_model(model_file(cfg, kind, cfg["train"]["seed"]) + ".pt", dev, kind)
     run = Run({"name": "score", "library": os.path.abspath(a.library), "entrapment_fasta": ""}, os.path.abspath(a.run))
     p = os.path.join(folder(cfg, "score"), run.id)
     for ext in (".json", ".x.bin", ".rows.bin"):  # another library may have been used before
@@ -711,7 +894,7 @@ def step_score(cfg, a):
             os.remove(p + ext)
     t0 = time.time()
     extract_run(cfg, run, p, False)
-    made, _ = score_run(cfg, nets, dev, run, p, os.path.abspath(a.out))
+    made, _ = score_run(cfg, model, dev, run, p, os.path.abspath(a.out))
     for ext in (".json", ".x.bin", ".rows.bin", ".scores.bin"):
         os.remove(p + ext)
     log(f"{made['precursors']} precursors, {made['protein_groups']} protein groups at 1 % FDR -> {a.out} ({time.time() - t0:.0f} s)")
@@ -724,7 +907,7 @@ def main():
     ap.add_argument("--run", help="score: the mzML")
     ap.add_argument("--library", help="score: the .fdlib")
     ap.add_argument("--out", help="score: the report to write")
-    ap.add_argument("--network", choices=["set", "graph"], help="score: which network (default: the first in networks)")
+    ap.add_argument("--network", choices=NETWORK_NAMES, help="score: which network (default: the first in networks)")
     a = ap.parse_args()
     if a.step == "init":
         if os.path.exists(a.config):

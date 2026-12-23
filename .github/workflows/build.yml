@@ -46,6 +46,7 @@ jobs:
       - name: Whole path on simulated runs
         run: |
           python -m pip install --quiet numpy pandas pyarrow torch
+          python tools/match/test_denoise.py
           python tools/match/test_match.py build/fastdia.exe build/fastdia-match.exe
       - name: Package
         shell: bash

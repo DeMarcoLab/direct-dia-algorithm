@@ -42,9 +42,11 @@ def decode(raw, scalars):
 
 
 class MatchNet(nn.Module):
-    def __init__(self, d=128, layers=3, heads=4, conv=48, dropout=0.1):
+    def __init__(self, d=128, layers=3, heads=4, conv=48, dropout=0.1, errors=False):
         super().__init__()
-        self.args = dict(d=d, layers=layers, heads=heads, conv=conv, dropout=dropout)
+        self.args = dict(d=d, layers=layers, heads=heads, conv=conv, dropout=dropout, errors=errors)
+        if errors:  # each channel's prediction errors (match_denoise.py)
+            self.errors = nn.Linear(3, d)
         self.trace = nn.Sequential(nn.Conv1d(6, conv, 5, padding=2), nn.GELU(), nn.Conv1d(conv, conv, 3, padding=1), nn.GELU(),
                                    nn.Flatten(), nn.Linear(conv * CYCLES, d))
         self.entry = nn.Sequential(nn.Linear(9, d), nn.GELU(), nn.Linear(d, d))
@@ -88,9 +90,16 @@ class MatchNet(nn.Module):
         absent = torch.cat([torch.zeros_like(on[:, :1]), ~on], 1)
         return tokens, absent, own
 
-    def forward(self, s):
+    def encode(self, s, extra=None):
+        """The peak (first) and its channels after they have looked at each other. `extra` is added to the channels."""
         tokens, absent, _ = self.tokens(s)
-        return self.out(self.compare(tokens, src_key_padding_mask=absent)[:, 0]).squeeze(1).float()
+        if extra is not None:
+            tokens = torch.cat([tokens[:, :1], tokens[:, 1:] + extra], 1)
+        return self.compare(tokens, src_key_padding_mask=absent)
+
+    def forward(self, s, errors=None):
+        extra = self.errors(errors) if errors is not None else None
+        return self.out(self.encode(s, extra)[:, 0]).squeeze(1).float()
 
 
 # ---------------------------------------------------------------- the graph
@@ -169,22 +178,23 @@ class GraphLayer(nn.Module):
 
 
 class GraphNet(MatchNet):
-    def __init__(self, d=128, layers=3, heads=4, conv=48, dropout=0.1, edge=32):
-        super().__init__(d, 0, heads, conv, dropout)
-        self.args = dict(d=d, layers=layers, heads=heads, conv=conv, dropout=dropout, edge=edge)
+    def __init__(self, d=128, layers=3, heads=4, conv=48, dropout=0.1, edge=32, errors=False):
+        super().__init__(d, 0, heads, conv, dropout, errors)
+        self.args = dict(d=d, layers=layers, heads=heads, conv=conv, dropout=dropout, edge=edge, errors=errors)
         self.place = nn.Sequential(nn.Linear(4, d), nn.GELU(), nn.Linear(d, d))
         self.edge = nn.Sequential(nn.Linear(EDGE_FEATURES, edge), nn.GELU(), nn.Linear(edge, edge))
         self.compare = nn.ModuleList(GraphLayer(d, heads, edge, dropout) for _ in range(layers))
 
-    def forward(self, s):
+    def encode(self, s, extra=None):
         h, absent, own = self.tokens(s)
         frag, length = (s["kind"] == 1) | (s["kind"] == 2), s["length"][:, None].clamp_min(1)
         place = torch.stack([break_site(s) / length, s["ion"] / 20.0, length.expand_as(s["ion"]) / 30.0, frag.float()], 2)
-        h = torch.cat([h[:, :1], h[:, 1:] + self.place(place * frag[..., None])], 1)
+        add = self.place(place * frag[..., None])
+        h = torch.cat([h[:, :1], h[:, 1:] + (add if extra is None else add + extra)], 1)
         e = self.edge(edges(s, own))
         for layer in self.compare:
             h = layer(h, e, absent)
-        return self.out(h[:, 0]).squeeze(1).float()
+        return h
 
 
 NETWORKS = {"set": MatchNet, "graph": GraphNet}

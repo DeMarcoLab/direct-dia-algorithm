@@ -57,6 +57,8 @@ struct MatchExtractParams {
   bool train = false;             // only labelled precursors and a sample of decoys
   int64_t decoys_random = 20000;  // train: decoy precursors drawn at random ...
   int64_t decoys_hard = 20000;    // ... and those with the best candidate-selection scores
+  int64_t unlabelled = 0;         // train: targets nobody reported, half at random and half from the best; they carry
+                                  // no label and serve only the pretraining without labels
   uint64_t seed = 1;
 };
 

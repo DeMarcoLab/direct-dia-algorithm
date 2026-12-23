@@ -53,7 +53,8 @@ def run_name(path):
 # Every column read_report() looks at, for all report types.
 REPORT_COLUMNS = {"run", "precursor_id", "q", "rt", "irt", "Run", "Precursor.Id", "Q.Value", "RT", "iRT", "Decoy", "qvalue",
                   "rt_obs", "decoy", "EG.PrecursorId", "EG.Qvalue", "EG.ApexRT", "EG.RTEmpirical", "EG.MeanApexRT",
-                  "EG.iRTEmpirical", "EG.iRTPredicted", "R.FileName", "R.Label", "EG.IsDecoy"}
+                  "EG.iRTEmpirical", "EG.iRTPredicted", "R.FileName", "R.Label", "EG.IsDecoy",
+                  "Precursor.Quantity", "FG.Quantity", "quantity"}
 
 
 def read_table(path, columns=None):
@@ -66,8 +67,9 @@ def read_table(path, columns=None):
     return pd.read_csv(path, sep=sep, low_memory=False, usecols=(lambda c: c in columns) if columns else None)
 
 
-def read_report(path, q=0.01):
-    """Target precursors at q <= `q` from a DIA-NN, Spectronaut or fastdia report, as a standard table."""
+def read_report(path, q=0.01, quantity=False):
+    """Target precursors at q <= `q` from a DIA-NN, Spectronaut or fastdia report, as a standard table; with `quantity`, also
+    the precursor's intensity in that report (NaN if absent)."""
     pd = require("pandas", "reading search reports")
     np = require("numpy", "reading search reports")
     df = read_table(path, REPORT_COLUMNS)
@@ -114,6 +116,9 @@ def read_report(path, q=0.01):
         out = out[out["precursor_id"].notna()]
     else:
         sys.exit(f"error: {path}: not a DIA-NN, Spectronaut or fastdia report (no Precursor.Id or EG.PrecursorId)")
+    if quantity:
+        col = next((c for c in ("Precursor.Quantity", "FG.Quantity", "quantity") if c in cols), None)
+        out["quantity"] = pd.to_numeric(df[col], errors="coerce").reindex(out.index) if col else np.nan
     out = out[out["q"] <= q]
     return out.drop_duplicates(["run", "precursor_id"])
 

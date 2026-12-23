@@ -80,6 +80,23 @@ def main():
         out = run(py, tool, "score", j("match.json"), "--run", j("A1.mzML"), "--library", j("A.fdlib"), "--out", j("one.tsv"),
                   "--network", "graph")
         assert "precursors" in out and os.path.getsize(j("one.tsv")) > 10000
+        # learning without labels, in the same folder: the runs are cut out again with unreported targets, and the two
+        # trained networks are kept
+        cfg["networks"] = ["set", "graph", "set+pretrain", "graph+pretrain+errors"]
+        cfg["unlabelled"] = 4000
+        cfg["train"]["max_epochs"] = 2
+        with open(j("match.json"), "w") as f:
+            json.dump(cfg, f)
+        out = "".join(run(py, tool, step, j("match.json")) for step in ("extract", "train", "test"))
+        print(out)
+        assert "done before" not in out and out.count("exists; delete it") == 2, out
+        t = pd.read_csv(j("work", "test_summary.tsv"), sep="\t").set_index(["run", "method"])
+        for m in ("network, pretrained", "graph network, pretrained + errors"):
+            for r in ("A4", "B1"):
+                assert t.loc[(r, m), "labels_found_percent"] > 60, f"the {m} misses too many known peptides"
+                assert t.loc[(r, m), "found_percent_weakest_tenth"] <= 100
+            assert t.loc[("A4", m), "real_error_percent"] < 3
+        assert len(pd.read_csv(j("work", "compare.tsv"), sep="\t")) == 6
     print("matching network test passed")
 
 
