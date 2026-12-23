@@ -8,6 +8,7 @@ import numpy as np
 
 CHANNELS, CYCLES, FRAGMENTS = 15, 21, 12
 SIGNAL_BYTES = 1010
+ION_FORMAT = 2  # extracts of format 1 have no ion numbers: enough for the set network, not for the graph network
 ROW = np.dtype({
     "names": ["lib_row", "peptide", "fold", "apex", "window", "rt", "rt_err", "label_rt", "selection", "quantity",
               "decoy", "entrapment", "rank", "charge", "n_fragments", "n_matched"],

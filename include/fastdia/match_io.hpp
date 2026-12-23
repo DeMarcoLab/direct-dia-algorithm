@@ -1,8 +1,8 @@
 // Library-to-spectrum matching network (branch-optim, tools/match/): the C++ side.
 //
 //   extract   for every candidate peak of a run, the raw signal at the library's predicted fragment m/z, next to
-//             what the library predicts (relative intensities, RT). No hand-made score is written, and nothing
-//             that names the peptide: no sequence, no m/z, no protein.
+//             what the library predicts (relative intensities, RT, which ion each fragment is). No hand-made score is
+//             written, and nothing that names the peptide: no sequence, no m/z, no protein.
 //   report    puts the network's scores through fastdia's own competition, target-decoy q-values and report.
 //
 // Files written by extract, for a prefix P:
@@ -23,15 +23,17 @@ constexpr int kMatchMs1 = 3;      // MS1 isotope channels (M0, M1, M2)
 constexpr int kMatchChan = kMatchFrag + kMatchMs1;
 constexpr int kMatchHalf = 10;    // cycles each side of the apex
 constexpr int kMatchT = 2 * kMatchHalf + 1;
+constexpr int kMatchFormat = 2;   // 1 had no ion numbers and no length (they read as 0)
 
 // Channels 0-11: library fragments, most intense first; 12-14: MS1 isotopes.
 struct MatchSignal {
   uint16_t intensity[kMatchChan][kMatchT];  // round(1600 * log2(1 + intensity))
   uint16_t predicted[kMatchChan];           // relative predicted intensity x 65535 (isotopes: averagine-like)
   int8_t ppm[kMatchChan][kMatchT];          // mass error / tolerance x 127, after the run's calibration
-  uint8_t kind[kMatchChan];                 // 0 absent, 1 b ion, 2 y ion, 3 MS1 isotope
+  uint8_t kind[kMatchChan];                 // low 2 bits: 0 absent, 1 b ion, 2 y ion, 3 MS1 isotope; high 6: ion number
   uint8_t charge[kMatchChan];
-  uint8_t pad[5];
+  uint8_t length;                           // residues of the peptide; with the ion number it places a fragment
+  uint8_t pad[4];
 };
 static_assert(sizeof(MatchSignal) == 1010, "MatchSignal is read by tools/match/match_data.py");
 

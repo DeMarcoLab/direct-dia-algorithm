@@ -2,7 +2,11 @@
 
 This page describes the code on `branch-optim` exactly. To run it, see [match-network.md](match-network.md).
 
-**Status (22 December 2026):** the code has been run on simulated spectra only. There is no result on real runs yet,
+Two networks share everything except the comparison step: the **set network** (section 4) and the **graph network**
+(section 4b), which also knows how the fragments are related in the peptide. Both are trained on the same examples and
+tested on the same runs, so that the graph has to earn its place.
+
+**Status (23 December 2026):** the code has been run on simulated spectra only. There is no result on real runs yet,
 so nothing here says how many peptides it will find.
 
 ## 1. The question it answers
@@ -18,7 +22,7 @@ the signal.
 |---|---|
 | the raw trace of each predicted fragment around the peak | the sequence, the length or the modifications |
 | the mass error of every point | any m/z value, of the precursor or the fragments |
-| the predicted relative intensity, b or y, and charge of each fragment | the ion number (b3, y7) |
+| the predicted relative intensity, b or y, and charge of each fragment | the ion number (b3, y7): graph network only |
 | the three MS1 isotope traces and their expected ratios | the protein, the species, the sample or the run |
 | the distance from the predicted retention time | the retention time itself |
 | the precursor charge | whether the entry is a target or a decoy |
@@ -109,6 +113,57 @@ other: do they rise and fall together, are their proportions as predicted, does 
 position numbers, so the fragments are a set and only their predictions tell them apart. Missing channels are masked out,
 so peptides with fewer than 12 fragments and runs without MS1 work without special treatment.
 
+## 4b. The graph network
+
+The set network cannot know that b4 and b5 are neighbours, or that b3 and y7 of a 10-residue peptide come from the same
+break. In a real spectrum, such fragments support each other. The graph network is told.
+
+```mermaid
+flowchart LR
+    B3((b3)) ---|neighbours| B4((b4))
+    B4 ---|neighbours| B5((b5))
+    B3 ---|same break| Y7((y7))
+    B4 ---|same break| Y6((y6))
+    Y6 ---|neighbours| Y7
+    B5 -.-|rise and fall together| Y7
+```
+
+*A 10-residue peptide. Every pair of nodes has an edge; only some are drawn.*
+
+**Nodes.** The same 15 channels and the peak node, encoded as in section 4. Each fragment also gets its place: after which
+residue it breaks the peptide (as a share of the length), its ion number / 20 and the peptide length / 30. Which residues
+are there stays hidden.
+
+**Edges.** Every pair of nodes has 15 values:
+
+- same ion with another charge; ion numbers 1 or 2 apart in the same series; b and y from the same break, or from breaks one apart
+- closeness of the two breaks, exp(-distance / 3); same series; same charge
+- which kinds of node they join: two fragments, a fragment and an isotope, two isotopes
+- the correlation of the two traces, over all 21 cycles and over the 9 around the apex; the difference of their mass errors at the apex
+
+Edges that touch a missing channel are empty, and the peak node's edges carry no values.
+
+**Layers.** Two linear layers turn each edge into 32 values. In each of the 3 layers, every node gathers from all others, with 4
+heads. How much it listens to a node depends on both nodes **and on the edge between them**, and it receives the edge's
+values along with the node's. This is a graph transformer. The rest is as in the set network.
+
+| Part | Parameters |
+|---|---|
+| Trace encoder, channel description, peak description, output: as in section 4 | 189,953 |
+| Place of a fragment | 17,152 |
+| Edge description | 1,568 |
+| Three graph layers | 447,372 |
+| **Total** | **656,045** |
+
+**What it is not.** It does not link measured peaks by the mass of an amino acid, as de novo sequencing does. In these runs
+one spectrum holds fragments of many peptides, so the graph is built for one library entry at a time.
+
+**A risk to watch.** Knowing the ion numbers gives a network one more way to tell decoys from targets by the library alone,
+without looking at the signal. That would make the q-values too good. The real error measured with Arabidopsis
+(section 8) shows it if it happens.
+
+## 4c. The output of both
+
 The output is a logit. It becomes a probability only through the q-values of section 7, not by itself.
 
 ## 5. What it learns from
@@ -170,6 +225,8 @@ No classifier is trained on the run, and no evidence is passed from one peptide 
 - `found_percent_shared` against `found_percent_only_in_this_species`: peptides that also exist in the training species, and
   those that do not. **If the principle was learned, the two are about equal.**
 
+`compare.tsv` puts the two networks side by side for every test run: precursors, real error and share of the labels found.
+
 `rules.tsv` changes one thing in the input of the trained network, for targets and decoys alike, and counts again:
 
 | Change | Rule it tests |
@@ -179,6 +236,7 @@ No classifier is trained on the run, and no evidence is passed from one peptide 
 | mass errors random within the tolerance | the masses must agree |
 | predicted retention time shifted by one tolerance | the peak must be where it was predicted |
 | MS1 removed | the precursor must be there too |
+| ion numbers shuffled among the fragments (graph network only) | neighbours and pairs must support each other |
 
 `true_match_preferred_percent` says how often a known true peak scores higher with its real input than with the changed
 one: 50 % means the network does not care, 100 % means it always notices. `precursors` says what the rule is worth in

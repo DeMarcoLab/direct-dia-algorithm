@@ -109,8 +109,9 @@ int64_t match_peptides(const Library& lib, const std::string& path) {
 
 int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams& sp, const MatchExtractParams& p,
                       const std::string& prefix) {
-  if (lib.frag_type.size() != lib.frag_mz.size() || lib.frag_charge.size() != lib.frag_mz.size())
-    throw std::runtime_error("the library has no fragment types or charges");
+  if (lib.frag_type.size() != lib.frag_mz.size() || lib.frag_charge.size() != lib.frag_mz.size() ||
+      lib.frag_num.size() != lib.frag_mz.size())
+    throw std::runtime_error("the library has no fragment types, ion numbers or charges");
   const Calibration cal = calibrate(lib, run, sp);
   if (cal.rt_tol > 1e8)
     throw std::runtime_error(run.name + ": calibration found too few peptides (wrong library, or a failed run?)");
@@ -201,7 +202,7 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
         for (int j = 0; j < F; ++j) {
           channel(j, run.ms2, qa.window[i], lib.frag_mz[fs + j], tol, off);
           x.predicted[j] = static_cast<uint16_t>(std::lround(65535.0 * std::clamp(lib.frag_int[fs + j], 0.f, 1.f)));
-          x.kind[j] = lib.frag_type[fs + j] == 'b' ? 1 : 2;
+          x.kind[j] = static_cast<uint8_t>((lib.frag_type[fs + j] == 'b' ? 1 : 2) | std::min<int>(63, lib.frag_num[fs + j]) << 2);
           x.charge[j] = lib.frag_charge[fs + j];
           matched += in[kMatchHalf - 1] > 0 || in[kMatchHalf] > 0 || in[kMatchHalf + 1] > 0;
           for (int s = kMatchHalf - 3; s <= kMatchHalf + 3; ++s) area[j] += in[s];
@@ -221,6 +222,7 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
         }
         std::partial_sort(area, area + 3, area + kMatchFrag, std::greater<float>());
         const std::string pep = peptide_key(lib.sequence[i]);
+        x.length = static_cast<uint8_t>(std::min<size_t>(255, pep.size()));
         r.lib_row = i;
         r.peptide = match_hash(pep);
         r.fold = static_cast<uint32_t>(match_hash(pep.size() > 7 ? pep.substr(pep.size() - 7) : pep));
@@ -264,7 +266,7 @@ int64_t match_extract(const Library& lib, const DiaRun& run, const SearchParams&
   const double cycle_s = run.n_cycles() > 1 ? 60.0 * (run.cycle_rt.back() - run.cycle_rt.front()) / (run.n_cycles() - 1) : 0;
   std::ofstream j(prefix + ".json");  // written last: its presence means the extraction finished
   j.precision(8);
-  j << "{\"format\": 1, \"rows\": " << written << ", \"channels\": " << kMatchChan << ", \"cycles\": " << kMatchT
+  j << "{\"format\": " << kMatchFormat << ", \"rows\": " << written << ", \"channels\": " << kMatchChan << ", \"cycles\": " << kMatchT
     << ", \"signal_bytes\": " << sizeof(MatchSignal) << ", \"row_bytes\": " << sizeof(MatchRow)
     << ", \"train\": " << (p.train ? "true" : "false") << ", \"library_rows\": " << n << ", \"sample_targets\": " << searched
     << ", \"entrapment_targets\": " << n_ent << ", \"decoys\": " << n_dec << ", \"labels_given\": " << labels.size()

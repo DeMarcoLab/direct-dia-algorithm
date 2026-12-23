@@ -64,17 +64,21 @@ def main():
         print(t.T.to_string())
         rules = pd.read_csv(j("work", "rules.tsv"), sep="\t")
         print(rules.to_string())
-        for r in ("A4", "B1"):
-            assert t.loc[(r, "network"), "labels_found_percent"] > 60, "the network misses too many known peptides"
-        assert t.loc[("A4", "network"), "real_error_percent"] < 3
-        assert t.loc[("B1", "network"), "found_percent_only_in_this_species"] > 60
+        for m in ("network", "graph network"):
+            for r in ("A4", "B1"):
+                assert t.loc[(r, m), "labels_found_percent"] > 60, f"the {m} misses too many known peptides"
+            assert t.loc[("A4", m), "real_error_percent"] < 3
+            assert t.loc[("B1", m), "found_percent_only_in_this_species"] > 60
+        assert len(pd.read_csv(j("work", "compare.tsv"), sep="\t")) == 2
         # the network reads the library and notices traces that do not elute together
-        seen = rules.set_index(["run", "change"])["true_match_preferred_percent"]
+        seen = rules.set_index(["run", "method", "change"])["true_match_preferred_percent"]
         for r in ("A4", "B1"):
-            assert seen[(r, "predicted intensities shuffled")] > 85 and seen[(r, "fragments no longer elute together")] > 85
+            for m in ("network", "graph network"):
+                assert seen[(r, m, "predicted intensities shuffled")] > 85 and seen[(r, m, "fragments no longer elute together")] > 85
         again = run(py, tool, "extract", j("match.json"))
         assert again.count("done before") == 3, again
-        out = run(py, tool, "score", j("match.json"), "--run", j("A1.mzML"), "--library", j("A.fdlib"), "--out", j("one.tsv"))
+        out = run(py, tool, "score", j("match.json"), "--run", j("A1.mzML"), "--library", j("A.fdlib"), "--out", j("one.tsv"),
+                  "--network", "graph")
         assert "precursors" in out and os.path.getsize(j("one.tsv")) > 10000
     print("matching network test passed")
 

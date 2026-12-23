@@ -66,6 +66,7 @@ names. Use `/` in the paths:
      "runs": ["D:/match/hela/*.mzML"],
      "labels": ["D:/match/hela/report.parquet", "D:/match/hela/*_Report.tsv"]}
   ],
+  "networks": ["set", "graph"],
   "test_runs": ["*_03"],
   "threads": 16,
   "jobs": 2
@@ -98,32 +99,50 @@ Use a new `workdir` and all the samples. Train on the human ones and only test o
 With `test_runs` empty, 10 % of the runs of each training sample (at most 5) are also held out. A training sample needs labels;
 leave it out if it has none yet.
 
+## Two networks, side by side
+
+| `networks` | What it knows |
+|---|---|
+| `set` | each fragment's signal and prediction |
+| `graph` | the same, plus which fragments are neighbours in the peptide, which are b/y pairs, and which rise and fall together |
+
+Both are trained by default, one after the other, on the same examples, and tested on the same held-out runs. To train one
+only, write `"networks": ["set"]` or `"networks": ["graph"]`.
+
+A `workdir` from before the graph network can be used again: a trained `model\match.pt` is kept, but every run is cut out
+once more, because the old files do not say which ion each fragment is.
+
 ## Reading the result
 
-Look at two tables in the `workdir`:
+Look at three tables in the `workdir`. `network` in them is the set network:
 
 - **`test_summary.tsv`**. `real_error_percent` must be below 1; if not, ignore the other numbers. Then compare `precursors` with
   the `fastdia` line of the same run, and `found_percent_shared` with `found_percent_only_in_this_species`: about equal means it
   learned to match, not to remember.
+- **`compare.tsv`**: the graph network against the set network, run by run. `graph_gain_percent` counts only if
+  `real_error_percent_graph` is below 1. Two trainings of the same network also differ a little, so do not trust a gain of 1-2 %
+  before repeating it: keep a copy of the tables, rename the folder `model`, set `train.seed` to 2, and run `train` and `test` again.
+  The held-out runs stay the same.
 - **`rules.tsv`**: what is still found when one rule is broken on purpose.
 
-`model\history.tsv` has the loss of every epoch. If the validation loss rises while the training loss falls, it needs more runs.
+`model\history.tsv` and `model\history_graph.tsv` have the loss of every epoch. If the validation loss rises while the training loss falls, it needs more runs.
 
 ## Settings you may want to change
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `networks` | `["set", "graph"]` | which networks to train and test |
 | `label_mode` | `consensus` | `consensus`: only what all tools report. `any`: what at least one reports |
 | `threads`, `jobs` | 16, 2 | runs extracted at once and threads for each; their product should not exceed the number of cores |
 | `train.rows_total` | 60,000,000 | how long it trains |
 | `train.batch` | 2048 | lower it if the GPU runs out of memory |
 | `train.shard_gb` | 4 | training data read at a time; up to about 4 times this much RAM is used |
-| `train.start_from` | empty | a trained `match.pt` to go on from, for example to fine-tune on one sample (use a new `workdir` and a lower `train.lr`, such as 0.0001) |
+| `train.start_from` | empty | a trained `match.pt` or `graph.pt` to go on from, for example to fine-tune on one sample (use a new `workdir` with only that kind in `networks`, and a lower `train.lr`, such as 0.0001) |
 
 To search one new run with a trained model:
 
 ```bat
-python tools\match\match.py score D:\match\first.json --run NEW.mzML --library D:\match\human_ath.fdlib --out new_report.tsv
+python tools\match\match.py score D:\match\first.json --run NEW.mzML --library D:\match\human_ath.fdlib --out new_report.tsv --network graph
 ```
 
 The whole path is tested on simulated runs with `python tools/match/test_match.py build/fastdia build/fastdia-match`.

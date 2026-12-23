@@ -8,6 +8,7 @@
 
 #include "check.hpp"
 #include "fastdia/match_io.hpp"
+#include "fastdia/mods.hpp"
 #include "fastdia/synthetic.hpp"
 
 using namespace fastdia;
@@ -66,6 +67,11 @@ TEST(match_extract_and_report) {
     labelled += !std::isnan(r.label_rt) && r.rank == 0;
     ok = ok && r.n_matched >= p.min_matched && lib.decoy[r.lib_row] == r.decoy && xs[k].predicted[0] == 65535 &&
          (std::isnan(r.label_rt) || (r.label_rt == 10.f && !r.decoy));
+    for (int j = 0; j < r.n_fragments; ++j) {  // every channel knows which ion it is
+      const int64_t f = lib.frag_start[r.lib_row] + j;
+      ok = ok && xs[k].kind[j] >> 2 == lib.frag_num[f] && (xs[k].kind[j] & 3) == (lib.frag_type[f] == 'b' ? 1 : 2);
+    }
+    ok = ok && xs[k].length == unmodified_sequence(lib.sequence[r.lib_row]).size();
   }
   CHECK(ok);
   CHECK(labelled > n_lab / 2);
