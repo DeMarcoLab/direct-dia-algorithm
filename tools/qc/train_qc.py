@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Train the HeLa QC model from scratch in one command: FASTA -> library -> config -> model (docs/qc-training.md).
+"""Train the HeLa QC model from a FASTA in one command (docs/qc-training.md): FASTA -> library -> fastdia qc-train.
 
     python tools/qc/train_qc.py --proteome human --entrapment arabidopsis --diann "C:/DIA-NN/diann.exe" \\
-        --runs D:/qc/mzml --labels D:/qc/spectronaut/Report.tsv --workdir D:/qc/model --until fasta
+        --runs D:/qc/runs --labels D:/qc/spectronaut/Report.tsv --workdir D:/qc/model --until fasta
     (search the runs in Spectronaut/DIA-NN with the FASTA it prints, then run the same command with --until train)
 
 Steps, each skipped when its result is already there (run the same command again to resume):
   fasta    the proteome and the entrapment proteome, each a FASTA file or a UniProt proteome ID or name
            (downloaded once, tools/fetch_fasta.py), joined into <workdir>/fasta/<proteome>+<entrapment>.fasta.
            Search the label runs with THIS FASTA, so labels, library and entrapment agree.
-  library  the predicted library with predicted decoys (tools/diann_library.py, same settings as below), and the
-           list of entrapment precursors (tools/qc/entrapment_ids.py)
-  config   <workdir>/qc_train.json for tools/qc/train_pipeline.py (edit it and run again to change anything else)
-  train    tools/qc/train_pipeline.py all: panel, per-run training data, training, test, reference
+  library  the predicted library with predicted decoys (tools/diann_library.py, same settings as below)
+  train    fastdia qc-train: panel, training, test on held-out runs, normal range -> <workdir>/model.fdqc and
+           <workdir>/panel.fdlib
 """
 import argparse
-import fnmatch
-import json
+import glob
 import os
 import subprocess
 import sys
@@ -24,13 +22,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
-sys.path.insert(0, HERE)
 import diann_library as dl  # noqa: E402
 import fetch_fasta  # noqa: E402
-from train_pipeline import EXAMPLE  # noqa: E402
+from _deps import require  # noqa: E402
 
-STEPS = ["fasta", "library", "config", "train"]
-RUN_EXT = (".mzml",)
+STEPS = ["fasta", "library", "train"]
 
 
 def log(msg):
@@ -46,7 +42,7 @@ def run(cmd):
         if line.strip():
             last = line.strip()
     if p.wait() != 0:
-        sys.exit(f"error: {os.path.basename(cmd[2] if len(cmd) > 2 else cmd[0])} failed (exit {p.returncode})")
+        sys.exit(f"error: {os.path.basename(cmd[2] if cmd[0] == sys.executable else cmd[0])} failed (exit {p.returncode})")
     return last
 
 
@@ -57,30 +53,23 @@ def short_name(spec, path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
-def run_patterns(items):
-    """Folders become <folder>/*.mzML (train_pipeline expands wildcards itself)."""
-    out = []
-    for x in items:
-        if os.path.isdir(x):
-            out.append(os.path.join(os.path.abspath(x), "*.mzML"))
-        else:
-            out.append(os.path.abspath(x) if not any(c in x for c in "*?[") else x)
+def expand(items):
+    """Wildcards -> files; fastdia takes files and folders."""
+    return [y for x in items for y in (sorted(glob.glob(x)) if any(c in x for c in "*?[") else [x])]
+
+
+def as_tsv(report, k, folder):
+    """fastdia reads text reports: the needed columns of a DIA-NN .parquet report (the k-th report), as .tsv."""
+    if not report.lower().endswith(".parquet"):
+        return report
+    pq = require("pyarrow.parquet", "reading .parquet reports")
+    csv = require("pyarrow.csv", "reading .parquet reports")
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, f"{k}_" + os.path.basename(report)[:-len(".parquet")] + ".tsv")
+    have = pq.read_schema(report).names
+    columns = [c for c in ("Run", "Precursor.Id", "Q.Value", "RT", "Decoy") if c in have]
+    csv.write_csv(pq.read_table(report, columns=columns), out, csv.WriteOptions(delimiter="\t", quoting_style="none"))
     return out
-
-
-def run_names(patterns):
-    import glob
-    names = []
-    for pat in patterns:
-        for p in sorted(glob.glob(pat)) or [pat]:
-            if p.lower().endswith(RUN_EXT):
-                names.append(os.path.basename(p).split(".")[0])
-    return names
-
-
-def pick(names, patterns):
-    """Run-name wildcards ('*250pg*') -> run names."""
-    return sorted({n for pat in patterns for n in names if fnmatch.fnmatch(n, pat)})
 
 
 def main():
@@ -94,14 +83,13 @@ def main():
     ap.add_argument("--all-entries", action="store_true",
                     help="downloads: reviewed and unreviewed UniProt entries (default: reviewed, Swiss-Prot)")
     ap.add_argument("--runs", action="append", default=[],
-                    help="QC runs (mzML): files, folders or wildcards; repeat for more")
+                    help="QC runs (.mzML or Thermo .raw): files, folders or wildcards; repeat for more")
     ap.add_argument("--labels", action="append", default=[],
                     help="search results of the same runs: Spectronaut report (.tsv) and/or DIA-NN report "
                          "(.parquet/.tsv); repeat for more")
     ap.add_argument("--label-mode", choices=["consensus", "any"], default="consensus",
                     help="with two label tools: consensus = both must report a precursor (default), any = either")
     ap.add_argument("--workdir", default="qc_model", help="folder for everything this makes (default qc_model)")
-    ap.add_argument("--model-name", default="hela_qc", help="name of the model file (default hela_qc)")
     ap.add_argument("--description", default="", help="what the model is for, stored in it, e.g. "
                     "'HeLa QC Exploris 480 FAIMS 25 min 250-500 pg'")
     ap.add_argument("--test-runs", action="append", default=[],
@@ -110,12 +98,10 @@ def main():
     ap.add_argument("--reference-runs", action="append", default=[],
                     help="run names (wildcards allowed, e.g. *250pg*) that define the normal range for QC flags; "
                          "default: all training runs")
-    ap.add_argument("--jobs", type=int, default=4, help="runs processed at once (default 4)")
-    ap.add_argument("--run-threads", type=int, default=8, help="threads per run (default 8; jobs x threads <= cores)")
     ap.add_argument("--until", choices=STEPS, default="train",
                     help="stop after this step (fasta: get the FASTA for the label searches first)")
     ap.add_argument("--fastdia", default=None, help="fastdia program (default: found in build/ or on PATH)")
-    ap.add_argument("--threads", type=int, default=0, help="threads for the library prediction (default all)")
+    ap.add_argument("--threads", type=int, default=0, help="threads (default all)")
     dl.add_library_args(ap)
     dl.add_settings_args(ap)
     a = ap.parse_args()
@@ -144,7 +130,7 @@ def main():
             "with --until train")
         return
 
-    # 2. library + entrapment precursors
+    # 2. library
     lib_args = ["--fasta", combined, "--fastdia", fastdia, "--generate", "--yes", "--decoys", a.decoys,
                 "--label", a.label or names, "--predictor", a.predictor, "--threads", str(a.threads)]
     for k in ("diann", "lib_dir", "apd_python", "apd_model"):
@@ -156,48 +142,28 @@ def main():
     library = run([sys.executable, "-u", os.path.join(TOOLS, "diann_library.py")] + lib_args)
     if not library.endswith(".fdlib") or not os.path.isfile(library):
         sys.exit(f"error: no library made (last line: {library})")
-    entrap_ids = ""
-    if entr:
-        entrap_ids = os.path.join(wd, "entrapment_ids.txt")
-        if not os.path.isfile(entrap_ids):
-            table = _library_table(library)
-            run([sys.executable, "-u", os.path.join(HERE, "entrapment_ids.py"), "--library", table,
-                 "--entrap-fasta", entr, "--out", entrap_ids])
     log(f"library: {library}")
     if stop == 1:
         return
 
-    # 3. config
-    if not a.runs or not a.labels:
-        sys.exit("error: give --runs and --labels for the config")
-    cfg_path = os.path.join(wd, "qc_train.json")
-    cfg = dict(EXAMPLE)
-    if os.path.isfile(cfg_path):
-        with open(cfg_path, encoding="utf-8") as f:
-            cfg.update({k: v for k, v in json.load(f).items() if k in ("train", "slurm", "panel_min_frac",
-                                                                        "test_frac", "label_q", "keep_dumps")})
-    runs = run_patterns(a.runs)
-    names_all = run_names(runs)
-    if not names_all:
-        sys.exit("error: no .mzML runs found in --runs (convert .raw first; the interface does it by itself)")
-    cfg.update({
-        "fastdia": fastdia, "library": library, "runs": runs, "labels": [os.path.abspath(x) for x in a.labels],
-        "label_mode": a.label_mode, "entrapment_ids": entrap_ids, "workdir": wd, "threads": a.run_threads,
-        "jobs": a.jobs, "model_name": a.model_name, "label": a.description or a.model_name,
-        "test_runs": pick(names_all, a.test_runs), "reference_runs": pick(names_all, a.reference_runs),
-        "note": f"FASTA {os.path.basename(combined)}; labels: " + ", ".join(os.path.basename(x) for x in a.labels),
-    })
-    with open(cfg_path, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
-    log(f"config: {cfg_path} ({len(names_all)} runs, {len(cfg['test_runs']) or 'random 10%'} test, "
-        f"{len(cfg['reference_runs']) or 'all training'} reference)")
-    if stop == 2:
-        return
-
-    # 4. train
-    run([sys.executable, "-u", os.path.join(HERE, "train_pipeline.py"), "--config", cfg_path, "all"])
-    log(f"model: {os.path.join(wd, 'model', a.model_name + '.fdqc')}; panel library: {os.path.join(wd, 'panel.fdlib')}")
-    log(f"check {os.path.join(wd, 'test_summary.tsv')}: entrapment_fdp_percent must be below 1 on every test run")
+    # 3. train
+    runs = expand(a.runs)
+    if not runs or not a.labels:
+        sys.exit("error: give --runs and --labels for the training")
+    labels = [as_tsv(x, k, os.path.join(wd, "labels")) for k, x in enumerate(expand(a.labels))]
+    cmd = [fastdia, "qc-train", "--lib", library, "--out-dir", wd, "--label", a.description or "HeLa QC"]
+    for key, values in (("run", runs), ("labels", labels), ("test-runs", a.test_runs),
+                        ("reference-runs", a.reference_runs)):
+        for v in values:
+            cmd += ["--" + key, v]
+    if entr:
+        cmd += ["--entrapment", entr]
+    if a.label_mode == "any":
+        cmd += ["--any-label"]
+    if a.threads:
+        cmd += ["--threads", str(a.threads)]
+    run(cmd)
+    log(f"check {os.path.join(wd, 'test.tsv')}: the real error rate (entrapment_fdp) must be below 1% on every test run")
 
 
 def _find_fastdia():
@@ -209,17 +175,6 @@ def _find_fastdia():
         if os.path.isfile(p):
             return p
     return shutil.which("fastdia") or "fastdia"
-
-
-def _library_table(fdlib):
-    """The DIA-NN target table next to an .fdlib (<name>.parquet), for the entrapment precursor list."""
-    base = fdlib[:-len(".fdlib")]
-    if base.endswith(".pdecoy"):
-        base = base[:-len(".pdecoy")]
-    if os.path.isfile(base + ".parquet"):
-        return base + ".parquet"
-    sys.exit(f"error: the entrapment check needs the DIA-NN library table {os.path.basename(base)}.parquet next to "
-             f"{fdlib}; use --predictor diann, or --entrapment none")
 
 
 if __name__ == "__main__":

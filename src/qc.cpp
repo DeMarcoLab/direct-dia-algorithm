@@ -16,22 +16,26 @@
 
 namespace fastdia {
 
+std::vector<std::string> split_row(const std::string& line, char sep) {
+  std::vector<std::string> out(1);
+  bool quoted = false;
+  for (size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (c == '"') {
+      if (quoted && i + 1 < line.size() && line[i + 1] == '"') out.back() += line[++i];
+      else quoted = !quoted;
+    } else if (c == sep && !quoted) {
+      out.emplace_back();
+    } else if (c != '\r') {
+      out.back() += c;
+    }
+  }
+  return out;
+}
+
 namespace {
 
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
-
-std::vector<std::string> split(const std::string& line, char sep) {
-  std::vector<std::string> out;
-  std::string cur;
-  for (char ch : line) {
-    if (ch == sep) { out.push_back(cur); cur.clear(); }
-    else if (ch != '\r') cur += ch;
-  }
-  out.push_back(cur);
-  for (auto& s : out)
-    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
-  return out;
-}
 
 double median(std::vector<double> v) {
   v.erase(std::remove_if(v.begin(), v.end(), [](double x) { return !std::isfinite(x); }), v.end());
@@ -79,7 +83,7 @@ PanelSpec read_panel(const std::string& path) {
   std::string line;
   if (!std::getline(in, line)) throw std::runtime_error("panel " + path + " is empty");
   const char sep = line.find('\t') != std::string::npos ? '\t' : ',';
-  const auto head = split(line, sep);
+  const auto head = split_row(line, sep);
   int c_id = -1, c_rt = -1;
   for (int k = 0; k < static_cast<int>(head.size()); ++k) {
     if (head[k] == "Precursor.Id") c_id = k;
@@ -89,7 +93,7 @@ PanelSpec read_panel(const std::string& path) {
   PanelSpec p;
   while (std::getline(in, line)) {
     if (line.empty() || line == "\r") continue;
-    const auto f = split(line, sep);
+    const auto f = split_row(line, sep);
     if (static_cast<int>(f.size()) <= c_id) continue;
     p.precursor_id.push_back(f[c_id]);
     if (c_rt >= 0) {

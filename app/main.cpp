@@ -1,4 +1,5 @@
 // fastdia command line. Run `fastdia help` for the options; docs/usage.md explains them.
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <cstdio>
@@ -22,6 +23,7 @@
 #include "fastdia/protein_fdr.hpp"
 #include "fastdia/qc.hpp"
 #include "fastdia/qc_model.hpp"
+#include "fastdia/qc_train.hpp"
 #include "fastdia/scout.hpp"
 #include "fastdia/synthetic.hpp"
 
@@ -52,6 +54,8 @@ usage:
                      Thermo .raw to indexed mzML, for other programs (search reads .raw files directly)
   fastdia mods       [--all]   the modifications fastdia knows (common ones, or all of UniMod), as a table
   fastdia qc         --lib PANEL.fdlib --model MODEL.fdqc --run FILE.mzML [--run ...] [--qc-json FILE] [options]
+  fastdia qc-train   --lib FULL.fdlib --run FILE|FOLDER [--run ...] --labels REPORT.tsv [--labels ...] --out-dir DIR
+                     [--entrapment FILE.fasta] [options]
   fastdia subset-lib --lib FILE.fdlib --keep PANEL.tsv --out-lib PANEL.fdlib [--label NAME]
   fastdia bench    [--proteins N] [--protein-fraction F] [--present F] [--scout-top N] [options]
   fastdia simulate --proteins N --out-mzml FILE --out-fasta FILE [--out-lib FILE.tsv] [--protein-fraction F] [--present F]
@@ -98,13 +102,24 @@ library:
 
 HeLa QC mode (docs/qc-mode.md):
   qc                    searches a fixed panel library with a frozen network trained on earlier runs
-                        (tools/qc/), instead of training classifiers on each run, and writes a QC report.
+                        (qc-train), instead of training classifiers on each run, and writes a QC report.
   --model FILE          the frozen network (.fdqc). Without it, qc uses the normal per-run classifiers
-                        (training-data mode: use it with --dump-features to make training data).
   --qc-json FILE        QC report (default: <run name>.qc.json next to --out); metrics, timings, z-scores
                         against the training runs and flags
-  --dump-features FILE  write every candidate's features (TSV) for tools/qc/make_training_set.py; with
-                        several runs, the run name is added before the extension
+  --set-reference       store the metrics of these runs in the model as the normal range (at least 3 good runs)
+  qc-train              makes the panel and the network from earlier runs and their search results
+                        (docs/qc-training.md). Run it again to continue; finished runs are reused.
+  --labels FILE         DIA-NN, Spectronaut or fastdia report (.tsv, .csv) of the runs; repeat for more.
+                        A precursor counts when every report that covers the run has it
+  --any-label           ... when any report has it
+  --entrapment FILE     FASTA of proteins in the library that cannot be in the sample (e.g. Arabidopsis), to
+                        measure the real error rate on the test runs
+  --test-runs NAME      runs kept out of the training (wildcards allowed; default: a random 10%)
+  --reference-runs NAME runs that define the normal range (wildcards allowed; default: all training runs)
+  --min-frac F          a precursor joins the panel when it is in this share of the training runs (0.5)
+  --epochs N            passes over the training data (20)
+  --job K/N             prepare only every Nth run, starting at run K (0 to N-1): N computers or cluster jobs share
+                        the work. Then run once without --job
   subset-lib            keeps the precursors listed in --keep (Precursor.Id, optional iRT column with
                         empirical RTs) and their decoys; the panel RTs replace the predicted ones
 
@@ -174,7 +189,8 @@ Args parse_args(int argc, char** argv, int from) {
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
       "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
       "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "instrument", "nce",
-      "decoys", "in", "raw", "out-dir", "overwrite", "qc-json", "dump-features", "keep", "seed"};
+      "decoys", "in", "raw", "out-dir", "overwrite", "qc-json", "set-reference", "keep", "seed", "labels",
+      "any-label", "entrapment", "test-runs", "reference-runs", "min-frac", "epochs", "job"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -733,6 +749,7 @@ int qc_cmd(const Args& a) {
   std::ofstream(out).close();
   bool first = true;
   int n_flags = 0;
+  std::vector<std::vector<std::pair<std::string, double>>> all_metrics;
   for (size_t k = 0; k < runs.size(); ++k) {
     const std::string& path = runs[k];
     show_run(k, runs.size(), path, t_all);
@@ -743,16 +760,11 @@ int qc_cmd(const Args& a) {
     const double t_read = secs(t_run);
     progress::Log() << "read " << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
               << run.n_cycles() << " cycles (read + index " << fixed1(t_read) << " s)";
-    if (a.count("dump-features"))
-      sp.dump_features = runs.size() == 1 ? get(a, "dump-features", "") : with_tag(get(a, "dump-features", ""), run_stem(path));
     Calibration cal;
     StepTimes t;
     const RunResult r = search_run(lib, run, sp, &cal, &t);
-    if (!sp.dump_features.empty()) {  // the features a QC model may use with these settings (tools/qc/)
-      std::ofstream ff(sp.dump_features + ".qcfeatures.txt");
-      for (int f : qc_feature_default()) ff << feature_name(f) << '\n';
-    }
     const auto metrics = qc_metrics(lib, run, cal, r, rs, sp.report_fdr);
+    all_metrics.push_back(metrics);
     const std::string tmp = out + ".part";
     write_report(tmp, lib, run, r, sp.report_fdr);
     {
@@ -786,7 +798,61 @@ int qc_cmd(const Args& a) {
               << 100 * sp.report_fdr << "% FDR; MS2 " << metric("ms2_ppm_median") << " ppm, FWHM "
               << metric("fwhm_median_s") << " s; " << nf << " flags -> " << json << " (" << fixed1(t_total) << " s)";
   }
+  if (a.count("set-reference")) {
+    if (!frozen || runs.size() < 3) throw std::runtime_error("--set-reference needs --model and at least 3 runs");
+    model.reference = qc_reference(all_metrics);
+    save_qc_model(get(a, "model", ""), model);
+    progress::Log() << "normal range of " << runs.size() << " runs stored in " << get(a, "model", "");
+  }
   std::cerr << "report: " << out << " (" << n_flags << " QC flags in all; total " << fixed1(secs(t_all)) << " s)\n";
+  return 0;
+}
+
+// Files as given; from a folder, every .mzML and .raw file, but not the .raw file of an .mzML.
+std::vector<std::string> run_files(const std::vector<std::string>& items) {
+  std::vector<std::string> out;
+  for (const auto& item : items) {
+    if (!std::filesystem::is_directory(item)) { out.push_back(item); continue; }
+    std::map<std::string, std::string> found;
+    for (const auto& e : std::filesystem::directory_iterator(item)) {
+      std::string ext = e.path().extension().string();
+      for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (ext == ".mzml") found[qc_run_name(e.path().string())] = e.path().string();
+      else if (ext == ".raw") found.emplace(qc_run_name(e.path().string()), e.path().string());
+    }
+    if (found.empty()) throw std::runtime_error("no .mzML or .raw files in the folder " + item);
+    for (const auto& f : found) out.push_back(f.second);
+  }
+  return out;
+}
+
+int qc_train_cmd(const Args& a) {
+  auto all = [&](const char* key) {
+    std::vector<std::string> v;
+    for (auto r = a.equal_range(key); r.first != r.second; ++r.first) v.push_back(r.first->second);
+    return v;
+  };
+  if (!a.count("lib") || !a.count("run") || !a.count("labels") || !a.count("out-dir"))
+    throw std::runtime_error("qc-train needs --lib, --run, --labels and --out-dir");
+  set_threads(a);
+  QcTrainParams p;
+  p.runs = run_files(all("run"));
+  p.reports = all("labels");
+  p.test_runs = all("test-runs");
+  p.reference_runs = all("reference-runs");
+  p.entrapment_fasta = get(a, "entrapment", "");
+  p.out_dir = get(a, "out-dir", "");
+  p.label = get(a, "label", "HeLa QC");
+  p.version = FASTDIA_VERSION;
+  p.any_report = get(a, "any-label", "0") != "0";
+  p.min_frac = std::stod(get(a, "min-frac", "0.5"));
+  p.epochs = std::stoi(get(a, "epochs", "20"));
+  p.seed = std::stoull(get(a, "seed", "1"));
+  p.search = search_params(a);
+  if (a.count("job") && (std::sscanf(get(a, "job", "").c_str(), "%d/%d", &p.job, &p.jobs) != 2 || p.jobs < 1 || p.job < 0 || p.job >= p.jobs))
+    throw std::runtime_error("--job needs K/N, with K from 0 to N-1");
+  if (p.entrapment_fasta.empty()) progress::Log() << "warning: without --entrapment, the real error rate is not checked";
+  qc_train(library_from_file(get(a, "lib", ""), a), p);
   return 0;
 }
 
@@ -902,7 +968,7 @@ int main(int argc, char** argv) {
     if (cmd == "mods") return mods_cmd(parse_args(argc, argv, 2));
     const Args a = parse_args(argc, argv, 2);
     progress::start_clock();
-    if (cmd == "search" || cmd == "qc" || cmd == "predict-lib") {
+    if (cmd == "search" || cmd == "qc" || cmd == "qc-train" || cmd == "predict-lib") {
       const char* every = std::getenv("FASTDIA_PROGRESS");
       const bool set = every && *every;  // by tools/gui.py, for its progress bar
       progress::enable(set ? std::atof(every) : 30, set);
@@ -914,6 +980,7 @@ int main(int argc, char** argv) {
     if (cmd == "import-lib") return import_cmd(a);
     if (cmd == "digest") return digest_cmd(a);
     if (cmd == "qc") return qc_cmd(a);
+    if (cmd == "qc-train") return qc_train_cmd(a);
     if (cmd == "subset-lib") return subset_lib_cmd(a);
     if (cmd == "predict-lib") return predict_lib_cmd(a);
     if (cmd == "apd-check") return apd_check_cmd(a);

@@ -69,6 +69,7 @@ TEST(scout_search_end_to_end) {
   add_decoys(lib, fp);
   flatten(lib, FlattenParams{});
   SearchParams sp;
+  sp.stage2_q = 0;  // slow, and the same for both searches; end_to_end_synthetic covers it
   const RunResult full = search_run(lib, run, sp);
   ScoutParams sc;
   sc.top_n = 3;

@@ -1,5 +1,5 @@
 // HeLa QC mode (docs/qc-mode.md): a frozen scoring network,
-// trained offline by tools/qc/train_qc_model.py on DIA-NN/Spectronaut results of earlier QC runs, scores the
+// trained offline by qc_train.cpp on DIA-NN/Spectronaut results of earlier QC runs, scores the
 // candidates of a fixed panel library instead of the per-run classifiers. Written fresh for fastdia.
 //
 // The .fdqc file is plain text, so it is portable and can be read and diffed:

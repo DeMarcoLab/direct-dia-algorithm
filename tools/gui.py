@@ -131,7 +131,15 @@ O = {  # name: (kind, default, help[, choices])
                ["predicted", "mutated"]),
     "in": ("path", None, "Input table to check against peptdeep"),
     "qc-json": ("path", None, "QC report (default: <run name>.qc.json next to the report)"),
-    "dump-features": ("path", None, "Write every candidate's features, to make training data"),
+    "set-reference": ("flag", None, "Store the metrics of these runs in the model as the normal range (at least 3 good runs)"),
+    "labels": ("paths", None, "Search reports of the runs: DIA-NN, Spectronaut or fastdia (.tsv, .csv)"),
+    "any-label": ("flag", None, "A precursor counts when any report has it (default: every report that covers the run)"),
+    "entrapment": ("path", None, "FASTA of proteins in the library that cannot be in the sample, to measure the real error rate"),
+    "test-runs": ("list", None, "Run names kept out of the training, wildcards allowed (default: a random 10%)"),
+    "reference-runs": ("list", None, "Run names that define the normal range, wildcards allowed (default: all training runs)"),
+    "min-frac": ("float", "0.5", "A precursor joins the panel when it is in this share of the training runs"),
+    "epochs": ("int", "20", "Passes over the training data"),
+    "job": ("text", None, "K/N: prepare only every Nth run, starting at run K, to share the work between computers"),
     "keep": ("path", None, "Panel table: precursors to keep (Precursor.Id, optional iRT)"),
     "proteins": ("int", None, "Number of simulated proteins"),
     "protein-fraction": ("float", "1", "Share of proteins in the sample"),
@@ -154,9 +162,14 @@ FASTDIA_COMMANDS = {  # command: (title, description, [(option, required, overri
                + DIGEST + SEARCH_SWITCHES),
     "qc": ("fastdia qc", "HeLa QC: search a fixed panel with a pretrained network, in seconds.",
            [("lib", True, {"help": "Panel library (.fdlib) made when the model was trained"}),
-            ("model", False, {"help": "QC model (.fdqc). Without it: per-run training (to make training data)"}),
+            ("model", False, {"help": "QC model (.fdqc). Without it: classifiers are trained on the run"}),
             ("run", True), ("out", False, {"default": "report.tsv", "help": "Report (TSV)"}), "qc-json", "threads",
-            "fdr", "dump-features", "top-fragments"] + SEARCH_SWITCHES),
+            "fdr", "set-reference", "top-fragments"] + SEARCH_SWITCHES),
+    "qc-train": ("fastdia qc-train", "Train the HeLa QC model on earlier runs and their search results.",
+                 [("lib", True, {"help": "Full library (.fdlib), entrapment proteins included"}), ("run", True),
+                  ("labels", True), ("out-dir", True, {"help": "Folder for the model, the panel and the test results"}),
+                  "entrapment", "any-label", "test-runs", "reference-runs", "label", "min-frac", "epochs", "job",
+                  ("seed", False, {"default": "1", "help": "Random seed of the training"}), "threads", "fdr"] + SEARCH_SWITCHES),
     "predict-lib": ("fastdia predict-lib", "Make a library from a FASTA with AlphaPeptDeep, inside fastdia.",
                     [("fasta", True), ("out-lib", True),
                      ("model", False, {"help": "AlphaPeptDeep weights (default ~/.fastdia/models/alphapeptdeep-v3.fdmodel)"}),
@@ -186,8 +199,7 @@ FASTDIA_COMMANDS = {  # command: (title, description, [(option, required, overri
 
 PY_TOOLS = ["fastdia_run.py", "diann_library.py", "compare_with_diann.py", "entrapment.py", "diann_scout.py",
             "mzml_index.py", "alphapeptdeep_library.py", "apd_weights.py", "apd_check.py", "check_env.py",
-            "qc/train_pipeline.py", "qc/build_panel.py", "qc/make_training_set.py", "qc/train_qc_model.py",
-            "qc/add_reference.py", "qc/entrapment_ids.py", "qc/train_qc.py", "fetch_fasta.py"]
+            "qc/train_qc.py", "fetch_fasta.py"]
 
 # The guided pages: (id, menu group, title, description, form, options shown first, preset values)
 GUIDED = [
@@ -408,10 +420,9 @@ RUN_EXT = (".mzml", ".raw")
 
 # How a form treats Thermo .raw files in its runs. Forms whose runs only fastdia reads can use them directly (the
 # fastdia-raw helper, docs/usage.md section 3); the forms that run DIA-NN convert by default, so both programs get the
-# same file, and the QC training takes mzML only.
+# same file.
 RAW_DIRECT, RAW_CONVERT = "read directly", "convert to mzML first"
-RAW_BY_DEFAULT_DIRECT = {"fastdia:search", "fastdia:qc", "py:fastdia_run.py"}
-RAW_ONLY_CONVERT = {"py:qc/train_qc.py"}
+RAW_BY_DEFAULT_DIRECT = {"fastdia:search", "fastdia:qc", "fastdia:qc-train", "py:fastdia_run.py", "py:qc/train_qc.py"}
 
 
 def add_raw_fields(form):
@@ -419,16 +430,13 @@ def add_raw_fields(form):
     at = [i for i, f in enumerate(form["fields"]) if f["name"] in RUN_FIELDS]
     if not at:
         return
-    page_field = {"flag": None, "required": False, "gui": True, "default": None, "choices": None}
-    extra = []
-    if form["id"] not in RAW_ONLY_CONVERT:
-        direct = form["id"] in RAW_BY_DEFAULT_DIRECT
-        extra.append(dict(page_field, name="raw-files", kind="choice", choices=[RAW_DIRECT, RAW_CONVERT],
-                          default=RAW_DIRECT if direct else RAW_CONVERT,
-                          help="Reading directly needs no mzML file." if direct else
-                               "The .mzML files are kept next to the .raw files and reused, so DIA-NN and fastdia "
-                               "read the same file."))
-    form["fields"][at[-1] + 1:at[-1] + 1] = extra
+    direct = form["id"] in RAW_BY_DEFAULT_DIRECT
+    field = {"flag": None, "required": False, "gui": True, "name": "raw-files", "kind": "choice",
+             "choices": [RAW_DIRECT, RAW_CONVERT], "default": RAW_DIRECT if direct else RAW_CONVERT,
+             "help": "Reading directly needs no mzML file." if direct else
+                     "The .mzML files are kept next to the .raw files and reused, so DIA-NN and fastdia read the same "
+                     "file."}
+    form["fields"].insert(at[-1] + 1, field)
 
 
 def ask_raw_reader(fastdia):

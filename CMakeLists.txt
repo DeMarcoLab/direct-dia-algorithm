@@ -54,6 +54,7 @@ add_library(fastdia_core STATIC
   src/progress.cpp
   src/thermo_raw.cpp
   src/convert.cpp
+  src/qc_train.cpp
   src/mods.cpp)
 target_include_directories(fastdia_core PUBLIC include)
 target_link_libraries(fastdia_core PRIVATE fastdia_miniz)
