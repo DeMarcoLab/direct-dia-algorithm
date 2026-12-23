@@ -1,6 +1,6 @@
 // Gradient-boosted decision trees for binary classification (logistic loss), histogram based.
 // Written fresh for fastdia (no library): used as a final rescoring stage on the borderline
-// peaks (docs/reports/scores.md, "Accept low scores first"). Histograms are built on all threads (split
+// peaks (docs/how-it-works.md, step 9). Histograms are built on all threads (split
 // by feature), with the same result for any thread count.
 #pragma once
 #include <cstdint>

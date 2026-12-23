@@ -5,7 +5,7 @@
     python tools/qc/make_training_set.py --features RUN.features.tsv \
         --labels diann/report.parquet spectronaut/report.tsv [--mode consensus] --out RUN.npz
 
-Labels, per candidate peak group (docs/reports/proposal-pretrained-hela-model.md section 4):
+Labels, per candidate peak group (docs/qc-mode.md):
   positive  a target precursor reported at q <= --q by the label reports (all of them with --mode consensus,
             at least one with --mode any), at the candidate closest to the reported RT, within --rt-tol min
   negative  every decoy candidate, and candidates of positive precursors more than 3 x --rt-tol away from the

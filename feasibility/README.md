@@ -1,7 +1,7 @@
 # Feasibility test: protein-guided scout search
 
-Offline check of the idea in [docs/reports/proposal-protein-guided-search.md](../docs/reports/proposal-protein-guided-search.md),
-run 2026-12-14 on two public DIA-NN reports. No raw data were searched.
+Offline estimate of what the [scout-then-expand search](../docs/how-it-works.md#scout-then-expand-search) can save and
+lose, from two public DIA-NN reports. No raw data were searched. fastdia's peptide ranking is the **heuristic** below.
 
 ## Question
 
@@ -62,7 +62,7 @@ Per run (k = 3, learned_cv), median protein recall is 89.8 % (E. coli) and 79.4 
 
 ## What this says
 
-1. **The speedup estimate in the proposal holds.** About 1.5x on a deep proteome, about 6-8x on low-input samples.
+1. **The search gets faster.** About 1.5x on a deep proteome, about 6-8x on low-input samples.
 2. **The cost is protein recall.** At k = 3, the best ranking loses about 11 % of proteins (deep) and about 17 %
    (single-cell). The lost proteins are mostly ones with very few identified peptides: peptide recall stays at
    95-98 %. That is still a loss most users would not accept for protein-level work.
@@ -76,18 +76,10 @@ Per run (k = 3, learned_cv), median protein recall is 89.8 % (E. coli) and 79.4 
   a 5-8 % library has fewer decoys and targets competing, so its classifier and FDR behave differently. It could find
   some peptides the full search missed, or lose some. Needs a real two-stage run to confirm.
 - **learned_cv is trained on the same experiment** (different proteins, same runs). Real use would train on earlier runs.
-- **No FDR effects measured.** This test cannot see the protein-FDR bias described in the proposal; that needs a real
+- **No FDR effects measured.** This test cannot see a bias in the protein FDR; that needs a real
   search with symmetric decoys and an entrapment check.
 - **Peptide-level sizes.** DIA-NN's real library also expands by charge and variable mods; the ratios should be similar.
-- **Only two datasets**, neither from Alex's instrument.
-
-## Next steps
-
-1. Repeat on Alex's own DIA-NN reports (several runs from the instrument and gradient that matter most).
-2. Improve the ranking: add a real detectability model (Pfly / DLOmix), predicted RT and MS2 from a DL predictor,
-   and an interference term from the DIA window scheme.
-3. Run a real two-stage search with DIA-NN from the outside (filter the predicted library, search, collect proteins,
-   search again with fixed tolerances) and compare wall time, IDs and entrapment FDR against a normal search.
+- **Only two datasets.**
 
 ## Reproduce
 

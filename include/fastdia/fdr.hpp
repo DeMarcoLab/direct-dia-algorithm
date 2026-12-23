@@ -28,16 +28,13 @@ struct FdrParams {
   int nn_ensemble = 2;        // networks per fold; their logits are averaged
   int nn_epochs = 12;
   int nn_hidden1 = 32, nn_hidden2 = 16;
-  double nn_train_q = 0.05;   // positives for the network (0.05 also teaches it weak IDs with clean MS1: +4%, docs/reports/scores.md)
+  double nn_train_q = 0.05;   // positives for the network (0.05 also teaches it weak IDs with clean MS1: +4%, docs/how-it-works.md)
   double nn_lr = 3e-3;
   int nn_batch = 128;
   int64_t nn_neg_extra = 20000;  // negatives = 5 x positives + this (subsampled decoys)
   uint64_t seed = 7;
-  // Feature names (prefixes) the network does not see. 2026-12-16 to 12-19 these were the absolute-
-  // intensity scores (Alex: many weak fragments should beat 2 strong ones). Since 2026-12-20 the
-  // intensity scores are back in and the matched-fragment counts and cross-candidate deltas are out:
-  // with today's feature set that gave +2.5% at a real 1% FDR on runs 01-03 together with stage 2 on
-  // the top-3 peaks (docs/reports/scores.md, Alex chose it as default).
+  // Feature names (prefixes) the network does not see: the matched-fragment counts and cross-candidate
+  // deltas. Leaving them out gave +2.5% IDs at a real 1% FDR together with stage 2 on the top-3 peaks.
   std::vector<std::string> nn_exclude = {"matched", "frac_lib", "x_"};
 };
 

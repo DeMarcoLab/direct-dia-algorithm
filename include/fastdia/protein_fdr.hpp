@@ -5,7 +5,7 @@
 // Each group is scored by its best precursor. Decoy precursors carry their target's proteins, so every
 // group has a target and a decoy score: only the higher of the two is kept ("picked"), and q-values are
 // decoys / targets over the picked list. This keeps the decoy count honest at the protein level, where a
-// plain union of precursor-level IDs is not controlled (docs/reports/fastdia-id-gap.md).
+// plain union of precursor-level IDs is not controlled (docs/how-it-works.md).
 #pragma once
 #include <cstdint>
 #include <string>
@@ -27,7 +27,7 @@ struct GroupFdr {
 // precursor_q (optional): per library row. Then q-values are computed separately for groups with one
 // and with two or more precursors at q <= strat_q (counted on the winning side, target or decoy).
 // False protein IDs are almost all one-precursor groups: pooled with the multi-precursor groups, which
-// are nearly all true, their error is diluted (HeLa + Arabidopsis entrapment, 2026-12-20: real protein
+// are nearly all true, their error is diluted (HeLa + Arabidopsis entrapment: real protein
 // FDR 0.9-1.4% at nominal 1% pooled, 0.2-0.8% stratified). Separate FDR for single-hit proteins.
 GroupFdr group_fdr(const Library& lib, const std::vector<float>& score, bool genes,
                    const std::vector<float>* precursor_q = nullptr, double strat_q = 0.01);

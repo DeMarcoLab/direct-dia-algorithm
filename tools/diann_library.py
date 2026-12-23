@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _deps import require  # noqa: E402
 import mods as modlist  # noqa: E402
 
-# Digest defaults: Spectronaut's (2026-12-21): length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term) and
+# Digest defaults: Spectronaut's: length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term) and
 # Oxidation (M) variable, up to 5 of them, initiator Met removed or kept. var_mods = max variable mods per peptide.
 DEFAULTS = dict(missed_cleavages=1, min_length=7, max_length=52, min_charge=2, max_charge=3,
                 min_mz=400.0, max_mz=1200.0, var_mods=5, fixed_mods=modlist.DEFAULT_FIXED,
@@ -103,7 +103,7 @@ def add_library_args(ap):
     ap.add_argument("--decoys", choices=["predicted", "mutated"], default="predicted",
                     help="fastdia only. predicted (default): DIA-NN also predicts a shuffled copy of the FASTA, used as decoys; "
                          "mutated: fastdia mutates two residues of each target (faster to build, but ~2x the real "
-                         "FDR in an entrapment test, docs/reports/fastdia-id-gap.md)")
+                         "FDR in an entrapment test, docs/how-it-works.md)")
 
 
 def uniprot_fasta(spec):

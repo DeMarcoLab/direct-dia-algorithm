@@ -1,14 +1,11 @@
-# Installing fastdia from a ready-made download
+# Installing fastdia
 
-No compiler, conda or Python needed. Each [release](https://github.com/DeMarcoLab/fastdia/releases) has a
-download for every system. Each one holds the `fastdia` program, AlphaPeptDeep's pre-trained model and the
-[browser interface](gui.md) with its own small Python, so after installing you **click the fastdia icon** and
-analyse runs in your browser, without typing commands. To build from source instead, see
-[Getting started](getting-started.md).
+The installers need no compiler, conda or Python. They contain the `fastdia` program, the
+[browser interface](gui.md), the AlphaPeptDeep model and the reader for Thermo `.raw` files. To compile fastdia yourself, see
+[Building from source](#building-from-source).
 
-**Current version: 0.0.8** (22 December 2026). Click a file to download it. All versions, release notes and
-checksums: [Releases page](https://github.com/DeMarcoLab/fastdia/releases) (the newest is always
-[here](https://github.com/DeMarcoLab/fastdia/releases/latest)).
+**Current version: 0.0.8** ([all versions and release notes](https://github.com/DeMarcoLab/fastdia/releases)). Version 0.0.8
+converts `.raw` files to mzML before searching; later versions read them directly.
 
 | System | Double-click installer (recommended) | Or unpack and run |
 |---|---|---|
@@ -17,67 +14,47 @@ checksums: [Releases page](https://github.com/DeMarcoLab/fastdia/releases) (the 
 | Linux, x86-64, any distribution | [fastdia-0.0.8-linux-x86_64.AppImage](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.8/fastdia-0.0.8-linux-x86_64.AppImage) (76 MB) | [fastdia-0.0.8-linux-x86_64.tar.gz](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.8/fastdia-0.0.8-linux-x86_64.tar.gz) (81 MB) |
 | Servers and Slurm clusters | Docker or Apptainer image `ghcr.io/demarcolab/fastdia:0.0.8` ([below](#servers-and-slurm-clusters-container-image)) | |
 
-Checksums: [SHA256SUMS](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.8/SHA256SUMS).
-
-The downloads are not signed with a paid developer certificate, so Windows and macOS warn the first time.
-That is expected; the steps below get past it. 
+Checksums: [SHA256SUMS](https://github.com/DeMarcoLab/fastdia/releases/download/v0.0.8/SHA256SUMS). The installers are not
+signed, so Windows and macOS show a warning the first time.
 
 ## Windows
 
-1. Double-click `fastdia-0.0.8-windows-x64-setup.exe`.
-2. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
-3. Click through the installer. It installs for your user only (no administrator rights needed), puts a
-   **fastdia** icon on the desktop and in the Start menu, and adds fastdia to your PATH.
-4. Double-click the **fastdia** icon: your browser opens the fastdia page. No extra window opens. When you are done, click **Quit fastdia** at the bottom of the left menu, or just close the tab: fastdia stops by itself a few minutes later (never while a run is still going). Clicking the icon again while it runs reopens the same page. Messages are written to `~/.fastdia/gui.log`.
-   **fastdia command prompt** in the Start menu opens a
-   terminal for `fastdia` commands.
+1. Double-click the `setup.exe`. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
+2. Follow the installer. It installs for your user only and needs no administrator rights.
+3. Double-click the **fastdia** icon on the desktop. For commands, open **fastdia command prompt** in the Start menu.
 
-Uninstall from Settings > Apps, like any program. The `.zip` holds the same files: unpack it anywhere and run
-`bin\fastdia.exe`.
+Uninstall in Settings > Apps. The `.zip` needs no installation: unpack it and run `bin\fastdia.exe`.
 
 ## macOS
 
-1. Double-click `fastdia-0.0.8-macos-universal.pkg`. macOS says it "cannot verify the developer". Click **Done**
-   (not "Move to Bin"), then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
-   Alternatively, right-click the .pkg in Finder and choose **Open**.
-2. Click through the installer. It puts the **fastdia** app in Applications and the `fastdia` command in
-   `/usr/local/bin`.
-3. Open **fastdia** from Applications or Launchpad: your browser opens the fastdia page. No extra window opens. When you are done, click **Quit fastdia** at the bottom of the left menu, or just close the tab: fastdia stops by itself a few minutes later (never while a run is still going). Clicking the icon again while it runs reopens the same page. Messages are written to `~/.fastdia/gui.log`.
-   (Commands: `fastdia help` in Terminal.)
+1. Double-click the `.pkg`. When macOS cannot verify the developer, click **Done**, then **System Settings > Privacy &
+   Security > Open Anyway**.
+2. Follow the installer. It adds **fastdia** to Applications and the `fastdia` command to `/usr/local/bin`.
+3. Open **fastdia** from Applications.
 
-To remove it: `sudo rm -rf /Applications/fastdia.app /usr/local/bin/fastdia /usr/local/bin/fastdia-gui
-/usr/local/share/fastdia /usr/local/share/doc/fastdia`.
+To use the `.tar.gz` instead, unpack it, run `xattr -dr com.apple.quarantine` on the folder once and start `bin/fastdia`.
+Uninstall:
 
-From the `.tar.gz` instead: unpack it, then remove the download quarantine once with
-`xattr -dr com.apple.quarantine fastdia-0.0.8-macos-universal` and run `fastdia-0.0.8-macos-universal/bin/fastdia`.
+```bash
+sudo rm -rf /Applications/fastdia.app /usr/local/bin/fastdia /usr/local/bin/fastdia-gui \
+    /usr/local/share/fastdia /usr/local/share/doc/fastdia
+```
 
 ## Linux
 
-The AppImage is one file that runs on any x86-64 distribution:
-
 ```bash
-chmod +x fastdia-0.0.8-linux-x86_64.AppImage
-./fastdia-0.0.8-linux-x86_64.AppImage          # opens the browser interface (also by double-click)
-./fastdia-0.0.8-linux-x86_64.AppImage help     # any fastdia command
+chmod +x fastdia-*-linux-x86_64.AppImage
+./fastdia-*-linux-x86_64.AppImage          # browser interface
+./fastdia-*-linux-x86_64.AppImage help     # any fastdia command
 ```
 
-If it says FUSE is missing, run it with `--appimage-extract-and-run` as the first argument, or use the
-`.tar.gz`: unpack it anywhere and run `bin/fastdia-gui` for the interface or `bin/fastdia` for commands (the
-program is one static file with no dependencies). To
-type just `fastdia`, put the AppImage or `bin/fastdia` on your PATH, for example
-`ln -s "$PWD/fastdia-0.0.8-linux-x86_64/bin/fastdia" ~/.local/bin/fastdia`.
+If FUSE is missing, add `--appimage-extract-and-run` as the first argument, or unpack the `.tar.gz` and run
+`bin/fastdia-gui` or `bin/fastdia`.
 
 ## Servers and Slurm clusters: container image
 
 ```bash
-docker pull ghcr.io/demarcolab/fastdia:0.0.8
 docker run --rm -v "$PWD":/data ghcr.io/demarcolab/fastdia:0.0.8 help
-```
-
-Most clusters run Apptainer (formerly Singularity) instead of Docker. Make the image file once, then use it in
-job scripts:
-
-```bash
 apptainer pull fastdia.sif docker://ghcr.io/demarcolab/fastdia:0.0.8
 ```
 
@@ -89,9 +66,69 @@ apptainer exec fastdia.sif fastdia search --lib human.fdlib --run run1.mzML \
     --threads "$SLURM_CPUS_PER_TASK" --out run1.tsv
 ```
 
-Apptainer sees your home and current folder by default; add `--bind /path/to/data` for other folders. To build
-the image yourself from the source: `docker build -t fastdia .` in the repository folder (the build downloads
-AlphaPeptDeep's model and Thermo's RawFileReader from GitHub).
+Apptainer sees your home and current folder; add `--bind /path/to/data` for others. `docker build -t fastdia .` builds the
+image from the source.
+
+## Building from source
+
+You need a C++17 compiler and CMake 3.16 or newer. Nothing is downloaded during the build.
+
+| System | Install |
+|---|---|
+| Ubuntu / Debian | `sudo apt install build-essential cmake git` |
+| Fedora / RHEL | `sudo dnf install gcc-c++ cmake git` |
+| macOS | `xcode-select --install`, then `brew install cmake libomp` |
+| Windows | [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++", and [Git](https://git-scm.com/download/win) |
+
+```bash
+git clone https://github.com/DeMarcoLab/fastdia.git
+cd fastdia
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure     # optional
+```
+
+The program is `build/fastdia` (`build\Release\fastdia.exe` on Windows). The build log must say
+`fastdia: OpenMP enabled`; otherwise fastdia uses one core.
+
+| CMake option | Effect |
+|---|---|
+| `-DFASTDIA_NATIVE=ON` | optimise for this computer's CPU; the program may not run on others |
+| `-DFASTDIA_AVX2=ON` | use AVX2 (x86-64 from 2013 on): about 5 % faster, same results |
+| `-DFASTDIA_OPENMP=OFF` | single-threaded, without the OpenMP runtime |
+| `-DFASTDIA_STATIC=ON` | link the C++ and OpenMP runtimes into the program |
+| `-DFASTDIA_WERROR=ON` | treat warnings as errors |
+
+Minimum versions: GCC 9, Visual Studio 2019 16.10, a current Apple Clang.
+
+### Python environment for the helper scripts
+
+The scripts in `tools/` and the browser interface of a source checkout use a conda environment with pinned versions
+(install [Miniforge](https://github.com/conda-forge/miniforge#install) first). It also contains a compiler and CMake; on
+Windows the Visual Studio Build Tools are still needed.
+
+```bash
+conda env create -f environment.yml      # once
+conda activate fastdia                   # in every new terminal
+python tools/check_env.py                # what is installed, what is missing
+```
+
+Update it with `conda env update -n fastdia -f environment.yml --prune`. Two optional additions:
+
+- `conda env update -n fastdia -f environment-raw.yml`: ThermoRawFileParser (Linux and Intel macOS).
+- `conda env create -f environment-alphapeptdeep.yml`: the original AlphaPeptDeep in PyTorch, for GPU prediction.
+
+### Thermo .raw reader
+
+Build it once with the [.NET 8 SDK](https://dotnet.microsoft.com/download) or newer (on Windows in Git Bash):
+
+```bash
+packaging/build-rawreader.sh build/rawreader linux-x64      # or osx-arm64, osx-x64, win-x64
+```
+
+The `rawreader` folder must be next to the `fastdia` program (on Windows `build/Release/rawreader`), or set
+`FASTDIA_RAW_READER` to the path of `fastdia-raw`.
+`fastdia version` shows whether it was found.
 
 ## License terms
 
@@ -99,62 +136,6 @@ fastdia is free and open source under the [MIT license](../LICENSE). It is provi
 kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
 that results from using it.
 
-The packages and the container image also contain Thermo Fisher Scientific's
-RawFileReader, which reads `.raw` files and has its own license: by installing or using a package you accept
-[these terms](../packaging/THIRD-PARTY-TERMS.txt). Among other things, you may not pass RawFileReader on to others or
-exploit it commercially. A build from the source code does not contain it.
-
-## First search
-
-The same on every system (on Windows, type the commands in the fastdia command prompt):
-
-```bash
-# once per FASTA and instrument settings: predict the library with the bundled AlphaPeptDeep model
-fastdia predict-lib --fasta human.fasta --out-lib human.fdlib --instrument Exploris480 --nce 28
-# every run
-fastdia search --lib human.fdlib --run run1.mzML --run run2.mzML --out report.tsv
-```
-
-Use your method's instrument and collision energy ([command reference, section 4](usage.md#predicting-with-alphapeptdeep)).
-After version 0.0.8, Thermo `.raw` files work in place of the `.mzML` files (`--run run1.raw`;
-[section 3](usage.md#3-prepare-the-input)). Every option:
-`fastdia help` and the [command reference](usage.md).
-
-The model file sits next to the program (`share/fastdia/models/alphapeptdeep-v3.fdmodel`). fastdia uses it unless
-`$FASTDIA_MODEL_DIR` is set, `~/.fastdia/models/alphapeptdeep-v3.fdmodel` exists, or `--model` names another file.
-
-In the interface started from the icon, **Analyse runs** and **Make a library** use the bundled AlphaPeptDeep
-model. Thermo `.raw` files are read directly after version 0.0.8 (0.0.3 to 0.0.8 convert them to mzML first). For making
-mzML files the packages include [ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser) (1.4.5 on Windows; on macOS and Linux its 2.0.0-dev pre-release, the only version that needs no Mono there).
-What the downloads do not include: DIA-NN (fastdia's other predictor; install it separately and choose
-predictor "diann" with its path, which needs pandas and pyarrow from the source download's conda environment), and
-the Python libraries of the training and comparison helpers (numpy, pandas). For those, use the source download and
-its conda environment ([Getting started](getting-started.md)); they work with an installed `fastdia` too.
-
-## For maintainers: making a release
-
-1. Set the version in `CMakeLists.txt` (`project(fastdia VERSION X.Y.Z ...)`) and merge it into main.
-2. Tag that commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Or, on GitHub's Releases page,
-   "Draft a new release" with a new tag `vX.Y.Z` on main and publish it: the files are added to it when the
-   workflow finishes (about 25 minutes). Create the tag only **after** the version change is merged, and start a
-   fresh release rather than one saved as a draft earlier: a saved draft keeps the commit main had then, and the
-   build stops with "tag vX.Y.Z does not match project(VERSION)". To redo a tag, delete its release first, then
-   the tag (`git push origin :refs/tags/vX.Y.Z`), or simply release the next version number.
-3. The `release` workflow (`.github/workflows/release.yml`) builds and tests all packages, installs each installer
-   once on a clean runner, pushes the container image `ghcr.io/demarcolab/fastdia:X.Y.Z` (and `:latest`), and
-   attaches everything to a **draft** release.
-4. Update the version, links and sizes at the top of this page.
-5. Check the draft on GitHub's Releases page and press **Publish release**. Nothing is public before that, except
-   the container image, which follows the package's own visibility on GitHub (set it once under the
-   organization's Packages).
-
-If a release run fails part-way, fix the cause on main, then on the Actions tab choose release > "Run workflow" on
-main and enter the tag (e.g. `v0.0.1`): it builds that tag again and attaches the files to its release. Without a
-tag, "Run workflow" runs the same builds and tests on any branch without releasing; the files are
-kept as workflow artifacts (90 days by default).
-
-How the packages are built: Linux and Windows binaries are linked statically (`-DFASTDIA_STATIC=ON`: GCC's C++ and
-OpenMP runtimes inside, MinGW-w64 on Windows), macOS links Homebrew's static `libomp.a` and the two architectures
-are joined into one universal binary. No `-march=native`: the AlphaPeptDeep kernels choose AVX-512, AVX2 or the
-portable code when they start, so one download runs on every CPU of its kind. The packaging scripts are in
-`packaging/`.
+The packages and the container image also contain Thermo Fisher Scientific's RawFileReader, which has its own license: by
+installing or using a package you accept [these terms](../packaging/THIRD-PARTY-TERMS.txt). Among other things, you may
+not pass RawFileReader on to others or exploit it commercially. A build from the source code does not contain it.

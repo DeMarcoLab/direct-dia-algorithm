@@ -53,7 +53,7 @@ struct CalibrationParams {
   int max_knots = 20;          // RT model knots
   double final_fraction = 0.1; // > 0: final fit on this random fraction of the library, scored like the main search
   int final_knots = 50;
-  bool rt_correction = false;  // per-run composition correction of library RTs (RT error 0.28 -> 0.22 min, no ID gain; docs/reports/scores.md)
+  bool rt_correction = false;  // per-run composition correction of library RTs (RT error 0.28 -> 0.22 min, no ID gain; docs/how-it-works.md)
   int64_t rt_corr_min_ids = 300;
   uint64_t seed = 1;
 };
@@ -80,15 +80,13 @@ struct SearchParams {
   CalibrationParams calibration;
   double report_fdr = 0.01;
   int stage2_top = 3;            // stage 2 scores each precursor's top-N stage-1 peaks and picks one
-                                 // (since 2026-12-20; 1 = only the stage-1 winner)
-  double stage2_q = 0.8;         // boosted-tree rescoring of best peaks to this q (0 = off); 0.8 since
-                                 // 2026-12-20 with stage2_top 3;
-                                 // 0.3 until 2026-12-19, 0.5 is part of the joint +11% (docs/reports/scores.md)
+                                 // (1 = only the stage-1 winner)
+  double stage2_q = 0.8;         // boosted-tree rescoring of best peaks to this q (0 = off)
   FeatureSwitches features;      // optional score groups (--no-protein-expectation, --no-matched-filter,
                                  // --no-ladder, --no-ratio-dev); FASTDIA_* env vars override
   bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)
   bool protein_evidence = true;   // second classification with kProtEvidence (--no-protein-evidence);
-                                 // +6% at a real 1% FDR on in-protein entrapment (docs/reports/scores.md)
+                                 // +6% at a real 1% FDR on in-protein entrapment (docs/how-it-works.md)
   bool second_pass = false;     // refit RT/mass on all first-pass IDs and search again (--second-pass)
   int second_pass_knots = 50;
   // HeLa QC mode: a frozen network scores the candidates; the per-run classifiers,
@@ -141,7 +139,7 @@ std::string diann_style(const std::string& seq);
 void write_report(const std::string& path, const Library& lib, const DiaRun& run, const RunResult& r,
                   double fdr);
 
-// ---- Steps 11-13 (planned, see docs/architecture.md) ----------------------------
+// ---- Steps 11-13 (not implemented) ----------------------------
 // 11 MBR: build an empirical Library from RunResults of all runs and search again.
 // 12 Protein inference: parsimony over prot_ids of identified precursors + protein FDR.
 // 13 Cross-run normalisation and LFQ.

@@ -1,4 +1,4 @@
-"""Shared helpers for the HeLa QC model tools (docs/usage.md "HeLa QC mode").
+"""Shared helpers for the HeLa QC model tools (docs/qc-mode.md).
 
 Reads search reports from DIA-NN, Spectronaut and fastdia into one table:
     run, precursor_id (DIA-NN Precursor.Id style), q, rt (minutes), irt (NaN if absent)

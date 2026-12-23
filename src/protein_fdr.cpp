@@ -37,7 +37,7 @@ GroupFdr group_fdr(const Library& lib, const std::vector<float>& score, bool gen
   std::set<std::string> parts;
   // A decoy takes its target's proteins: predicted decoys of a shuffled FASTA can carry no protein of
   // their own (11% of them on the HeLa library), and those used to drop out of the group FDR, which then
-  // counted too few decoy groups (real protein FDR 1.0-1.7% at nominal 1%, 2026-12-20). Unpaired decoys
+  // counted too few decoy groups (real protein FDR 1.0-1.7% at nominal 1%). Unpaired decoys
   // borrow a target chosen by a hash of their row, as for the protein-evidence score.
   std::vector<int64_t> trows;
   for (int64_t i = 0; i < lib.size(); ++i) if (!lib.decoy[i]) trows.push_back(i);
