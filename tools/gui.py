@@ -33,9 +33,11 @@ TOOLS = os.path.join(ROOT, "tools")
 # In the source tree they are in packaging/icons; the installed packages (docs/install.md) put them in icons/.
 ICONS = next((d for d in (os.path.join(ROOT, "packaging", "icons"), os.path.join(ROOT, "icons"))
               if os.path.isdir(d)), os.path.join(ROOT, "icons"))
+TERMS = "THIRD-PARTY-TERMS.txt"
 IMAGES = {"/logo.png": os.path.join(ICONS, "logo-header.png"), "/favicon.png": os.path.join(ICONS, "fastdia-256.png")}
 sys.path.insert(0, TOOLS)
 import gui_plots  # noqa: E402
+from convert_raw import find_raw_converter, mzml_of  # noqa: E402
 import mods as modlist  # noqa: E402
 
 # Python for the tool steps: python.exe even when the interface itself runs windowless under pythonw.exe (Windows).
@@ -91,7 +93,7 @@ O = {  # name: (kind, default, help[, choices])
     "lib": ("path", None, "Predicted spectral library: a ready .fdlib, or a DIA-NN-style table (.tsv/.csv)"),
     "fasta": ("path", None, "Protein list (FASTA)"),
     "decoy-lib": ("path", None, "Decoys predicted by DIA-NN from a shuffled FASTA (with a --lib table)"),
-    "run": ("paths", None, "Run file(s), mzML"),
+    "run": ("paths", None, "Run file(s): mzML or Thermo .raw"),
     "out": ("path", None, "Output file"),
     "out-lib": ("path", None, "Where to write the .fdlib library"),
     "save-lib": ("path", None, "Also save the library built here as an .fdlib, to reuse next time"),
@@ -181,7 +183,8 @@ FASTDIA_COMMANDS = {  # command: (title, description, [(option, required, overri
 PY_TOOLS = ["fastdia_run.py", "diann_library.py", "compare_with_diann.py", "entrapment.py", "diann_scout.py",
             "mzml_index.py", "alphapeptdeep_library.py", "apd_weights.py", "apd_check.py", "check_env.py",
             "qc/train_pipeline.py", "qc/build_panel.py", "qc/make_training_set.py", "qc/train_qc_model.py",
-            "qc/add_reference.py", "qc/entrapment_ids.py", "qc/train_qc.py", "fetch_fasta.py"]
+            "qc/add_reference.py", "qc/entrapment_ids.py", "qc/train_qc.py", "fetch_fasta.py",
+            "convert_raw.py"]
 
 # The guided pages: (id, menu group, title, description, form, options shown first, preset values)
 GUIDED = [
@@ -207,6 +210,10 @@ GUIDED = [
      ["proteome", "entrapment", "until", "diann", "runs", "labels", "workdir", "description", "reference-runs",
       "test-runs", "min-length", "max-length", "missed-cleavages", "fixed-mods", "variable-mods"],
      {"until": "fasta"}),
+    ("convert", "Set up", "Convert .raw to mzML",
+     "Optional: fastdia reads Thermo .raw files directly. Use this to make mzML files for other programs, many files "
+     "at once. Files that already have their .mzML are skipped.",
+     "py:convert_raw.py", ["raw", "out-dir", "at-once"], {}),
     ("entrapment", "Check", "Check the error rate",
      "Entrapment test: 'make' adds proteins that cannot be in the sample; after a search, 'evaluate' counts them "
      "to measure the real error rate.", "py:entrapment.py", None, {}),
@@ -240,7 +247,8 @@ def packaged_guided():
 
 FRIENDLY = {"fixed-mods": "Fixed modifications", "variable-mods": "Variable modifications",
             "var-mods": "Max variable modifications", "no-met-excision": "No initiator-Met removal",
-            "apd-instrument": "Instrument", "apd-nce": "Collision energy (NCE)", "run": "Runs (mzML)", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
+            "apd-instrument": "Instrument", "apd-nce": "Collision energy (NCE)", "run": "Runs", "raw": "Raw files", "out-dir": "Output folder", "at-once": "Files at once",
+            "raw-files": "Thermo .raw files", "raw-at-once": "Files at once", "fasta": "FASTA", "lib": "Library", "library": "Library", "diann": "DIA-NN program",
             "out": "Output", "threads": "Threads", "label": "Label", "model": "Model", "config": "Config file",
             "step": "Step", "qc-json": "QC report (JSON)", "out-lib": "Library to write", "fdr": "FDR"}
 
@@ -320,7 +328,7 @@ except Got as g:
 """
 
 
-PATH_YES = {"qc-json", "data", "src", "dst", "precursors", "zip", "proteome", "entrapment"}
+PATH_YES = {"raw", "converter", "qc-json", "data", "src", "dst", "precursors", "zip", "proteome", "entrapment"}
 PATH_NO = {"diann-extra", "expand-extra", "run-name", "test-runs", "reference-runs", "label", "scores",
            "description", "model-name"}
 
@@ -392,24 +400,46 @@ def find_fastdia():
     return shutil.which("fastdia") or os.path.join(ROOT, "build", "fastdia" + exe)
 
 
-RUN_FIELDS = {"run", "diann-run", "runs"}  # fields that take runs: files, folders, wildcards, .raw (converted first)
+RUN_FIELDS = {"run", "diann-run", "runs"}  # fields that take runs: files, folders, wildcards
 RUN_EXT = (".mzml", ".raw")
 
+# How a form treats Thermo .raw files in its runs. Forms whose runs only fastdia reads can use them directly (the
+# fastdia-raw helper, docs/usage.md section 3); the forms that run DIA-NN convert by default, so both programs get the
+# same file, and the QC training takes mzML only.
+RAW_DIRECT, RAW_CONVERT = "read directly", "convert to mzML first"
+RAW_BY_DEFAULT_DIRECT = {"fastdia:search", "fastdia:qc", "py:fastdia_run.py"}
+RAW_ONLY_CONVERT = {"py:qc/train_qc.py"}
 
-def find_raw_converter():
-    # The release packages (docs/install.md) ship it in thermorawfileparser/ next to the interface's tools/.
-    import platform
-    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
-    for folder in ("thermorawfileparser", "thermorawfileparser-" + arch):  # macOS: one folder per processor
-        for name in ("ThermoRawFileParser.exe" if os.name == "nt" else "ThermoRawFileParser", "ThermoRawFileParser.exe"):
-            p = os.path.join(ROOT, folder, name)
-            if os.path.isfile(p) and (os.name == "nt" or not p.endswith(".exe") or shutil.which("mono")):
-                return p
-    for name in ("ThermoRawFileParser", "ThermoRawFileParser.exe", "thermorawfileparser", "ThermoRawFileParser.sh"):
-        p = shutil.which(name)
-        if p:
-            return p
-    return ""
+
+def add_raw_fields(form):
+    """Two choices of this page (not options of the command) after the runs: read .raw files or convert them, and how
+    many to convert at once."""
+    at = [i for i, f in enumerate(form["fields"]) if f["name"] in RUN_FIELDS]
+    if not at:
+        return
+    page_field = {"flag": None, "required": False, "gui": True, "default": None, "choices": None}
+    extra = []
+    if form["id"] not in RAW_ONLY_CONVERT:
+        direct = form["id"] in RAW_BY_DEFAULT_DIRECT
+        extra.append(dict(page_field, name="raw-files", kind="choice", choices=[RAW_DIRECT, RAW_CONVERT],
+                          default=RAW_DIRECT if direct else RAW_CONVERT,
+                          help="Reading directly needs no mzML file." if direct else
+                               "DIA-NN reads .raw files only where the .NET runtime it asks for is installed."))
+    extra.append(dict(page_field, name="raw-at-once", kind="int",
+                      help="How many .raw files to convert at the same time (default: half the processor cores, at "
+                           "most 4). The .mzML files are kept next to the .raw files and reused."))
+    form["fields"][at[-1] + 1:at[-1] + 1] = extra
+
+
+def ask_raw_reader(fastdia):
+    """The .raw helper this fastdia uses ("" if none), as `fastdia version` reports it."""
+    try:
+        p = subprocess.run([fastdia, "version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=20, stdin=subprocess.DEVNULL, **NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"^Thermo \.raw reader: (.+)$", p.stdout, re.M)
+    return "" if not m or m.group(1).strip() == "not installed" else m.group(1).strip()
 
 
 def expand_runs(items, workdir):
@@ -429,7 +459,8 @@ def expand_runs(items, workdir):
             found = sorted(glob.glob(p))
             if not found:
                 raise ValueError(f"no files match {it}")
-            out += found
+            stems = {os.path.splitext(x)[0] for x in found if x.lower().endswith(".mzml")}
+            out += [x for x in found if not x.lower().endswith(".raw") or os.path.splitext(x)[0] not in stems]
         else:
             out.append(it)
     seen, res = set(), []
@@ -445,6 +476,7 @@ class State:
         self.last_seen = time.time()  # last request from an open page (it checks in every few seconds)
         self.workdir, self.fastdia = workdir, fastdia
         self.converter = find_raw_converter()
+        self.raw_reader = ask_raw_reader(fastdia)
         self.forms, self.errors = {}, {}
         self.jobs, self.lock, self.next_id = {}, threading.Lock(), 1
 
@@ -452,6 +484,8 @@ class State:
         f = fastdia_forms()
         p, self.errors = py_forms()
         f.update(p)
+        for form in f.values():
+            add_raw_fields(form)
         self.forms = f
 
     def form(self, form_id, sub=None):
@@ -465,14 +499,20 @@ class State:
         return form
 
     def build(self, form_id, values, sub=None):
-        """-> list of steps (each an argv): .raw conversions first, then the command itself."""
+        """-> list of steps (each an argv): the .raw conversion, if any, then the command itself."""
         form = self.form(form_id, sub)
         argv = [self.fastdia] if form["program"] == "fastdia" else [PYTHON, "-u",
                                                                      os.path.join(TOOLS, form["script"])]
         argv += form["subcommand"]
-        positional, steps = [], []
+        positional, convert = [], []
+        raw_choice = values.get("raw-files") or next((f["default"] for f in form["fields"] if f["name"] == "raw-files"),
+                                                     RAW_CONVERT)
+        # Without the helper (a source checkout, say), .raw files are converted.
+        direct = raw_choice == RAW_DIRECT and (self.raw_reader or form["id"] not in RAW_BY_DEFAULT_DIRECT)
         names = {f["name"] for f in form["fields"]}
         for f in form["fields"]:
+            if f.get("gui"):
+                continue
             v = values.get(f["name"])
             if f["kind"] == "flag":
                 if v is True and f["flag"]:
@@ -482,21 +522,17 @@ class State:
                 else ([str(v).strip()] if v not in (None, "") and str(v).strip() else [])
             if items and f["name"] in RUN_FIELDS:
                 items = expand_runs(items, self.workdir)
-                conv = []
                 for i, x in enumerate(items):
-                    if x.lower().endswith(".raw"):
+                    if x.lower().endswith(".raw") and not direct:
                         if not self.converter:
-                            raise ValueError("a .raw file needs ThermoRawFileParser to become mzML: install it "
-                                             "(conda install -c bioconda thermorawfileparser, or the release zip "
+                            raise ValueError("this fastdia has no helper to read .raw files directly, and "
+                                             "ThermoRawFileParser, which converts them to mzML, was not found: install "
+                                             "it (conda install -c bioconda thermorawfileparser, or the release zip "
                                              "from github.com/compomics/ThermoRawFileParser) and put it on the "
                                              "PATH, or convert first")
-                        out_dir = os.path.dirname(os.path.abspath(os.path.join(self.workdir, x)))
-                        prog = [self.converter]
-                        if os.name != "nt" and self.converter.lower().endswith(".exe"):
-                            prog = ["mono", self.converter]  # .NET Framework build outside Windows
-                        conv.append(prog + ["-i=" + x, "-o=" + out_dir, "-f=2"])
-                        items[i] = os.path.splitext(x)[0] + ".mzML"
-                steps += conv
+                        if x not in convert:
+                            convert.append(x)
+                        items[i] = mzml_of(x)
             if not items:
                 if f["required"]:
                     raise ValueError(f"'{FRIENDLY.get(f['name'], f['name'])}' is needed")
@@ -516,7 +552,15 @@ class State:
                     argv += [f["flag"], x]
         if form["program"] == "python" and "fastdia" in names and not values.get("fastdia"):
             argv += ["--fastdia", self.fastdia]
-        return steps + [argv + positional]
+        steps = [argv + positional]
+        if convert:
+            step = [PYTHON, "-u", os.path.join(TOOLS, "convert_raw.py"), "--converter", self.converter]
+            if str(values.get("raw-at-once") or "").strip():
+                step += ["--at-once", str(int(values["raw-at-once"]))]
+            for x in convert:
+                step += ["--raw", x]
+            steps.insert(0, step)
+        return steps
 
     def expected_outputs(self, form_id, values, sub=None):
         """Files to plot when the job ends, besides those its log names (DIA-NN comparison folder)."""
@@ -612,6 +656,26 @@ def list_dir(path):
     return {"path": path, "parent": parent, "dirs": dirs, "files": files, "sep": os.sep}
 
 
+def about(state):
+    """The About page: version, and the attribution and terms Thermo's license asks for."""
+    try:
+        p = subprocess.run([state.fastdia, "version"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=20, stdin=subprocess.DEVNULL, **NO_WINDOW)
+        version = (p.stdout.splitlines() or [""])[0]
+    except (OSError, subprocess.SubprocessError):
+        version = "fastdia"
+    terms = ""
+    for p in (os.path.join(ROOT, "packaging", TERMS), os.path.join(ROOT, "..", "doc", "fastdia", TERMS)):
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                terms = f.read()
+            break
+    return {"version": version, "raw_reader": state.raw_reader, "converter": state.converter, "terms": terms,
+            "notices": ["RawFileReader. Copyright © 2016-2026 by Thermo Fisher Scientific, Inc. All rights reserved.",
+                        "RawFileReader reading tool. Copyright © 2016 by Thermo Fisher Scientific, Inc. All rights "
+                        "reserved."]}
+
+
 def make_handler(state, token):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -651,6 +715,8 @@ def make_handler(state, token):
             if not self.allowed():
                 return self.send(403, {"error": "forbidden"})
             state.last_seen = time.time()
+            if u.path == "/api/about":
+                return self.send(200, about(state))
             if u.path == "/api/ping":
                 return self.send(200, {"ok": True})
             if u.path == "/api/spec":
@@ -658,7 +724,7 @@ def make_handler(state, token):
                     {"id": g[0], "group": g[1], "title": g[2], "desc": g[3], "form": g[4], "basic": g[5],
                      "preset": g[6]} for g in GUIDED], "workdir": state.workdir, "fastdia": state.fastdia,
                     "fastdia_found": os.path.isfile(state.fastdia), "friendly": FRIENDLY, "sep": os.sep,
-                    "converter": state.converter, "mods": MOD_CHOICES})
+                    "converter": state.converter, "raw_reader": state.raw_reader, "mods": MOD_CHOICES})
             if u.path == "/api/ls":
                 return self.send(200, list_dir(q.get("path", "")))
             if u.path == "/api/job":
@@ -726,6 +792,8 @@ def make_handler(state, token):
                     if not os.path.isdir(wd):
                         raise ValueError(f"folder not found: {wd}")
                     fd = os.path.expanduser(str(b.get("fastdia") or state.fastdia))
+                    if fd != state.fastdia:
+                        state.raw_reader = ask_raw_reader(fd)
                     state.workdir, state.fastdia = os.path.abspath(wd), fd
                     if b.get("converter") is not None:
                         state.converter = os.path.expanduser(str(b["converter"]))
@@ -954,10 +1022,25 @@ async function init() {
   }
   nav.append(all);
   if (Object.keys(SPEC.errors).length) nav.append(el('p', {className: 'small', textContent: 'Not available: ' + Object.keys(SPEC.errors).join(', ')}));
-  nav.append(el('div', {className: 'foot', textContent: 'fastdia keeps running while this page is open, and stops by itself a few minutes after you close it.'}),
+  nav.append(el('a', {textContent: 'About and licenses', onclick: aboutPage, id: 'nav-about', style: 'margin-top:18px'}));
+  nav.append(el('div', {className: 'foot', textContent: 'Free software under the MIT license, provided "as is": use it at your own risk.'}),
+             el('div', {className: 'foot', textContent: 'fastdia keeps running while this page is open, and stops by itself a few minutes after you close it.'}),
              el('button', {className: 'quit', textContent: '⏻ Quit fastdia', onclick: quit}));
   setInterval(() => api('/api/ping').catch(() => {}), 20000);
   show({guided: SPEC.guided[0]});
+}
+
+async function aboutPage() {
+  document.querySelectorAll('nav a').forEach(a => a.classList.remove('on')); $('#nav-about').classList.add('on');
+  const r = await api('/api/about'), m = $('#main'); m.innerHTML = '';
+  const card = el('div', {className: 'card'});
+  m.append(el('h2', {textContent: 'About fastdia'}), el('p', {className: 'desc', textContent: 'Fast library-free DIA proteomics search. Free and open source, by DeMarcoLab.'}), card);
+  const mit = 'fastdia is used under the MIT license. It is provided "as is", without warranty of any kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss that results from using it.';
+  card.append(el('p', {}, el('b', {textContent: r.version})), el('p', {textContent: mit}),
+    el('p', {textContent: 'Thermo .raw files: ' + (r.raw_reader ? 'read directly.' : r.converter ? 'converted to mzML first (no direct reader in this copy).' : 'no reader or converter found.')}),
+    ...r.notices.map(t => el('p', {className: 'small', textContent: t})),
+    el('p', {className: 'small', textContent: 'fastdia is not provided or endorsed by Thermo Fisher Scientific.'}));
+  if (r.terms) { const d = el('details', {className: 'more'}); d.append(el('summary', {textContent: 'License and third-party terms'}), el('pre', {className: 'log', textContent: r.terms})); m.append(d); }
 }
 
 async function quit() {
@@ -986,7 +1069,10 @@ function show(sel) {
     card.append(field({name: 'what', kind: 'x', help: 'What to do'}, s, 'What to do'));
   }
   const fields = form.subforms ? SPEC.forms[formId + ':' + CUR.sub].fields : form.fields;
-  const basic = g && g.basic ? fields.filter(f => g.basic.includes(f.name)).sort((a, b) => g.basic.indexOf(a.name) - g.basic.indexOf(b.name)) : fields.filter(f => f.required || !g);
+  // The .raw choices (f.gui) follow the runs they belong to.
+  const runAt = g && g.basic ? Math.max(...['run', 'runs', 'diann-run'].map(n => g.basic.indexOf(n))) : -1;
+  const place = f => f.gui ? runAt + (f.name === 'raw-files' ? .3 : .6) : g.basic.indexOf(f.name);
+  const basic = g && g.basic ? fields.filter(f => f.gui ? runAt >= 0 : g.basic.includes(f.name)).sort((a, b) => place(a) - place(b)) : fields.filter(f => f.required || !g);
   const rest = fields.filter(f => !basic.includes(f));
   basic.forEach(f => card.append(input(f)));
   if (rest.length) {
@@ -1005,6 +1091,7 @@ function show(sel) {
   window.reloadConfig = null;
   if (g && g.id === 'train') m.append(configEditor());
   m.append(el('div', {id: 'job'}));
+  rawVisibility();
   preview();
   if (JOB && JOB.form === formId) poll(JOB.id);
 }
@@ -1012,16 +1099,16 @@ function show(sel) {
 function field(f, control, label) {
   const lab = el('label', {textContent: label || nice(f.name)});
   if (f.required) lab.append(el('span', {className: 'req', textContent: ' *'}));
-  const d = el('div', {className: 'field'}, lab, control);
+  const d = el('div', {className: 'field', id: 'field-' + f.name}, lab, control);
   let h = f.help || '';
-  if (['run', 'diann-run', 'runs'].includes(f.name)) h = 'Files, folders (every .mzML and .raw inside) or wildcards such as data/*.mzML, one per line. .raw files are converted to mzML first.'; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
+  if (['run', 'diann-run', 'runs'].includes(f.name)) h = 'Files, folders (every .mzML and .raw inside) or wildcards such as data/*.mzML, one per line.'; if (f.default !== null && f.default !== undefined && f.kind !== 'flag' && !/default/i.test(h)) h += (h ? ' ' : '') + `(default: ${f.default})`;
   if (h) d.append(el('div', {className: 'help', textContent: h}));
   return d;
 }
 
 function input(f) {
   const v = CUR.values[f.name];
-  const set = x => { CUR.values[f.name] = x; store.set('v:' + CUR.key, CUR.values); preview(); };
+  const set = x => { CUR.values[f.name] = x; store.set('v:' + CUR.key, CUR.values); rawVisibility(); preview(); };
   let c;
   if (f.kind === 'flag') {
     c = el('input', {type: 'checkbox', checked: v === true}); c.onchange = () => set(c.checked);
@@ -1029,7 +1116,7 @@ function input(f) {
   } else if (f.kind === 'choice' && f.choices) {
     const s = el('select'); s.append(el('option', {value: '', textContent: f.default != null ? `(default: ${f.default})` : '(choose)'}));
     f.choices.forEach(x => s.append(el('option', {value: x, textContent: x, selected: String(v) === String(x)})));
-    s.value = v === undefined || v === null ? '' : String(v);
+    s.value = v === undefined || v === null ? '' : String(v); s.dataset.default = f.default ?? '';
     s.onchange = () => set(s.value); c = s;
   } else if (f.kind === 'mods' && SPEC.mods && SPEC.mods.length) {
     c = modPicker(f, v, set);
@@ -1096,6 +1183,12 @@ function modPicker(f, v, set) {
   return box;
 }
 
+// "Files at once" matters only when .raw files are converted.
+function rawVisibility() {
+  const n = $('#field-raw-at-once'), c = $('#field-raw-files'); if (!n || !c) return;
+  const v = CUR.values['raw-files'] || c.querySelector('select').dataset.default;
+  n.style.display = v === 'convert to mzML first' ? '' : 'none';
+}
 let PT = null;
 function cmdVisibility() {
   const p = $('#preview'); if (!p) return;

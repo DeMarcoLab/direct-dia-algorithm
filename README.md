@@ -9,7 +9,7 @@ whose engine is closed.
 ```mermaid
 flowchart LR
     A[Protein list<br/>FASTA] --> B[Predicted library<br/>made once]
-    R[Raw files<br/>from the instrument] --> C[mzML files]
+    R[Raw files<br/>from the instrument] --> C[Thermo .raw<br/>or mzML]
     B --> S[fastdia search]
     C --> S
     S --> T[Report:<br/>peptides, proteins,<br/>amounts]
@@ -79,6 +79,10 @@ python tools/fastdia_run.py --fasta human.fasta --run run1.mzML --diann /path/to
 Step by step, with explanations: [Getting started](docs/getting-started.md).
 
 ## License and credits
+
+fastdia is free and open source under the [MIT license](LICENSE). It is provided "as is", without warranty of any
+kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
+that results from using it.
 
 fastdia is written from scratch. Some methods follow published papers (DIA-NN, AlphaDIA, Percolator and others),
 and each one is cited in the code. AlphaDIA and AlphaPeptDeep (Apache-2.0) parts are credited in

@@ -106,11 +106,12 @@ def check_server(fastdia):
                 open(os.path.join(wd, "runs", "b.raw"), "w").close()
                 assert call(base, "/api/settings", token, {"converter": conv})[0] == 200
                 code, r = call(base, "/api/run", token, {"form": "fastdia:qc", "values": {
-                    "run": "runs", "lib": "sim.tsv", "out": "qc.tsv"}})
+                    "run": "runs", "lib": "sim.tsv", "out": "qc.tsv", "raw-files": gui.RAW_CONVERT, "raw-at-once": "2"}})
                 assert code == 200, r
                 j = wait_job(base, token, r["id"])
                 assert j["status"] == "done" and len(j["steps"]) == 2, "\n".join(j["lines"][-20:])
                 assert os.path.exists(os.path.join(wd, "runs", "b.mzML"))
+                check_raw_choices(base, token, wd, conv, fastdia)
                 assert any(p.endswith("qc.tsv") for p in j["outputs"]), j["outputs"]
                 code, r = call(base, "/api/plots?path=qc.tsv", token)
                 assert code == 200 and r["kind"] == "report", r
@@ -130,6 +131,80 @@ def check_server(fastdia):
         finally:
             p.terminate()
             p.wait()
+
+
+def check_raw_choices(base, token, wd, conv, fastdia):
+    """Runs given as .raw: read directly when fastdia has its helper, otherwise converted in one batch step."""
+    code, spec = call(base, "/api/spec", token)
+    names = [f["name"] for f in spec["forms"]["fastdia:search"]["fields"]]
+    assert names[names.index("run") + 1:][:2] == ["raw-files", "raw-at-once"], names
+    values = {"run": "c.raw\nd.RAW", "lib": "sim.tsv"}
+    helper = os.path.join(wd, "fastdia-raw")  # stand-in: only looked for here, not run
+    open(helper, "w").close()
+    wrapper = os.path.join(wd, "fastdia_with_helper")
+    with open(wrapper, "w") as f:
+        f.write(f'#!/bin/sh\nFASTDIA_RAW_READER="{helper}" exec "{fastdia}" "$@"\n')
+    os.chmod(wrapper, 0o755)
+    assert call(base, "/api/settings", token, {"fastdia": wrapper})[0] == 200
+    code, r = call(base, "/api/preview", token, {"form": "fastdia:search", "values": values})
+    assert code == 200 and len(r["steps"]) == 1 and "c.raw" in r["steps"][0] and "d.RAW" in r["steps"][0], r
+    assert not any("raw-files" in x or gui.RAW_DIRECT in x for x in r["steps"][0]), r
+    code, r = call(base, "/api/preview", token, {"form": "fastdia:search", "values": dict(
+        values, **{"raw-files": gui.RAW_CONVERT, "raw-at-once": "3"})})
+    assert code == 200 and len(r["steps"]) == 2, r
+    assert r["steps"][0][-6:] == ["--at-once", "3", "--raw", "c.raw", "--raw", "d.RAW"], r
+    assert "c.mzML" in r["steps"][1] and "d.mzML" in r["steps"][1], r
+    code, r = call(base, "/api/preview", token, {"form": "py:compare_with_diann.py", "values": dict(values, fasta="x.fasta")})
+    assert code == 200 and len(r["steps"]) == 2, f"DIA-NN comparison should convert by default: {r}"
+    os.remove(helper)
+    assert call(base, "/api/settings", token, {"fastdia": fastdia})[0] == 200
+    code, about = call(base, "/api/about", token)
+    assert code == 200 and "Thermo Fisher" in about["notices"][0] and "RawFileReader" in about["terms"], about
+
+
+def check_convert_raw():
+    """tools/convert_raw.py: several at once, skips finished files, reports failures, leaves no partial files."""
+    if os.name == "nt":
+        return  # the stand-in converter is a script
+    with tempfile.TemporaryDirectory() as wd:
+        conv = os.path.join(wd, "fake_trfp.py")
+        with open(conv, "w") as f:
+            f.write("#!" + sys.executable + "\nimport os, sys, time\n"
+                    "a = dict(x.split('=', 1) for x in sys.argv[1:])\n"
+                    "stem = os.path.splitext(os.path.basename(a['-i']))[0]\n"
+                    "with open(os.path.join(a['-o'], stem + '.mzML'), 'w') as f:\n"
+                    "    f.write('half'); f.flush(); time.sleep(30 if stem == 'slow' else 1)\n"
+                    "    if stem == 'bad': sys.exit(7)\n"
+                    "    f.write(' done')\n")
+        os.chmod(conv, 0o755)
+        data = os.path.join(wd, "my data")
+        os.makedirs(data)
+        for n in ("a.raw", "b.RAW", "c.raw", "d.raw"):
+            open(os.path.join(data, n), "w").close()
+        cmd = [sys.executable, os.path.join(HERE, "convert_raw.py"), "--converter", conv, "--raw", data]
+        t0 = time.time()
+        p = subprocess.run(cmd + ["--at-once", "4"], capture_output=True, text=True)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert time.time() - t0 < 3.5, "four 1-s conversions did not run at once"
+        for n in "abcd":
+            with open(os.path.join(data, n + ".mzML")) as f:
+                assert f.read() == "half done"
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        assert p.returncode == 0 and "nothing to convert" in p.stdout, p.stdout
+        open(os.path.join(data, "bad.raw"), "w").close()
+        open(os.path.join(data, "e.raw"), "w").close()
+        p = subprocess.run(cmd + ["--at-once", "2"], capture_output=True, text=True)
+        assert p.returncode != 0 and "FAILED" in p.stdout and "bad.raw" in p.stderr, p.stdout + p.stderr
+        assert os.path.exists(os.path.join(data, "e.mzML")) and not os.path.exists(os.path.join(data, "bad.mzML"))
+        os.remove(os.path.join(data, "bad.raw"))
+        open(os.path.join(data, "slow.raw"), "w").close()
+        q = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        time.sleep(1.5)
+        q.terminate()
+        assert q.wait(timeout=10) != 0
+        left = [n for n in os.listdir(data) if n.startswith(".") or "slow" in n]
+        assert left == ["slow.raw"], f"a stopped conversion left {left}"
+    print("convert_raw: batch, skip, failure and stop pass")
 
 
 def check_entrapment_plot():
@@ -154,6 +229,7 @@ def main():
     a = ap.parse_args()
     check_coverage()
     check_entrapment_plot()
+    check_convert_raw()
     check_server(os.path.abspath(a.fastdia))
     print("gui tests passed")
 

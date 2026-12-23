@@ -13,6 +13,7 @@
 #include "fastdia/library_io.hpp"
 #include "fastdia/mods.hpp"
 #include "fastdia/mzml.hpp"
+#include "fastdia/thermo_raw.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/protein_fdr.hpp"
 #include "fastdia/qc.hpp"
@@ -36,7 +37,7 @@ namespace {
 const char* kUsage = "fastdia " FASTDIA_VERSION R"( - library-free (direct-DIA) search
 
 usage:
-  fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE.mzML [--run FILE2.mzML ...] [options]
+  fastdia search     (--lib LIBRARY | --fasta FILE) --run FILE [--run FILE2 ...] [options]
   fastdia import-lib --lib LIBRARY.tsv --out-lib FILE.fdlib [--label NAME] [--predictor TEXT] [filters]
   fastdia predict-lib --fasta FILE --out-lib FILE.fdlib [--model FILE] [--instrument NAME] [--nce X]
                      [--decoys predicted|mutated] [--label NAME] [--threads N] [digest options]
@@ -97,6 +98,8 @@ HeLa QC mode (docs/usage.md "HeLa QC mode"):
                         empirical RTs) and their decoys; the panel RTs replace the predicted ones
 
 search / bench options:
+  --run FILE            a run: .mzML, or Thermo .raw read directly (needs the fastdia-raw helper that the
+                        release packages include; docs/usage.md section 3). Repeat for several runs
   --out FILE            report (default report.tsv; one file for all runs)
   --threads N           worker threads (default: all cores)
   --fdr Q               precursor q-value cut-off for the report (default 0.01)
@@ -792,7 +795,14 @@ int main(int argc, char** argv) {
   try {
     const std::string cmd = argv[1];
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { std::cout << kUsage; return 0; }
-    if (cmd == "version" || cmd == "--version") { std::cout << "fastdia " FASTDIA_VERSION "\n"; return 0; }
+    if (cmd == "version" || cmd == "--version") {
+      std::cout << "fastdia " FASTDIA_VERSION "\n";
+      const std::string reader = raw_reader_path();  // tools/gui.py reads this line
+      std::cout << "Thermo .raw reader: " << (reader.empty() ? "not installed" : reader) << "\n";
+      if (!reader.empty())  // attribution required by Thermo's license (packaging/THIRD-PARTY-TERMS.txt)
+        std::cout << "RawFileReader. Copyright (c) 2016-2026 by Thermo Fisher Scientific, Inc. All rights reserved.\n";
+      return 0;
+    }
     if (cmd == "lib-info") return lib_info_cmd(argc, argv);
     if (cmd == "mods") return mods_cmd(parse_args(argc, argv, 2));
     const Args a = parse_args(argc, argv, 2);

@@ -19,12 +19,20 @@ chmod 755 "$stage/bin/fastdia"
 codesign --force --sign - "$stage/bin/fastdia"   # ad-hoc signature (Apple silicon refuses unsigned code)
 lipo -info "$stage/bin/fastdia"
 cp "$model" "$stage/share/fastdia/models/alphapeptdeep-v3.fdmodel"
-cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$stage/share/doc/fastdia/"
+cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$here/packaging/THIRD-PARTY-TERMS.txt" "$stage/share/doc/fastdia/"
 cp "$here/third_party/alphapeptdeep/LICENSE" "$stage/share/doc/fastdia/LICENSE-alphapeptdeep"
 
 "$here/packaging/add-gui.sh" "$stage" "$py_arm" arm64
 "$here/packaging/add-gui.sh" "$stage" "$py_x86" x86_64
-[ -z "${ADD_TRFP:-}" ] || "$here/packaging/add-trfp.sh" "$stage" macos
+# RAWREADER_ARM64, RAWREADER_X86_64: fastdia-raw folders made by packaging/build-rawreader.sh. With them, the package
+# gets the Thermo .raw helpers (fastdia-raw and ThermoRawFileParser).
+if [ -n "${RAWREADER_ARM64:-}" ]; then
+  "$here/packaging/add-trfp.sh" "$stage" macos
+  cp -R "$RAWREADER_ARM64" "$stage/share/fastdia/rawreader-arm64"
+  cp -R "$RAWREADER_X86_64" "$stage/share/fastdia/rawreader-x86_64"
+  chmod 755 "$stage"/share/fastdia/rawreader-*/fastdia-raw   # workflow artifacts lose the permission
+  codesign --verify "$stage/share/fastdia/rawreader-arm64/fastdia-raw"   # Apple silicon refuses unsigned programs
+fi
 
 tar -C "$work" -czf "$out/fastdia-$version-macos-universal.tar.gz" "fastdia-$version-macos-universal"
 
@@ -83,7 +91,7 @@ cat > "$work/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
   <title>fastdia $version</title>
-  <license file="LICENSE"/>
+  <license file="LICENSE.txt" mime-type="text/plain"/>
   <conclusion mime-type="text/plain">fastdia is installed. Open it from Applications (or Launchpad): it opens in your browser.
 Command line: open Terminal and type fastdia help</conclusion>
   <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
@@ -94,7 +102,10 @@ Command line: open Terminal and type fastdia help</conclusion>
 </installer-gui-script>
 XML
 mkdir -p "$work/resources"
-cp "$here/LICENSE" "$work/resources/LICENSE"
+# The license page: the package terms (Thermo's RawFileReader included), then fastdia's MIT license. The byte order
+# mark makes Installer read it as UTF-8.
+{ printf '\xef\xbb\xbf'; cat "$here/packaging/THIRD-PARTY-TERMS.txt"; printf '\n\nfastdia license (MIT)\n\n'; cat "$here/LICENSE"; } \
+  > "$work/resources/LICENSE.txt"
 productbuild --distribution "$work/distribution.xml" --resources "$work/resources" --package-path "$work" \
   "$out/fastdia-$version-macos-universal.pkg"
 ls -la "$out"

@@ -1,6 +1,7 @@
 #include "fastdia/run.hpp"
 
 #include "fastdia/mzml.hpp"
+#include "fastdia/thermo_raw.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -112,11 +113,10 @@ RawRun read_run(const std::string& path) {
     return true;
   };
   if (ends_with(".mzml")) return read_mzml(path);
-  if (ends_with(".raw"))
-    throw std::runtime_error("Thermo .raw is not read directly yet; convert to mzML first (see docs/usage.md): " + path);
+  if (ends_with(".raw")) return read_thermo_raw(path);
   if (ends_with(".d"))
     throw std::runtime_error("Bruker .d (timsTOF) is not supported yet: " + path);
-  throw std::runtime_error("unknown raw file type (expected .mzML): " + path);
+  throw std::runtime_error("unknown raw file type (expected .mzML or Thermo .raw): " + path);
 }
 
 }  // namespace fastdia
