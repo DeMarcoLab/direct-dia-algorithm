@@ -133,6 +133,19 @@ def check_server(fastdia):
             p.wait()
 
 
+def check_progress():
+    p = gui.parse_progress("progress: [12.3%] predicting spectra: 5 of 40 precursors (1/s), about 35 s left")
+    assert p["percent"] == 12.3 and p["text"].startswith("predicting spectra"), p
+    p = gui.parse_progress("progress: digesting 400 proteins")
+    assert p["percent"] is None and p["text"] == "digesting 400 proteins", p
+    assert gui.parse_progress("threads: 4") is None
+    job = {"proc": argparse.Namespace(stdout=["threads: 4\n", "progress: [50.0%] halfway\n", "wrote x\n"]),
+           "lines": [], "qc": [], "progress": None}
+    gui.State._pump(None, job)
+    assert job["lines"] == ["threads: 4", "wrote x"] and job["progress"]["percent"] == 50, job
+    print("progress: lines go to the bar, not to the messages")
+
+
 def check_raw_choices(base, token, wd, conv, fastdia):
     """Runs given as .raw: read directly when fastdia has its helper, otherwise converted in one batch step."""
     code, spec = call(base, "/api/spec", token)
@@ -229,6 +242,9 @@ def main():
     a = ap.parse_args()
     check_coverage()
     check_entrapment_plot()
+    check_progress()
+
+
     check_convert_raw()
     check_server(os.path.abspath(a.fastdia))
     print("gui tests passed")

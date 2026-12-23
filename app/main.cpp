@@ -15,6 +15,7 @@
 #include "fastdia/mzml.hpp"
 #include "fastdia/thermo_raw.hpp"
 #include "fastdia/pipeline.hpp"
+#include "fastdia/progress.hpp"
 #include "fastdia/protein_fdr.hpp"
 #include "fastdia/qc.hpp"
 #include "fastdia/qc_model.hpp"
@@ -54,6 +55,10 @@ simulation: --protein-fraction = share of proteins in the sample (default 1),
             --present = share of their precursors that elute (default 0.3),
             --seed N = noise and presence draw (default 7; another N = another run of the same proteome)
   fastdia version | help
+
+progress: search, qc and predict-lib report what they are doing, how far they are and the time left in lines
+          starting with "progress:". FASTDIA_PROGRESS=N (environment) sets the seconds between two updates
+          (default 30; 0 = none).
 
 library:
   --lib FILE            predicted spectral library: a DIA-NN-style table (.tsv/.csv, e.g. a DIA-NN
@@ -298,6 +303,16 @@ Library build_library(const std::vector<Protein>& proteins, const Args& a) {
   return lib;
 }
 
+std::string file_name(const std::string& path) { return path.substr(path.find_last_of("/\\") + 1); }
+
+// Progress lines for a list of runs: which one is being searched, and the time left from the runs already done.
+void show_run(size_t k, size_t n, const std::string& path, Clock::time_point t0, const std::string& pass = "") {
+  const double left = k > 0 ? secs(t0) / static_cast<double>(k) * static_cast<double>(n - k) : -1;
+  progress::context(pass + "run " + std::to_string(k + 1) + " of " + std::to_string(n) + " (" + file_name(path) + ")",
+                    n > 1 ? static_cast<double>(k) / static_cast<double>(n) : -1, left);
+  progress::stage("reading");
+}
+
 // One run: normal search or scout-then-expand. Returns the library the result refers to.
 void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int scout_top, double scout_q,
              Library& lib_out, RunResult& res_out) {
@@ -409,21 +424,38 @@ int predict_lib_cmd(const Args& a) {
   const std::string model_path = get(a, "model", default_apd_model_path());
   const ApdModel model(model_path);
   const int top_k = std::stoi(get(a, "top-fragments", "12"));
-  const ApdPredictor pred(model, std::stod(get(a, "nce", "30")), get(a, "instrument", "Lumos"), top_k);
+  ApdPredictor pred(model, std::stod(get(a, "nce", "30")), get(a, "instrument", "Lumos"), top_k);
   const std::string decoys = get(a, "decoys", "predicted");
   if (decoys != "predicted" && decoys != "mutated") throw std::runtime_error("--decoys must be predicted or mutated");
   const auto proteins = read_fasta(get(a, "fasta", ""));
   const DigestParams dp = digest_params(a);
   FragmentParams fp;
+  int64_t unreviewed = 0;  // entrapment proteins (tools/entrapment.py) are written as tr| too
+  for (const auto& p : proteins)
+    unreviewed += p.accession.rfind("tr|", 0) == 0 && p.accession.find("ENTRAP_") == std::string::npos;
+  if (2 * unreviewed > static_cast<int64_t>(proteins.size()))
+    std::cerr << "note: " << progress::count(unreviewed) << " of " << progress::count(static_cast<int64_t>(proteins.size()))
+              << " proteins are unreviewed (TrEMBL). The library takes several times longer to make and to search than "
+              << "with reviewed (Swiss-Prot) proteins only.\n";
+  progress::stage("digesting " + std::to_string(proteins.size()) + " proteins");
   Library lib = digest(proteins, dp);
+  const bool two = decoys == "predicted";
+  std::cerr << "predict-lib: " << proteins.size() << " proteins give " << progress::count(lib.size())
+            << " target precursors to predict" << (two ? ", and the decoys about as many again" : "") << " ("
+            << ApdModel::kernel() << " code; variable modifications: " << mods_label(dp.var_mods) << ", up to "
+            << dp.max_var_mods << " per peptide)\n";
   auto t = Clock::now();
+  pred.set_step(two ? "step 1 of 2 (targets)" : "targets", 0, two ? 0.5 : 1);
   pred.predict(lib, fp);
   std::cerr << "predict-lib: " << lib.size() << " target precursors from " << proteins.size() << " proteins predicted ("
             << secs(t) << " s, " << pred.description() << ")\n";
   if (decoys == "predicted") {
+    progress::stage("digesting the shuffled proteins (decoys)");
     Library dec = digest(shuffled_decoy_proteins(proteins), dp);
     t = Clock::now();
+    pred.set_step("step 2 of 2 (decoys)", 0.5, 1);
     pred.predict(dec, fp);
+    progress::stage("pairing targets and decoys");
     const int64_t paired = add_predicted_decoys(lib, dec);
     std::cerr << "  decoys: " << dec.size() << " shuffled-proteome precursors predicted (" << secs(t) << " s), " << paired
               << " paired with a target of the same composition and charge\n";
@@ -431,6 +463,7 @@ int predict_lib_cmd(const Args& a) {
   } else {
     add_decoys(lib, fp);
   }
+  progress::stage("saving the library");
   const int64_t ng = annotate_genes(lib, proteins);
   FlattenParams flat;
   flat.top_k = top_k;
@@ -563,7 +596,10 @@ int search_cmd(const Args& a) {
   };
 
   if (scout_top <= 0) {
-    for (const auto& path : runs) {
+    const auto t_runs = Clock::now();
+    for (size_t k = 0; k < runs.size(); ++k) {
+      const std::string& path = runs[k];
+      show_run(k, runs.size(), path, t_runs);
       const DiaRun run = load(path);
       Library used;
       RunResult r;
@@ -579,8 +615,10 @@ int search_cmd(const Args& a) {
     std::vector<Calibration> cals;
     DiaRun kept;
     int64_t decoy_only = 0;
-    for (const auto& path : runs) {
-      DiaRun run = load(path);
+    const auto t_runs = Clock::now();
+    for (size_t k = 0; k < runs.size(); ++k) {
+      show_run(k, runs.size(), runs[k], t_runs, "scout, ");
+      DiaRun run = load(runs[k]);
       const auto t0 = Clock::now();
       ScoutStage st = scout_stage(lib, rows, run, sp);
       decoy_only += mark_seen(st.scout_lib, st.result, scout_q, seen);
@@ -594,7 +632,9 @@ int search_cmd(const Args& a) {
     const Library expand = subset(lib, expand_rows(lib, seen));
     std::cerr << "seen proteins (all runs): " << n_seen << " of " << lib.protein_names.size() << ", " << decoy_only
               << " only through a decoy; expand library: " << expand.n_targets() << " targets\n";
+    const auto t_expand = Clock::now();
     for (size_t k = 0; k < runs.size(); ++k) {
+      show_run(k, runs.size(), runs[k], t_expand, "expand, ");
       const DiaRun run = runs.size() == 1 ? std::move(kept) : load(runs[k]);
       const auto t0 = Clock::now();
       const RunResult r = search(expand, run, cals[k], sp);
@@ -675,7 +715,9 @@ int qc_cmd(const Args& a) {
   std::ofstream(out).close();
   bool first = true;
   int n_flags = 0;
-  for (const auto& path : runs) {
+  for (size_t k = 0; k < runs.size(); ++k) {
+    const std::string& path = runs[k];
+    show_run(k, runs.size(), path, t_all);
     const auto t_run = Clock::now();
     const RawRun raw = read_run(path);
     const RawStats rs = raw_stats(raw);
@@ -806,6 +848,10 @@ int main(int argc, char** argv) {
     if (cmd == "lib-info") return lib_info_cmd(argc, argv);
     if (cmd == "mods") return mods_cmd(parse_args(argc, argv, 2));
     const Args a = parse_args(argc, argv, 2);
+    if (cmd == "search" || cmd == "qc" || cmd == "predict-lib") {
+      const char* every = std::getenv("FASTDIA_PROGRESS");
+      progress::enable(every && *every ? std::atof(every) : 30);
+    }
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);
     if (cmd == "simulate") return simulate_cmd(a);

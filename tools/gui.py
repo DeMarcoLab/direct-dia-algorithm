@@ -471,6 +471,12 @@ def expand_runs(items, workdir):
     return res
 
 
+def parse_progress(line):
+    """fastdia's "progress: [12.3%] predicting spectra ..." lines -> {percent (None if unknown), text, at}, else None."""
+    m = re.match(r"progress: (?:\[([\d.]+)%\] )?(.+)", line)
+    return {"percent": float(m.group(1)) if m.group(1) else None, "text": m.group(2), "at": time.time()} if m else None
+
+
 class State:
     def __init__(self, workdir, fastdia):
         self.last_seen = time.time()  # last request from an open page (it checks in every few seconds)
@@ -574,7 +580,7 @@ class State:
             self.next_id += 1
             job = {"id": jid, "form": form_id, "steps": steps, "argv": steps[-1], "lines": [], "status": "running",
                    "code": None, "start": time.time(), "end": None, "qc": [], "proc": None, "outputs": [],
-                   "extra": list(extra_outputs)}
+                   "extra": list(extra_outputs), "progress": None}
             self.jobs[jid] = job
         threading.Thread(target=self._work, args=(job,), daemon=True).start()
         return jid
@@ -589,7 +595,7 @@ class State:
                 kill_tree(job["proc"])
 
     def _work(self, job):
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", FASTDIA_PROGRESS="2")
         code = 0
         for i, argv in enumerate(job["steps"]):
             if job["status"] == "stopping":
@@ -597,6 +603,7 @@ class State:
             if len(job["steps"]) > 1:
                 job["lines"].append(f"=== step {i + 1} of {len(job['steps'])}: {os.path.basename(argv[0])} "
                                     + " ".join(argv[1:3]) + (" ..." if len(argv) > 3 else ""))
+            job["progress"] = None
             try:
                 job["proc"] = subprocess.Popen(argv, cwd=self.workdir, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True, bufsize=1,
@@ -619,6 +626,10 @@ class State:
         qc_re = re.compile(r"flags -> (.+?\.json) \(")
         for line in job["proc"].stdout:
             line = line.rstrip("\n")
+            p = parse_progress(line)
+            if p:  # shown as the bar above the messages, not as one more message
+                job["progress"] = p
+                continue
             job["lines"].append(line)
             m = qc_re.search(line)
             if m:
@@ -733,7 +744,7 @@ def make_handler(state, token):
                     return self.send(404, {"error": "no such job"})
                 start = int(q.get("from", 0))
                 return self.send(200, {k: job[k] for k in ("id", "status", "code", "start", "end", "qc", "argv",
-                                                          "outputs", "steps")}
+                                                          "outputs", "steps", "progress")}
                                  | {"lines": job["lines"][start:], "n": len(job["lines"]), "now": time.time()})
             if u.path == "/api/plots":
                 try:
@@ -964,6 +975,8 @@ details.more>summary{cursor:pointer;color:var(--acc2);margin:6px 0;font-weight:6
 .err{color:var(--bad);font-weight:600}
 .actions{display:flex;gap:10px;align-items:center;margin:4px 0 12px}
 pre.log{background:var(--navy);color:#dbe6f2;border-left:4px solid var(--acc);padding:12px;border-radius:8px;max-height:420px;overflow:auto;font-size:12.5px;margin:8px 0;white-space:pre-wrap}
+.prog{margin:10px 0}.prog[hidden]{display:none}.prog .bar{height:12px;border-radius:6px;background:#d9e2ec;overflow:hidden;margin-bottom:5px}.prog .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .6s}
+.prog.unknown .bar i{width:30%;animation:slide 1.6s ease-in-out infinite alternate}@keyframes slide{from{margin-left:0}to{margin-left:70%}}
 .badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:13px;font-weight:600;color:#fff}
 .b-running{background:var(--acc)}.badge.b-running{animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.6}}.b-done{background:var(--ok)}.b-failed{background:var(--bad)}.b-stopped,.b-stopping{background:#777}
 .qc{border-radius:10px;padding:14px 18px;margin:10px 0;border:2px solid}.qc.ok{border-color:var(--ok)}.qc.check{border-color:var(--warn)}.qc.none{border-color:#999}
@@ -1218,14 +1231,18 @@ function poll(id, fresh) {
   const stop = el('button', {className: 'danger', textContent: 'Stop', onclick: () => api('/api/stop', {id})});
   const inp = el('input', {type: 'text', placeholder: 'answer a question from the program, then Enter', style: 'max-width:420px'});
   inp.onkeydown = e => { if (e.key === 'Enter') { api('/api/input', {id, text: inp.value}); inp.value = ''; } };
+  const fill = el('i'), what = el('span', {className: 'small'}), prog = el('div', {className: 'prog', hidden: true}, el('div', {className: 'bar'}, fill), what);
   const log = el('pre', {className: 'log'}); const qc = el('div'); const res = el('div');
-  box.append(el('div', {className: 'card'}, el('div', {className: 'actions'}, el('b', {textContent: 'Job ' + id}), badge, time, stop), inp, log, qc), res);
+  box.append(el('div', {className: 'card'}, el('div', {className: 'actions'}, el('b', {textContent: 'Job ' + id}), badge, time, stop), prog, inp, log, qc), res);
   let n = 0;
   const tick = async () => {
     let r; try { r = await api(`/api/job?id=${id}&from=${n}`); } catch (e) { return; }
     if (r.lines.length) { const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20; log.textContent += r.lines.join('\n') + '\n'; n = r.n; if (atEnd) log.scrollTop = log.scrollHeight; }
     badge.textContent = r.status + (r.code !== null && r.status === 'failed' ? ` (exit ${r.code})` : ''); badge.className = 'badge b-' + r.status;
     time.textContent = (((r.end || r.now) - r.start)).toFixed(1) + ' s';
+    const p = r.status === 'running' ? r.progress : null; prog.hidden = !p;
+    if (p) { const age = r.now - p.at; prog.classList.toggle('unknown', p.percent === null); fill.style.width = p.percent === null ? '' : p.percent + '%';
+      what.textContent = (p.percent === null ? '' : p.percent.toFixed(1) + '% · ') + p.text + (age > 60 ? ` (this step's last update was ${Math.round(age / 60)} min ago)` : ''); }
     if (r.status !== 'running' && r.status !== 'stopping') { clearInterval(POLL); stop.remove(); inp.remove(); showQc(qc, r.qc); showOutputs(res, r.outputs || []); if (window.reloadConfig && $('#job') === box) window.reloadConfig(); }
   };
   tick(); POLL = setInterval(tick, 700);

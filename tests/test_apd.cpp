@@ -107,6 +107,21 @@ TEST(apd_shuffled_decoys_match_python) {
   CHECK(d[1].sequence == "PPEITDEKRAAA");
 }
 
+TEST(apd_shuffled_decoys_repeat_for_repeated_peptides) {
+  // Near-copies of a protein (TrEMBL, isoforms) share target peptides, so they must share the decoys too.
+  std::vector<Protein> p(3);
+  p[0].accession = "A";
+  p[0].sequence = "SAMPLEPEPTIDEKLLNGTVEQDSRWYHAGGTSPEDLNK";
+  p[1].accession = "B";
+  p[1].sequence = "LLNGTVEQDSRWYHAGGTSPEDLNK";
+  p[2].accession = "C";
+  p[2].sequence = "SAMPLEPEPTIDEKWYHAGGTSPEDLNK";
+  const auto d = shuffled_decoy_proteins(p);
+  CHECK(d[1].sequence == d[0].sequence.substr(14));
+  CHECK(d[2].sequence == d[0].sequence.substr(0, 14) + d[0].sequence.substr(25));
+  CHECK(d[0].sequence != p[0].sequence);
+}
+
 TEST(apd_instrument_groups) {
   std::string g;
   CHECK(ApdModel::instrument_index("Exploris480", &g) == 0 && g == "QE");

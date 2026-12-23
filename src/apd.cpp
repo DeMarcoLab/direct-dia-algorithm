@@ -4,6 +4,7 @@
 #include "fastdia/mods.hpp"
 #include "fastdia/apd.hpp"
 #include "fastdia/platform.hpp"
+#include "fastdia/progress.hpp"
 
 #include <algorithm>
 #include <array>
@@ -192,6 +193,14 @@ GemmFn pick_gemm() {
 
 const GemmFn gemm = pick_gemm();
 
+const char* gemm_name() {
+#ifdef FASTDIA_X86_KERNELS
+  if (gemm == gemm_avx512) return "AVX-512";
+  if (gemm == gemm_avx2) return "AVX2";
+#endif
+  return "portable";
+}
+
 // A Linear layer with its weight packed for gemm.
 struct Linear {
   int in = 0, out = 0;
@@ -283,6 +292,12 @@ struct Conv1d {
 };
 
 }  // namespace
+
+// Work buffers of one thread, kept from batch to batch: allocating them anew for every batch (~10 MB for long
+// peptides) makes the operating system clear fresh memory each time.
+struct ApdScratch {
+  std::vector<float> in_x, h, q, k, v, ctx, a, inter, sc, d1, d2;
+};
 
 struct ApdWeights {
   std::vector<std::string> info;
@@ -491,6 +506,8 @@ ApdModel::~ApdModel() = default;
 
 const std::vector<std::string>& ApdModel::info() const { return w_->info; }
 
+const char* ApdModel::kernel() { return gemm_name(); }
+
 int ApdModel::instrument_index(const std::string& name, std::string* group) {
   std::string u = name;
   for (auto& c : u) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -512,6 +529,13 @@ int ApdModel::instrument_index(const std::string& name, std::string* group) {
 // ---------------------------------------------------------------------------------------- MS2
 void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, const std::vector<int>& charges,
                                  double nce, int instrument, std::vector<std::vector<float>>& out) const {
+  ApdScratch scratch;
+  predict_ms2_batch(seqs, charges, nce, instrument, out, scratch);
+}
+
+void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, const std::vector<int>& charges,
+                                 double nce, int instrument, std::vector<std::vector<float>>& out,
+                                 ApdScratch& buf) const {
   const ApdWeights& W = *w_;
   const int B = static_cast<int>(seqs.size());
   out.assign(B, {});
@@ -520,7 +544,9 @@ void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, co
   if (L < 2) throw std::runtime_error("AlphaPeptDeep: peptide too short");
   if (L + 2 > 200) throw std::runtime_error("AlphaPeptDeep: peptide longer than 198 residues");
   const int T = L + 2, H = 256, M = B * T;
-  std::vector<float> in_x(static_cast<size_t>(M) * H, 0.f);
+  const size_t MH = static_cast<size_t>(M) * H;
+  std::vector<float>& in_x = buf.in_x;
+  in_x.assign(MH, 0.f);
   // input: [aa embedding 240 | mod 8] + positional encoding (248), then meta (8)
   float meta[8];
   {
@@ -545,8 +571,13 @@ void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, co
     }
   }
   // BERT encoder
-  std::vector<float> h = in_x, q(M * H), k(M * H), v(M * H), ctx(M * H), a(M * H), inter(static_cast<size_t>(M) * 1024);
-  std::vector<float> sc(T);
+  // every value of these is written before it is read
+  std::vector<float>&h = buf.h, &q = buf.q, &k = buf.k, &v = buf.v, &ctx = buf.ctx, &a = buf.a, &inter = buf.inter;
+  std::vector<float>& sc = buf.sc;
+  h = in_x;
+  for (auto* x : {&q, &k, &v, &ctx, &a}) x->resize(MH);
+  inter.resize(static_cast<size_t>(M) * 1024);
+  sc.resize(T);
   const float scale = 1.0f / std::sqrt(32.0f);
   for (const BertLayer& ly : W.bert) {
     ly.q.apply(h.data(), M, H, q.data(), H);
@@ -594,7 +625,9 @@ void ApdModel::predict_ms2_batch(const std::vector<const std::string*>& seqs, co
   for (size_t i = 0; i < h.size(); ++i) h[i] += 0.2f * in_x[i];
   // decoder on all tokens at once (rows 3 .. T-1 of each peptide are the L-1 bonds)
   const int R = L - 1;
-  std::vector<float> d1(static_cast<size_t>(M) * 64), d2(static_cast<size_t>(M) * 4);
+  std::vector<float>&d1 = buf.d1, &d2 = buf.d2;
+  d1.resize(static_cast<size_t>(M) * 64);
+  d2.resize(static_cast<size_t>(M) * 4);
   W.dec1.apply(h.data(), M, H, d1.data(), 64);
   for (auto& x : d1) x = x >= 0 ? x : W.dec_prelu * x;
   W.dec2.apply(d1.data(), M, 64, d2.data(), 4);
@@ -747,6 +780,7 @@ std::vector<float> ApdModel::predict_rt(const std::vector<std::string>& seqs) co
     std::vector<float> r(s.size());
     rt_batch(*w_, s, r.data());
     for (size_t k = 0; k < s.size(); ++k) rt[batches[bi][k]] = r[k];
+    progress::add(static_cast<int64_t>(s.size()), static_cast<double>(s.size() * s[0]->size()));
   }
   return rt;
 }
@@ -754,6 +788,11 @@ std::vector<float> ApdModel::predict_rt(const std::vector<std::string>& seqs) co
 // ---------------------------------------------------------------------------------------- predictor
 namespace {
 bool file_exists(const std::string& p) { return static_cast<bool>(std::ifstream(p, std::ios::binary)); }
+
+// For the progress display only: the share of the retention times in the whole prediction, and the relative cost
+// of one spectrum (matrix products grow with the peptide's length, attention with its square).
+constexpr double kRtShare = 0.1;
+double ms2_cost(size_t length) { const double L = static_cast<double>(length) + 2; return L + L * L / 60; }
 }  // namespace
 
 std::string default_apd_model_path() {
@@ -799,9 +838,16 @@ void ApdPredictor::predict(Library& lib, const FragmentParams& fp) const {
       if (it.second) useq.push_back(lib.sequence[i]);
       which[i] = it.first->second;
     }
+    double residues = 0;
+    for (const auto& s : useq) residues += static_cast<double>(s.size());
+    progress::start("predicting retention times" + step_, "peptides", static_cast<int64_t>(useq.size()), residues,
+                    from_, from_ + kRtShare * (to_ - from_));
     const std::vector<float> rt = m_.predict_rt(useq);
     for (int64_t i = 0; i < n; ++i) lib.rt[i] = rt[which[i]];
   }
+  double cost = 0;
+  for (const auto& s : lib.sequence) cost += ms2_cost(s.size());
+  progress::start("predicting spectra" + step_, "precursors", n, cost, from_ + kRtShare * (to_ - from_), to_);
   // MS2 in chunks, fragments appended in row order
   lib.frag_mz.clear(); lib.frag_int.clear(); lib.frag_type.clear();
   lib.frag_num.clear(); lib.frag_charge.clear();
@@ -814,14 +860,17 @@ void ApdPredictor::predict(Library& lib, const FragmentParams& fp) const {
     const auto batches = length_batches(seqs, 16);
     std::vector<std::vector<Frag>> frags(c1 - c0);
     const int64_t nb = static_cast<int64_t>(batches.size());
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel
+    {
+    ApdScratch scratch;
+#pragma omp for schedule(dynamic, 1)
     for (int64_t bi = 0; bi < nb; ++bi) {
       const auto& bt = batches[bi];
       std::vector<const std::string*> s;
       std::vector<int> z;
       for (int64_t k : bt) { s.push_back(seqs[k]); z.push_back(lib.charge[c0 + k]); }
       std::vector<std::vector<float>> inten;
-      m_.predict_ms2_batch(s, z, nce_, instrument_, inten);
+      m_.predict_ms2_batch(s, z, nce_, instrument_, inten, scratch);
       std::vector<float> mz;
       std::vector<uint8_t> type, num, ch;
       for (size_t q = 0; q < bt.size(); ++q) {
@@ -840,6 +889,8 @@ void ApdPredictor::predict(Library& lib, const FragmentParams& fp) const {
           f.resize(max_fragments_);
         }
       }
+      progress::add(static_cast<int64_t>(bt.size()), ms2_cost(s[0]->size()) * static_cast<double>(bt.size()));
+    }
     }
     for (int64_t i = c0; i < c1; ++i) {
       lib.frag_start[i] = static_cast<int64_t>(lib.frag_mz.size());
@@ -916,12 +967,23 @@ class PyRandom {
 
 std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& proteins, uint32_t seed) {
   PyRandom rng(seed);
+  std::unordered_map<std::string, std::string> decoy_of;  // tryptic segment -> its shuffled copy
   std::vector<Protein> out;
   out.reserve(proteins.size());
   for (const Protein& p : proteins) {
     Protein d;
     d.accession = "DECOY_" + p.accession;
     std::string seg;
+    // The same segment gets the same decoy in every protein. Otherwise the near-copies of a protein in TrEMBL (or
+    // isoforms), which share their target peptides, would each add decoys of their own: many more decoys than
+    // targets. Repeats still draw from the generator, so the first occurrences do not depend on them.
+    auto flush = [&]() {
+      if (seg.empty()) return;
+      std::string mixed = seg;
+      rng.shuffle(mixed);
+      d.sequence += decoy_of.emplace(seg, std::move(mixed)).first->second;
+      seg.clear();
+    };
     // an initiator Met stays in front (tools/entrapment.py shuffle_tryptic does the same), so decoys also get
     // Met-excised and protein N-terminal peptides
     const bool met = !p.sequence.empty() && p.sequence[0] == 'M';
@@ -929,16 +991,13 @@ std::vector<Protein> shuffled_decoy_proteins(const std::vector<Protein>& protein
     for (size_t i = met ? 1 : 0; i < p.sequence.size(); ++i) {
       const char c = p.sequence[i];
       if (c == 'K' || c == 'R') {
-        rng.shuffle(seg);
-        d.sequence += seg;
+        flush();
         d.sequence += c;
-        seg.clear();
       } else {
         seg += c;
       }
     }
-    rng.shuffle(seg);
-    d.sequence += seg;
+    flush();
     out.push_back(std::move(d));
   }
   return out;
