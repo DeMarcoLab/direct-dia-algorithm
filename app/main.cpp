@@ -57,7 +57,8 @@ simulation: --protein-fraction = share of proteins in the sample (default 1),
   fastdia version | help
 
 progress: search, qc and predict-lib report what they are doing, how far they are and the time left in lines
-          starting with "progress:". FASTDIA_PROGRESS=N (environment) sets the seconds between two updates
+          starting with "progress:"; every step also gets a line with the time since the start, such as
+          "[0:38] 4,536,924 target precursors generated". FASTDIA_PROGRESS=N (environment) sets the seconds between two updates
           (default 30; 0 = none).
 
 library:
@@ -147,6 +148,11 @@ search / bench options:
 )";
 
 double secs(Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); }
+std::string fixed1(double v) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.1f", v);
+  return buf;
+}
 
 using Args = std::multimap<std::string, std::string>;
 
@@ -179,10 +185,10 @@ std::string get(const Args& a, const std::string& k, const std::string& d) {
 void set_threads(const Args& a) {
 #ifdef _OPENMP
   if (a.count("threads")) omp_set_num_threads(std::stoi(get(a, "threads", "1")));
-  std::cerr << "threads: " << omp_get_max_threads() << "\n";
+  progress::Log() << "threads: " << omp_get_max_threads();
 #else
   (void)a;
-  std::cerr << "threads: 1 (built without OpenMP)\n";
+  progress::Log() << "threads: 1 (built without OpenMP)";
 #endif
 }
 
@@ -268,7 +274,7 @@ void stamp_library(Library& lib, const Args& a, const std::string& source, const
 // for different ones, because they cannot be applied without rebuilding steps 1-4.
 void check_saved_settings(const Library& lib, const Args& a, const std::string& path) {
   if (lib.info.empty()) {
-    std::cerr << "  (no provenance stored: " << path << " was saved by an older fastdia)\n";
+    progress::Log() << "(no provenance stored: " << path << " was saved by an older fastdia)";
     return;
   }
   int n = 0;
@@ -279,10 +285,10 @@ void check_saved_settings(const Library& lib, const Args& a, const std::string& 
     bool same = false;
     try { same = std::stod(saved) == std::stod(asked); } catch (const std::exception&) {}
     if (same) continue;
-    std::cerr << "  warning: --" << k << " " << asked << " ignored, this library was built with " << saved << "\n";
+    progress::Log() << "warning: --" << k << " " << asked << " ignored, this library was built with " << saved;
     ++n;
   }
-  if (n) std::cerr << "  to apply new settings, rebuild the library (search --fasta/--lib TABLE --save-lib)\n";
+  if (n) progress::Log() << "to apply new settings, rebuild the library (search --fasta/--lib TABLE --save-lib)";
 }
 
 void print_info(const Library& lib, std::ostream& os, const std::string& indent) {
@@ -299,7 +305,7 @@ Library build_library(const std::vector<Protein>& proteins, const Args& a) {
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);                                 // step 4
   stamp_library(lib, a, get(a, "fasta", ""), "built-in stand-in (HeuristicPredictor)");
-  std::cerr << "steps 1-4 library: " << lib.n_targets() << " target precursors + decoys (" << secs(t0) << " s)\n";
+  progress::Log() << "steps 1-4 library: " << lib.n_targets() << " target precursors + decoys (" << fixed1(secs(t0)) << " s)";
   return lib;
 }
 
@@ -310,7 +316,8 @@ void show_run(size_t k, size_t n, const std::string& path, Clock::time_point t0,
   const double left = k > 0 ? secs(t0) / static_cast<double>(k) * static_cast<double>(n - k) : -1;
   progress::context(pass + "run " + std::to_string(k + 1) + " of " + std::to_string(n) + " (" + file_name(path) + ")",
                     n > 1 ? static_cast<double>(k) / static_cast<double>(n) : -1, left);
-  progress::stage("reading");
+  progress::stage("reading " + pass + "run " + std::to_string(k + 1) + " of " + std::to_string(n) + ": " + file_name(path) +
+                  (left >= 0 ? " (about " + progress::duration(left) + " left for all runs)" : ""), "reading");
 }
 
 // One run: normal search or scout-then-expand. Returns the library the result refers to.
@@ -322,10 +329,10 @@ void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int 
     sc.top_n = scout_top;
     sc.protein_q = scout_q;
     ScoutResult r = scout_search(lib, run, sp, sc);
-    std::cerr << "  scout (top " << scout_top << "/protein): " << r.scout_lib.n_targets() << " targets, "
+    progress::Log() << "scout (top " << scout_top << "/protein): " << r.scout_lib.n_targets() << " targets, "
               << r.n_seen << " of " << r.n_proteins << " proteins seen, " << r.n_seen_by_decoy
-              << " of them only through a decoy (" << r.t_scout << " s)\n"
-              << "  expand: " << r.expand_lib.n_targets() << " targets (" << r.t_expand << " s)\n";
+              << " of them only through a decoy (" << fixed1(r.t_scout) << " s)\n"
+              << "  expand: " << r.expand_lib.n_targets() << " targets (" << fixed1(r.t_expand) << " s)";
     lib_out = std::move(r.expand_lib);
     res_out = std::move(r.expand);
   } else {
@@ -333,11 +340,11 @@ void run_one(const Library& lib, const DiaRun& run, const SearchParams& sp, int 
     StepTimes t;
     res_out = search_run(lib, run, sp, &cal, &t);
     lib_out = lib;
-    std::cerr << "  calibration " << t.calibration << " s (ppm offset " << cal.ppm_offset << ", ppm tol "
-              << cal.ppm_tol << ", MS1 ppm offset " << cal.ms1_ppm_offset << " tol " << cal.ms1_ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << t.selection << " s; scoring "
-              << t.scoring << " s; fdr " << t.fdr << " s\n";
+    progress::Log() << "calibration " << fixed1(t.calibration) << " s (ppm offset " << cal.ppm_offset << ", ppm tol "
+              << cal.ppm_tol << ", MS1 ppm offset " << cal.ms1_ppm_offset << " tol " << cal.ms1_ppm_tol << ", rt tol " << cal.rt_tol << " min); selection " << fixed1(t.selection) << " s; scoring "
+              << fixed1(t.scoring) << " s; fdr " << fixed1(t.fdr) << " s";
   }
-  std::cerr << "  " << res_out.n_ids(0.01, lib_out) << " precursors at 1% FDR, search " << secs(t0) << " s\n";
+  progress::Log() << progress::count(res_out.n_ids(0.01, lib_out)) << " precursors at 1% FDR, search " << fixed1(secs(t0)) << " s";
 }
 
 bool ends_with(const std::string& s, const std::string& e) {
@@ -348,10 +355,11 @@ bool ends_with(const std::string& s, const std::string& e) {
 Library library_from_file(const std::string& path, const Args& a) {
   const auto t0 = Clock::now();
   if (ends_with(path, ".fdlib")) {
+    progress::stage("loading the library");
     Library lib = load_library(path);
     const std::string label = lib.info_value("label");
-    std::cerr << "library " << path << (label.empty() ? "" : " [" + label + "]") << ": " << lib.n_targets()
-              << " target precursors + decoys, steps 1-4 reused (" << secs(t0) << " s)\n";
+    progress::Log() << "library " << path << (label.empty() ? "" : " [" + label + "]") << ": " << progress::count(lib.n_targets())
+              << " target precursors + decoys, steps 1-4 reused (" << fixed1(secs(t0)) << " s)";
     check_saved_settings(lib, a, path);
     return lib;
   }
@@ -364,15 +372,15 @@ Library library_from_file(const std::string& path, const Args& a) {
   ip.min_mz = dp.min_mz; ip.max_mz = dp.max_mz; ip.max_var_mods = dp.max_var_mods;
   ImportStats st;
   Library lib = read_library_table(path, ip, &st);
-  std::cerr << "library " << path << ": " << st.rows << " rows, " << st.precursors << " precursors kept, "
+  progress::Log() << "library " << path << ": " << st.rows << " rows, " << st.precursors << " precursors kept, "
             << st.skipped_mods << " skipped (unsupported mods), " << st.skipped_filters << " outside charge/m/z/mod limits, "
-            << st.library_decoys << " library decoy rows ignored\n  columns used: " << st.columns << "\n";
+            << st.library_decoys << " library decoy rows ignored\n  columns used: " << st.columns;
   if (a.count("decoy-lib")) {
     ImportStats sd;
     const Library dec = read_library_table(get(a, "decoy-lib", ""), ip, &sd);
     const int64_t paired = add_predicted_decoys(lib, dec);
-    std::cerr << "  predicted decoys from " << get(a, "decoy-lib", "") << ": " << dec.size() << " precursors, "
-              << paired << " paired with a target of the same composition and charge\n";
+    progress::Log() << "predicted decoys from " << get(a, "decoy-lib", "") << ": " << dec.size() << " precursors, "
+              << paired << " paired with a target of the same composition and charge";
     lib.set_info("decoys", "predicted (" + get(a, "decoy-lib", "") + ")");
   } else {
     add_decoys(lib, ip.fragments);
@@ -381,7 +389,7 @@ Library library_from_file(const std::string& path, const Args& a) {
   flat.top_k = std::stoi(get(a, "top-fragments", "12"));
   flatten(lib, flat);
   stamp_library(lib, a, path, get(a, "predictor", "imported table"), false);
-  std::cerr << "  " << lib.n_targets() << " targets + decoys ready (" << secs(t0) << " s)\n";
+  progress::Log() << lib.n_targets() << " targets + decoys ready (" << fixed1(secs(t0)) << " s)";
   return lib;
 }
 
@@ -389,8 +397,8 @@ Library library_from_file(const std::string& path, const Args& a) {
 void add_genes(Library& lib, const Args& a) {
   if (!a.count("fasta")) return;
   const int64_t n = annotate_genes(lib, read_fasta(get(a, "fasta", "")));
-  std::cerr << "  gene names from " << get(a, "fasta", "") << ": " << n << " of " << lib.protein_names.size()
-            << " proteins\n";
+  progress::Log() << "gene names from " << get(a, "fasta", "") << ": " << n << " of " << lib.protein_names.size()
+            << " proteins";
 }
 
 int import_cmd(const Args& a) {
@@ -411,7 +419,7 @@ int digest_cmd(const Args& a) {
   const Library lib = digest(read_fasta(get(a, "fasta", "")), digest_params(a));
   write_precursor_table(get(a, "out", ""), lib);
   std::cerr << "digest: " << lib.n_targets() << " target precursors from " << lib.protein_names.size()
-            << " proteins -> " << get(a, "out", "") << " (" << secs(t0) << " s)\n";
+            << " proteins -> " << get(a, "out", "") << " (" << fixed1(secs(t0)) << " s)\n";
   return 0;
 }
 
@@ -427,28 +435,33 @@ int predict_lib_cmd(const Args& a) {
   ApdPredictor pred(model, std::stod(get(a, "nce", "30")), get(a, "instrument", "Lumos"), top_k);
   const std::string decoys = get(a, "decoys", "predicted");
   if (decoys != "predicted" && decoys != "mutated") throw std::runtime_error("--decoys must be predicted or mutated");
+  progress::stage("loading FASTA " + get(a, "fasta", ""));
   const auto proteins = read_fasta(get(a, "fasta", ""));
+  std::set<std::string> genes;
+  for (const auto& p : proteins)
+    if (!p.gene.empty()) genes.insert(p.gene);
+  progress::Log() << progress::count(static_cast<int64_t>(proteins.size())) << " proteins and "
+                  << progress::count(static_cast<int64_t>(genes.size())) << " genes in the FASTA";
   const DigestParams dp = digest_params(a);
   FragmentParams fp;
   int64_t unreviewed = 0;  // entrapment proteins (tools/entrapment.py) are written as tr| too
   for (const auto& p : proteins)
     unreviewed += p.accession.rfind("tr|", 0) == 0 && p.accession.find("ENTRAP_") == std::string::npos;
   if (2 * unreviewed > static_cast<int64_t>(proteins.size()))
-    std::cerr << "note: " << progress::count(unreviewed) << " of " << progress::count(static_cast<int64_t>(proteins.size()))
+    progress::Log() << "note: " << progress::count(unreviewed) << " of " << progress::count(static_cast<int64_t>(proteins.size()))
               << " proteins are unreviewed (TrEMBL). The library takes several times longer to make and to search than "
-              << "with reviewed (Swiss-Prot) proteins only.\n";
-  progress::stage("digesting " + std::to_string(proteins.size()) + " proteins");
+              << "with reviewed (Swiss-Prot) proteins only.";
+  progress::stage("digesting the proteins");
   Library lib = digest(proteins, dp);
   const bool two = decoys == "predicted";
-  std::cerr << "predict-lib: " << proteins.size() << " proteins give " << progress::count(lib.size())
-            << " target precursors to predict" << (two ? ", and the decoys about as many again" : "") << " ("
+  progress::Log() << progress::count(lib.size()) << " target precursors generated" << (two ? ", and the decoys about as many again" : "") << " ("
             << ApdModel::kernel() << " code; variable modifications: " << mods_label(dp.var_mods) << ", up to "
-            << dp.max_var_mods << " per peptide)\n";
+            << dp.max_var_mods << " per peptide)";
   auto t = Clock::now();
   pred.set_step(two ? "step 1 of 2 (targets)" : "targets", 0, two ? 0.5 : 1);
   pred.predict(lib, fp);
-  std::cerr << "predict-lib: " << lib.size() << " target precursors from " << proteins.size() << " proteins predicted ("
-            << secs(t) << " s, " << pred.description() << ")\n";
+  progress::Log() << "targets predicted ("
+            << fixed1(secs(t)) << " s, " << pred.description() << ")";
   if (decoys == "predicted") {
     progress::stage("digesting the shuffled proteins (decoys)");
     Library dec = digest(shuffled_decoy_proteins(proteins), dp);
@@ -457,8 +470,8 @@ int predict_lib_cmd(const Args& a) {
     pred.predict(dec, fp);
     progress::stage("pairing targets and decoys");
     const int64_t paired = add_predicted_decoys(lib, dec);
-    std::cerr << "  decoys: " << dec.size() << " shuffled-proteome precursors predicted (" << secs(t) << " s), " << paired
-              << " paired with a target of the same composition and charge\n";
+    progress::Log() << progress::count(dec.size()) << " decoy precursors predicted (" << fixed1(secs(t)) << " s), "
+                    << progress::count(paired) << " paired with a target of the same composition and charge";
     lib.set_info("decoys", "predicted (shuffled FASTA, seed 20261216, same model)");
   } else {
     add_decoys(lib, fp);
@@ -472,8 +485,8 @@ int predict_lib_cmd(const Args& a) {
   for (const auto& kv : model.info())
     if (kv.rfind("sha256=", 0) == 0 || kv.rfind("source=", 0) == 0) lib.set_info("model-" + kv.substr(0, kv.find('=')), kv.substr(kv.find('=') + 1));
   save_library(get(a, "out-lib", ""), lib);
-  std::cerr << "wrote " << get(a, "out-lib", "") << ": " << lib.n_targets() << " targets + " << lib.size() - lib.n_targets()
-            << " decoys, gene names for " << ng << " proteins (" << secs(t0) << " s)\n";
+  progress::Log() << "wrote " << get(a, "out-lib", "") << ": " << progress::count(lib.n_targets()) << " targets + "
+            << progress::count(lib.size() - lib.n_targets()) << " decoys, gene names for " << ng << " proteins (" << fixed1(secs(t0)) << " s)";
   return 0;
 }
 
@@ -525,7 +538,7 @@ int apd_check_cmd(const Args& a) {
     model.predict_ms2_batch({&seqs[i]}, {z[i]}, nce, inst, o);
     ms2[i] = std::move(o[0]);
   }
-  std::cerr << "apd-check: " << n << " peptides, RT " << t_rt << " s, MS2 " << secs(t1) << " s (batch 1)\n";
+  std::cerr << "apd-check: " << n << " peptides, RT " << t_rt << " s, MS2 " << fixed1(secs(t1)) << " s (batch 1)\n";
   std::ofstream out(get(a, "out", "apd_check.tsv"));
   out.precision(7);
   for (int64_t i = 0; i < n; ++i) {
@@ -551,12 +564,13 @@ int search_cmd(const Args& a) {
   if ((!a.count("fasta") && !a.count("lib")) || !a.count("run"))
     throw std::runtime_error("search needs --run and either --lib or --fasta");
   const auto t_all = Clock::now();
+  progress::Log() << progress::count(static_cast<int64_t>(a.count("run"))) << (a.count("run") == 1 ? " run" : " runs") << " to search";
   Library lib = a.count("lib") ? library_from_file(get(a, "lib", ""), a) : build_library(read_fasta(get(a, "fasta", "")), a);
   if (a.count("lib")) add_genes(lib, a);
   if (a.count("save-lib")) {
     if (a.count("label")) lib.set_info("label", get(a, "label", ""));
     save_library(get(a, "save-lib", ""), lib);
-    std::cerr << "saved steps 1-4 library: " << get(a, "save-lib", "") << " (next time: --lib " << get(a, "save-lib", "") << ")\n";
+    progress::Log() << "saved steps 1-4 library: " << get(a, "save-lib", "") << " (next time: --lib " << get(a, "save-lib", "") << ")";
   }
   const SearchParams sp = search_params(a);
   const int scout_top = std::stoi(get(a, "scout-top", "0"));
@@ -568,8 +582,8 @@ int search_cmd(const Args& a) {
     auto t0 = Clock::now();
     const RawRun raw = read_run(path);
     DiaRun run = index_run(raw, IndexParams{});
-    std::cerr << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
-              << run.n_cycles() << " cycles (read + index " << secs(t0) << " s)\n";
+    progress::Log() << "read " << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
+              << run.n_cycles() << " cycles (read + index " << fixed1(secs(t0)) << " s)";
     return run;
   };
   std::ofstream(out).close();  // truncate; runs are appended below
@@ -578,9 +592,9 @@ int search_cmd(const Args& a) {
     const std::string tmp = out + ".part";
     write_report(tmp, used, run, r, sp.report_fdr);
     const GroupFdr pg = group_fdr(used, r.score, false, &r.qvalue), gg = group_fdr(used, r.score, true, &r.qvalue);
-    std::cerr << "  " << n_reported(pg, used, r.qvalue, sp.report_fdr) << " protein groups, "
+    progress::Log() << n_reported(pg, used, r.qvalue, sp.report_fdr) << " protein groups, "
               << n_reported(gg, used, r.qvalue, sp.report_fdr) << " genes at " << 100 * sp.report_fdr
-              << "% FDR (picked protein/gene q-value and precursor q-value)\n";
+              << "% FDR (picked protein/gene q-value and precursor q-value)";
     std::ifstream in(tmp);
     std::ofstream o(out, std::ios::app);
     std::string line;
@@ -623,26 +637,26 @@ int search_cmd(const Args& a) {
       ScoutStage st = scout_stage(lib, rows, run, sp);
       decoy_only += mark_seen(st.scout_lib, st.result, scout_q, seen);
       cals.push_back(st.calibration);
-      std::cerr << "  scout (top " << scout_top << "/protein): " << st.scout_lib.n_targets() << " targets, "
-                << st.result.n_ids(scout_q, st.scout_lib) << " at q <= " << scout_q << " (" << secs(t0) << " s)\n";
+      progress::Log() << "scout (top " << scout_top << "/protein): " << st.scout_lib.n_targets() << " targets, "
+                << st.result.n_ids(scout_q, st.scout_lib) << " at q <= " << scout_q << " (" << fixed1(secs(t0)) << " s)";
       if (runs.size() == 1) kept = std::move(run);
     }
     int64_t n_seen = 0;
     for (uint8_t v : seen) n_seen += v;
     const Library expand = subset(lib, expand_rows(lib, seen));
-    std::cerr << "seen proteins (all runs): " << n_seen << " of " << lib.protein_names.size() << ", " << decoy_only
-              << " only through a decoy; expand library: " << expand.n_targets() << " targets\n";
+    progress::Log() << "seen proteins (all runs): " << n_seen << " of " << lib.protein_names.size() << ", " << decoy_only
+              << " only through a decoy; expand library: " << expand.n_targets() << " targets";
     const auto t_expand = Clock::now();
     for (size_t k = 0; k < runs.size(); ++k) {
       show_run(k, runs.size(), runs[k], t_expand, "expand, ");
       const DiaRun run = runs.size() == 1 ? std::move(kept) : load(runs[k]);
       const auto t0 = Clock::now();
       const RunResult r = search(expand, run, cals[k], sp);
-      std::cerr << "  expand: " << r.n_ids(0.01, expand) << " precursors at 1% FDR (" << secs(t0) << " s)\n";
+      progress::Log() << "expand: " << r.n_ids(0.01, expand) << " precursors at 1% FDR (" << fixed1(secs(t0)) << " s)";
       append(expand, run, r);
     }
   }
-  std::cerr << "report: " << out << " (total " << secs(t_all) << " s)\n";
+  std::cerr << "report: " << out << " (total " << fixed1(secs(t_all)) << " s)\n";
   return 0;
 }
 
@@ -682,7 +696,7 @@ int subset_lib_cmd(const Args& a) {
   if (st.rt_replaced)
     std::cerr << "; empirical RT for " << st.rt_replaced << " targets (library RT = " << st.rt_intercept << " + "
               << st.rt_slope << " x panel RT)";
-  std::cerr << "\nwrote " << get(a, "out-lib", "") << " (" << secs(t0) << " s)\n";
+  std::cerr << "\nwrote " << get(a, "out-lib", "") << " (" << fixed1(secs(t0)) << " s)\n";
   if (st.found < st.asked)
     std::cerr << "  " << st.asked - st.found << " panel precursors are not in the library (other mods, charge or m/z "
               << "limits, or a different FASTA)\n";
@@ -693,19 +707,20 @@ int qc_cmd(const Args& a) {
   set_threads(a);
   if (!a.count("lib") || !a.count("run")) throw std::runtime_error("qc needs --lib (the panel library) and --run");
   const auto t_all = Clock::now();
+  progress::Log() << progress::count(static_cast<int64_t>(a.count("run"))) << (a.count("run") == 1 ? " run" : " runs") << " to check";
   const Library lib = library_from_file(get(a, "lib", ""), a);
   QcModel model;
   const bool frozen = a.count("model") > 0;
   if (frozen) {
     model = load_qc_model(get(a, "model", ""));
     const std::string label = model.info_value("label");
-    std::cerr << "QC model " << get(a, "model", "") << (label.empty() ? "" : " [" + label + "]") << ": "
+    progress::Log() << "QC model " << get(a, "model", "") << (label.empty() ? "" : " [" + label + "]") << ": "
               << model.features.size() << " features, " << model.layers.size() << " layers, "
-              << model.reference.size() << " reference metrics\n";
+              << model.reference.size() << " reference metrics";
     if (model.info_value("entrapment").empty())
-      std::cerr << "  warning: this model records no entrapment result; its q-values are not validated\n";
+      progress::Log() << "warning: this model records no entrapment result; its q-values are not validated";
   } else {
-    std::cerr << "no --model: per-run classifiers (training-data mode)\n";
+    progress::Log() << "no --model: per-run classifiers (training-data mode)";
   }
   SearchParams sp = search_params(a);
   if (frozen) sp.qc_model = &model;
@@ -723,8 +738,8 @@ int qc_cmd(const Args& a) {
     const RawStats rs = raw_stats(raw);
     const DiaRun run = index_run(raw, IndexParams{});
     const double t_read = secs(t_run);
-    std::cerr << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
-              << run.n_cycles() << " cycles (read + index " << t_read << " s)\n";
+    progress::Log() << "read " << run.name << ": " << raw.n_spectra() << " spectra, " << run.n_windows() << " windows x "
+              << run.n_cycles() << " cycles (read + index " << fixed1(t_read) << " s)";
     if (a.count("dump-features"))
       sp.dump_features = runs.size() == 1 ? get(a, "dump-features", "") : with_tag(get(a, "dump-features", ""), run_stem(path));
     Calibration cal;
@@ -764,11 +779,11 @@ int qc_cmd(const Args& a) {
         if (kv.first == name) return kv.second;
       return 0.0;
     };
-    std::cerr << "  " << metric("precursors") << " precursors, " << metric("protein_groups") << " protein groups at "
+    progress::Log() << metric("precursors") << " precursors, " << metric("protein_groups") << " protein groups at "
               << 100 * sp.report_fdr << "% FDR; MS2 " << metric("ms2_ppm_median") << " ppm, FWHM "
-              << metric("fwhm_median_s") << " s; " << nf << " flags -> " << json << " (" << t_total << " s)\n";
+              << metric("fwhm_median_s") << " s; " << nf << " flags -> " << json << " (" << fixed1(t_total) << " s)";
   }
-  std::cerr << "report: " << out << " (" << n_flags << " QC flags in all; total " << secs(t_all) << " s)\n";
+  std::cerr << "report: " << out << " (" << n_flags << " QC flags in all; total " << fixed1(secs(t_all)) << " s)\n";
   return 0;
 }
 
@@ -787,11 +802,11 @@ int bench(const Args& a) {
   std::set<std::string> truth;
   for (int64_t i = 0; i < targets.size(); ++i)
     if (present[i]) truth.insert(targets.sequence[i] + "/" + std::to_string(targets.charge[i]));
-  std::cerr << "simulated run: " << raw.n_spectra() << " spectra, " << raw.mz.size() << " peaks (" << secs(t0) << " s)\n";
+  std::cerr << "simulated run: " << raw.n_spectra() << " spectra, " << raw.mz.size() << " peaks (" << fixed1(secs(t0)) << " s)\n";
   const Library lib = build_library(proteome, a);
   t0 = Clock::now();
   const DiaRun run = index_run(raw, IndexParams{});
-  std::cerr << "step 5 index: " << run.n_windows() << " windows x " << run.n_cycles() << " cycles (" << secs(t0) << " s)\n";
+  std::cerr << "step 5 index: " << run.n_windows() << " windows x " << run.n_cycles() << " cycles (" << fixed1(secs(t0)) << " s)\n";
   Library used;
   RunResult r;
   run_one(lib, run, search_params(a), std::stoi(get(a, "scout-top", "0")), std::stod(get(a, "scout-q", "0.05")), used, r);
@@ -848,9 +863,11 @@ int main(int argc, char** argv) {
     if (cmd == "lib-info") return lib_info_cmd(argc, argv);
     if (cmd == "mods") return mods_cmd(parse_args(argc, argv, 2));
     const Args a = parse_args(argc, argv, 2);
+    progress::start_clock();
     if (cmd == "search" || cmd == "qc" || cmd == "predict-lib") {
       const char* every = std::getenv("FASTDIA_PROGRESS");
-      progress::enable(every && *every ? std::atof(every) : 30);
+      const bool set = every && *every;  // by tools/gui.py, for its progress bar
+      progress::enable(set ? std::atof(every) : 30, set);
     }
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);

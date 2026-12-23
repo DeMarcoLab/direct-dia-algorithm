@@ -287,7 +287,19 @@ reimplementation of their inference, `src/apd.cpp`); no PyTorch and no second en
   adding Phospho (STY) 16 times (up to 5 per peptide). Tick only what the experiment needs, or lower `--var-mods`.
 - Use a reviewed (Swiss-Prot) FASTA unless you need TrEMBL: predict-lib prints a note when most proteins are
   unreviewed. A peptide shared by several proteins gets one decoy, so near-copies of a protein do not multiply them.
-- Progress: predict-lib, search and qc write lines such as `progress: [12.3%] predicting spectra, ..., about 21 min
+- Running log: every step prints one line with the time since the start, for example:
+
+  ```
+  [0:00] Loading FASTA human_arabidopsis.fasta
+  [0:01] 36,631 proteins and 31,000 genes in the FASTA
+  [0:01] Digesting the proteins
+  [0:09] 4,536,924 target precursors generated, ...
+  [0:14] Predicting retention times, step 1 of 2 (targets): 2,957,818 peptides
+  ```
+
+  With `tools/fastdia_run.py` and the GUI the clock runs on from the library to the search (they set
+  `FASTDIA_CLOCK_START`, seconds since 1970).
+- Progress: predict-lib, search and qc also write lines such as `progress: [12.3%] predicting spectra, ..., about 21 min
   left` to stderr, every 30 s; `FASTDIA_PROGRESS=N` (environment variable) sets the seconds between them, 0 turns
   them off. The library's `.log` file keeps one a minute.
 - `fastdia predict-lib --fasta F --out-lib F.fdlib --instrument QE --nce 28 --threads N` does the same without the
