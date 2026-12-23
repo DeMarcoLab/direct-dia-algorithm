@@ -20,6 +20,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diann_library as dl  # noqa: E402
@@ -38,6 +39,7 @@ def main():
     dl.add_library_args(ap)
     dl.add_settings_args(ap)
     a = ap.parse_args()
+    os.environ.setdefault("FASTDIA_CLOCK_START", f"{time.time():.0f}")  # one clock for library and search
     if a.fasta:
         a.fasta = dl.uniprot_fasta(a.fasta)
     if a.list:

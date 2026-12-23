@@ -595,7 +595,8 @@ class State:
                 kill_tree(job["proc"])
 
     def _work(self, job):
-        env = dict(os.environ, PYTHONUNBUFFERED="1", FASTDIA_PROGRESS="2")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", FASTDIA_PROGRESS="2",
+                   FASTDIA_CLOCK_START=f"{job['start']:.0f}")  # one clock for all steps
         code = 0
         for i, argv in enumerate(job["steps"]):
             if job["status"] == "stopping":
