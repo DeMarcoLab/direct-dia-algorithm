@@ -7,6 +7,7 @@
 | `fastdia predict-lib` | make a library from a FASTA with AlphaPeptDeep |
 | `fastdia search` | search runs with a library |
 | `fastdia qc` | [HeLa QC check](qc-mode.md) |
+| `fastdia qc-train` | [train the QC model](qc-training.md) |
 | `fastdia import-lib` | import a library made by another program |
 | `fastdia lib-info` | show how a library was made |
 | `fastdia subset-lib` | keep selected precursors of a library |
@@ -23,7 +24,7 @@
 | `tools/compare_with_diann.py` | [compare with DIA-NN](#6-compare-with-dia-nn) |
 | `tools/entrapment.py` | [check the error rate](#7-check-the-fdr-with-entrapment) |
 | `tools/diann_scout.py` | [scout-then-expand search with DIA-NN](#9-scout-then-expand-with-dia-nn) |
-| `tools/qc/` | [train a QC model](qc-training.md) |
+| `tools/qc/train_qc.py` | [train a QC model](qc-training.md) from a FASTA |
 
 ## 1. Set up the environment
 
@@ -325,7 +326,7 @@ that `summary.md` prints to `entrapment.py evaluate --ratio`.
 | `--run FILE` | | repeat for more runs |
 | `--out FILE` | `report.tsv` | precursor report |
 | `--qc-json FILE` | `<run>.qc.json` | metrics, verdict and flags |
-| `--dump-features FILE` | | write every candidate's scores, to train a model |
+| `--set-reference` | off | store the metrics of these runs in the model as the normal range |
 
 ## Limitations
 

@@ -12,6 +12,9 @@
 
 namespace fastdia {
 
+// One row of a TSV/CSV; fields may be quoted.
+std::vector<std::string> split_row(const std::string& line, char sep);
+
 // ---- panel library -----------------------------------------------------------------
 // The precursors to keep (DIA-NN Precursor.Id, e.g. "PEPTM(UniMod:35)IDEK2") and, optionally, an empirical
 // retention time for each (any scale that is monotonic in elution order, e.g. the median DIA-NN iRT over
@@ -21,7 +24,7 @@ struct PanelSpec {
   std::vector<double> rt;  // empty, or parallel to precursor_id
 };
 
-// Reads a TSV/CSV with a Precursor.Id column and an optional iRT (or RT) column (tools/qc/build_panel.py).
+// Reads a TSV/CSV with a Precursor.Id column and an optional iRT (or RT) column.
 PanelSpec read_panel(const std::string& path);
 
 struct PanelStats {

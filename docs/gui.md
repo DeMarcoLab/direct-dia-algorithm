@@ -18,7 +18,7 @@ runs ("Show the command that will run"), ready to copy into a terminal.
 | **Analyse runs** | Find peptides and proteins in your runs (makes the library the first time) |
 | **HeLa QC check** | Check the instrument in seconds, with a clear "looks normal" or "check" verdict |
 | **Make a library** | Predict the library for a FASTA once, with DIA-NN or AlphaPeptDeep |
-| **Train the QC model** | Make the QC model from many runs: proteome and entrapment proteome from a file or UniProt, library, training; with an editor for the config file |
+| **Train the QC model** | Make the QC model from many runs: proteome and entrapment proteome from a file or UniProt, library, training |
 | **Convert .raw to mzML** | Make mzML files from Thermo `.raw` files, several at once |
 | **Check the error rate** | Entrapment test |
 | **Compare with DIA-NN** | Run both and compare |
@@ -52,9 +52,9 @@ In any **Runs** box you can mix, one per line:
 
 **Thermo .raw files** sets what happens with `.raw` files:
 
-- **read directly** (the default for searches and the QC check): no mzML file is made.
+- **read directly** (the default for searches and the QC pages): no mzML file is made.
 - **convert to mzML first**: the `.mzML` is saved next to the `.raw` file and reused. **Compare with DIA-NN** starts with
-  this, so both programs read the same file, and the QC training always uses it.
+  this, so both programs read the same file.
 
 Both need the `fastdia-raw` helper, which the installed packages include
 ([source checkout](install.md#thermo-raw-reader)).

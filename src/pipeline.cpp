@@ -447,6 +447,8 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
     if (std::getenv("FASTDIA_TIMING")) std::fprintf(stderr, "  matched filter %.1f s\n", seconds_since(tm));
   }
 
+  if (p.score_only) return r;
+
   // ---- step 9: classification, competition, protein evidence, stage 2
   t = std::chrono::steady_clock::now();
   FdrParams fp = p.fdr;
@@ -513,7 +515,6 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (times) times->fdr += seconds_since(t);
   if (trace_path) dump_trace(trace_path, lib, run, r.candidates, r.scores, trace, f);
   if (const char* d = std::getenv("FASTDIA_DUMP_FEATURES")) dump_features(d, lib, run, cal, r.candidates, r.scores, f);
-  if (!p.dump_features.empty()) dump_features(p.dump_features, lib, run, cal, r.candidates, r.scores, f);
   if (const char* d = std::getenv("FASTDIA_DUMP_EXT")) dump_ext(d, lib, run, q, r.candidates, r.scores, sc, f);
 
   // ---- step 10: report values
@@ -650,7 +651,6 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   sp.protein_evidence = false;     // too few IDs per protein in the calibration subsets
   sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
   sp.scoring.detection = false;   // costs time; using it in calibration gave no IDs
-  sp.dump_features.clear();
   sp.qc_model = nullptr;          // calibration subsets use the linear discriminant (features differ there)
 
   Calibration cal = Calibration::initial(run, cp.initial_ppm);
@@ -691,7 +691,6 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
     fp.protein_evidence = false;
     fp.scoring.detection = false;
     fp.qc_model = nullptr;
-    fp.dump_features.clear();
     const RunResult r = search(sub, run, cal, fp);
     CalibrationParams c2 = cp;
     c2.max_knots = cp.final_knots;

@@ -9,7 +9,7 @@ For developers. The algorithm is described in [How it works](how-it-works.md).
 - **Deterministic:** own random numbers, and results that do not depend on the number of threads.
 - **Flat arrays between steps** (`Library`, `RawRun`, `DiaRun`, `Queries`, `Candidates`, `Scores`), so each kernel can be
   optimised on its own.
-- **Python only around the search** (`tools/`): preparing libraries, comparing results, the browser interface, QC training.
+- **Python only around the search** (`tools/`): preparing libraries, comparing results, the browser interface.
 - **Thermo `.raw`** goes through a separate .NET program, so the binary itself stays free of .NET.
 
 ## Code layout
@@ -28,7 +28,7 @@ For developers. The algorithm is described in [How it works](how-it-works.md).
 | Classifiers, q-values | `src/fdr.cpp`, `src/gbt.cpp` |
 | Protein and gene FDR | `src/protein_fdr.cpp` |
 | Scout-then-expand | `src/scout.cpp` |
-| HeLa QC mode | `src/qc.cpp`, `src/qc_model.cpp`, `tools/qc/` |
+| HeLa QC mode | `src/qc.cpp`, `src/qc_model.cpp`, `src/qc_train.cpp`, `tools/qc/train_qc.py` |
 | Log and progress | `src/progress.cpp` |
 | Developer switches and dumps | `src/experiments.cpp` |
 | Synthetic data for tests | `src/synthetic.cpp` |
@@ -42,7 +42,7 @@ ctest --test-dir build --output-on-failure             # unit and end-to-end tes
 python tools/test_workflow.py build/fastdia            # library workflow with a stand-in for DIA-NN
 python tools/test_gui.py --fastdia build/fastdia       # browser interface
 python tools/diann_scout.py --self-test                # DIA-NN scout workflow
-python tools/qc/test_qc_workflow.py build/fastdia      # QC mode: train and use a model
+python tools/qc/test_train_qc.py build/fastdia         # QC mode: FASTA to a trained model, and its use
 ```
 
 `tools/apd_check.py` compares fastdia's predictions with peptdeep. CI (`.github/workflows/build.yml`) builds with

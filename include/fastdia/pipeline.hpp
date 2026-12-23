@@ -92,7 +92,7 @@ struct SearchParams {
   // HeLa QC mode: a frozen network scores the candidates; the per-run classifiers,
   // protein evidence and stage 2 are skipped. Calibration still uses the linear discriminant.
   const QcModel* qc_model = nullptr;
-  std::string dump_features;  // non-empty: write every candidate's features here (training data for tools/qc/)
+  bool score_only = false;       // stop after steps 7-8: only candidates and scores are filled (qc_train.cpp)
 };
 
 // ---- Queries for a library on a run, given a calibration ------------------------

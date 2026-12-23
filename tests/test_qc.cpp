@@ -1,16 +1,25 @@
 // HeLa QC mode: frozen model file, panel library, frozen scoring on a simulated run.
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <unordered_map>
 
 #include "check.hpp"
+#include "fastdia/library_io.hpp"
+#include "fastdia/mzml.hpp"
 #include "fastdia/pipeline.hpp"
 #include "fastdia/qc.hpp"
 #include "fastdia/qc_model.hpp"
+#include "fastdia/qc_train.hpp"
 #include "fastdia/synthetic.hpp"
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 using namespace fastdia;
 
@@ -102,116 +111,178 @@ TEST(qc_panel_library_keeps_decoys_and_maps_rt) {
   CHECK(same == paired);  // decoys carry their target's (new) RT
 }
 
-TEST(qc_frozen_model_on_a_new_run) {
-  // Train a linear frozen model on run A (labels: targets at 1% from the normal search vs all decoy
-  // candidates), then search run B with it: no per-run training on B.
-  auto lib = digest(random_proteome(250, 350, 11), DigestParams{});
+TEST(qc_reads_reports_of_every_program) {
+  CHECK(qc_run_name("D:\\qc\\HeLa.01.mzML") == "HeLa.01" && qc_run_name("a/HeLa_01.raw") == "HeLa_01");
+  const std::string diann = "test_qc_diann.tsv", sn = "test_qc_sn.csv";
+  std::ofstream(diann) << "Run\tPrecursor.Id\tQ.Value\tRT\tDecoy\n"
+                          "A\tPEPC(UniMod:4)M(UniMod:35)K2\t0.001\t10.5\t0\n"
+                          "A\tPEPTIDEK2\t0.02\t11\t0\n"      // q too high
+                          "A\tKEDITPEP2\t0.001\t11\t1\n"      // decoy
+                          "B\t(UniMod:1)PEPTIDEK3\t0.01\t12\t0\n";
+  std::ofstream(sn) << "R.FileName,EG.PrecursorId,EG.Qvalue,EG.ApexRT,EG.IsDecoy,PG.Names\r\n"
+                       "A.raw,_PEPCM[Oxidation (M)]K_.2,0.001,10.7,False,\"x, y\"\r\n"
+                       "B,_[Acetyl (Protein N-term)]PEPTIDEK_.3,0.001,12.2,False,z\r\n"
+                       "B,_PEPT[Unheard of (T)]IDEK_.3,0.001,12.2,False,z\r\n";  // unknown modification: left out
+  const Labels l = read_labels({diann, sn}, 0.01);
+  CHECK(l.id == std::vector<std::string>({"PEPC(UniMod:4)M(UniMod:35)K2", "(UniMod:1)PEPTIDEK3"}));
+  CHECK(l.runs.size() == 2 && l.runs.at("A").size() == 2 && l.runs.at("B").size() == 2);
+  CHECK(l.runs.at("A")[1].size() == 1 && l.runs.at("A")[1][0].first == 0);
+  CHECK_NEAR(l.runs.at("A")[1][0].second, 10.7, 1e-5);
+  for (const char* bad : {"Run\tPrecursor.Id\tQ.Value\tRT\nA\tPEPK2\t0,001\t10\n",  // decimal comma
+                          "Run\tPrecursor.Id\tQ.Value\tRT\nA\tPEPK2\t0.001\n",      // cut off
+                          "a\tb\n", "PAR1"}) {
+    std::ofstream(diann) << bad;
+    bool threw = false;
+    try { read_labels({diann}, 0.01); } catch (const std::runtime_error&) { threw = true; }
+    CHECK(threw);
+  }
+  std::remove(diann.c_str());
+  std::remove(sn.c_str());
+}
+
+TEST(qc_network_learns_what_a_line_cannot) {
+  // right peak groups: two features with the same sign; a third is constant and must be left out of the model
+  Rng rng(3);
+  TrainingRows t;
+  t.d = static_cast<int>(qc_feature_default().size());
+  for (int k = 0; k < 20000; ++k) {
+    std::vector<float> x(t.d, 1.f);
+    x[0] = static_cast<float>(rng.normal());
+    x[1] = static_cast<float>(5 + 3 * rng.normal());
+    t.y.push_back(x[0] * (x[1] - 5) > 0);
+    if (k % 50 == 0) x[0] = std::numeric_limits<float>::quiet_NaN();
+    t.x.insert(t.x.end(), x.begin(), x.end());
+  }
+  const TrainingRows rows = t;
+  const QcModel m = train_qc_network(t, rows, 40, 1);
+  CHECK(m.features.size() == 2);
+  int right = 0;
+  std::vector<float> row(kNumFeatures, 0.f);
+  for (int64_t r = 0; r < rows.size(); ++r) {
+    for (int j = 0; j < 2; ++j) row[m.features[j]] = rows.x[r * rows.d + j];
+    right += (m.logit(row.data()) > 0) == (rows.y[r] == 1);
+  }
+  CHECK(right > 0.95 * rows.size());
+
+  TrainingRows a = rows, b = rows;  // the number of threads does not matter
+  const QcModel many = train_qc_network(a, {}, 1, 1);
+#ifdef _OPENMP
+  const int threads = omp_get_max_threads();
+  omp_set_num_threads(1);
+#endif
+  const QcModel one = train_qc_network(b, {}, 1, 1);
+#ifdef _OPENMP
+  omp_set_num_threads(threads);
+#endif
+  CHECK(one.layers[0].w == many.layers[0].w);
+}
+
+TEST(qc_train_end_to_end) {
+  // four runs of one sample; the reports are the simulation's truth, so every count below is checked against it
+  namespace fs = std::filesystem;
+  const fs::path dir = "test_qc_train";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  auto proteome = random_proteome(240, 300, 5);
+  DigestParams dp;
+  dp.var_mods = {"none"};
   FragmentParams fp;
+  Library sample = digest({proteome.begin(), proteome.begin() + 120}, dp), lib = digest(proteome, dp);
+  HeuristicPredictor().predict(sample, fp);
   HeuristicPredictor().predict(lib, fp);
-  SimParams sa, sb;
-  sb.seed = 8;
-  sb.ppm_offset = -2.0;
-  std::vector<uint8_t> present_b;
-  const RawRun raw_a = simulate_run(lib, sa, nullptr);
-  const RawRun raw_b = simulate_run(lib, sb, &present_b);
-  std::unordered_map<std::string, uint8_t> truth;
-  for (int64_t i = 0; i < lib.size(); ++i) truth[lib.sequence[i] + "/" + std::to_string(lib.charge[i])] = present_b[i];
   add_decoys(lib, fp);
   flatten(lib, FlattenParams{});
-  const DiaRun run_a = index_run(raw_a, IndexParams{});
-  const DiaRun run_b = index_run(raw_b, IndexParams{});
-
-  SearchParams sp;
-  Calibration cal_a;
-  const RunResult ra = search_run(lib, run_a, sp, &cal_a);
-  const std::vector<int> feats = qc_feature_default();
-  const int d = static_cast<int>(feats.size());
-  std::vector<float> X;
-  std::vector<float> y;
-  for (int64_t k = 0; k < ra.scores.n; ++k) {
-    const int64_t i = ra.candidates.query[k];
-    float label;
-    if (lib.decoy[i]) label = 0.f;
-    else if (ra.best[i] == k && ra.qvalue[i] <= 0.01) label = 1.f;
-    else continue;
-    for (int f : feats) X.push_back(ra.scores.at(k, f));
-    y.push_back(label);
+  QcTrainParams p;
+  {
+    std::ofstream f(dir / "foreign.fasta");  // proteins that are in the library but in no run
+    for (size_t k = 120; k < proteome.size(); ++k) f << '>' << proteome[k].accession << '\n' << proteome[k].sequence << '\n';
   }
-  const int64_t n = static_cast<int64_t>(y.size());
-  QcModel m;
-  m.features = feats;
-  m.mean.assign(d, 0.f);
-  m.sd.assign(d, 1.f);
-  for (int j = 0; j < d; ++j) {
-    double s = 0, s2 = 0;
-    for (int64_t r = 0; r < n; ++r) { const double v = std::isfinite(X[r * d + j]) ? X[r * d + j] : 0; s += v; s2 += v * v; }
-    const double mu = s / n, var = s2 / n - mu * mu;
-    m.mean[j] = static_cast<float>(mu);
-    m.sd[j] = var > 1e-12 ? static_cast<float>(std::sqrt(var)) : 1.f;
-  }
-  // class-balanced logistic regression, full-batch gradient descent
-  double npos = 0;
-  for (float v : y) npos += v;
-  const double wpos = 0.5 / std::max(1.0, npos), wneg = 0.5 / std::max(1.0, n - npos);
-  std::vector<double> w(d, 0.0);
-  double b = 0;
-  std::vector<float> z(d);
-  for (int it = 0; it < 300; ++it) {
-    std::vector<double> g(d, 0.0);
-    double gb = 0;
-    for (int64_t r = 0; r < n; ++r) {
-      double s = b;
-      for (int j = 0; j < d; ++j) {
-        const float v = std::isfinite(X[r * d + j]) ? X[r * d + j] : m.mean[j];
-        z[j] = (v - m.mean[j]) / m.sd[j];
-        s += w[j] * z[j];
-      }
-      const double p = 1 / (1 + std::exp(-s));
-      const double e = (p - y[r]) * (y[r] > 0 ? wpos : wneg);
-      for (int j = 0; j < d; ++j) g[j] += e * z[j];
-      gb += e;
+  std::ofstream diann(dir / "report.tsv"), sn(dir / "sn.tsv");
+  diann << "Run\tPrecursor.Id\tQ.Value\tRT\n";
+  sn << "R.FileName\tEG.PrecursorId\tEG.Qvalue\tEG.ApexRT\n";
+  std::unordered_map<std::string, int> truth;
+  for (int k = 0; k < 4; ++k) {
+    SimParams s;
+    s.seed = 20 + k;
+    s.gradient_min = 10;
+    s.present_fraction = 0.6;
+    s.rt_noise = 0.003;
+    s.ppm_offset = k - 1.5;
+    std::vector<uint8_t> present;
+    RawRun raw = simulate_run(sample, s, &present);
+    const std::string name = "run" + std::to_string(k), path = (dir / (name + ".mzML")).string();
+    write_mzml(path, raw);
+    p.runs.push_back(path);
+    for (int64_t i = 0; i < sample.size(); ++i) {
+      if (!present[i]) continue;
+      if (k == 3) truth[sample.sequence[i] + std::to_string(sample.charge[i])] = 1;
+      const double x = sample.rt[i], rt = 10 * (0.05 + 0.9 * (x + 0.12 * std::sin(3.14159265358979 * x)));  // as simulate_run
+      diann << name << '\t' << diann_style(sample.sequence[i]) << int(sample.charge[i]) << "\t0.001\t" << rt << '\n';
+      if (i % 20) sn << name << "\t_" << sample.sequence[i] << "_." << int(sample.charge[i]) << "\t0.001\t" << rt << '\n';
     }
-    for (int j = 0; j < d; ++j) w[j] -= 1.0 * (g[j] + 1e-3 * w[j]);
-    b -= 1.0 * gb;
   }
-  QcLayer out;
-  out.in = d; out.out = 1; out.relu = false;
-  for (double v : w) out.w.push_back(static_cast<float>(v));
-  out.b = {static_cast<float>(b)};
-  m.layers = {out};
-  m.check();
+  diann.close();
+  sn.close();
+  p.reports = {(dir / "report.tsv").string(), (dir / "sn.tsv").string()};
+  p.entrapment_fasta = (dir / "foreign.fasta").string();
+  p.out_dir = (dir / "out").string();
+  p.label = "test";
+  p.version = "test";
+  p.test_runs = {"*3"};
+  p.min_frac = 0.3;
+  p.epochs = 8;
+  p.rt_tol = 0.15;
+  p.search.stage2_q = 0;  // the calibration's boosted trees take most of the time and change nothing here
 
-  Calibration cal_n, cal_q;
-  const RunResult rn = search_run(lib, run_b, sp, &cal_n);
-  SearchParams sq = sp;
-  sq.qc_model = &m;
-  StepTimes t;
-  const RunResult rq = search_run(lib, run_b, sq, &cal_q, &t);
-  int64_t ids_n = rn.n_ids(0.01, lib), ids_q = 0, false_q = 0;
-  for (int64_t i = 0; i < lib.size(); ++i) {
-    if (lib.decoy[i] || rq.qvalue[i] > 0.01) continue;
-    ++ids_q;
-    false_q += !truth[lib.sequence[i] + "/" + std::to_string(lib.charge[i])];
+  // two jobs extract the runs, the last call trains; a changed setting makes the files stale
+  p.jobs = 2;
+  CHECK(qc_train(lib, p).extracted == 2);
+  CHECK(!fs::exists(dir / "out" / "model.fdqc"));
+  p.job = 1;
+  CHECK(qc_train(lib, p).extracted == 2);
+  p.job = 0;
+  p.jobs = 1;
+  const QcTrainResult r = qc_train(lib, p);
+  CHECK(r.extracted == 0);
+  CHECK(r.test.size() == 1 && r.test[0].run == "run3");
+  CHECK(r.test[0].entrapment_fdp < 0.02);
+  CHECK(r.model.reference.size() >= 10);
+  CHECK(r.model.info_value("training_run_names") == "run0,run1,run2");
+  CHECK(!r.model.info_value("entrapment").empty());
+
+  // the files, as `fastdia qc` uses them, on the run the model never saw
+  const Library panel = load_library((dir / "out" / "panel.fdlib").string());
+  const QcModel m = load_qc_model((dir / "out" / "model.fdqc").string());
+  const RawRun raw = read_run(p.runs[3]);
+  const DiaRun run = index_run(raw, IndexParams{});
+  SearchParams sp = p.search;
+  sp.qc_model = &m;
+  Calibration cal;
+  const RunResult q = search_run(panel, run, sp, &cal);
+  int64_t ids = 0, wrong = 0, there = 0;
+  for (int64_t i = 0; i < panel.size(); ++i) {
+    if (panel.decoy[i]) continue;
+    const bool real = truth.count(panel.sequence[i] + std::to_string(panel.charge[i])) > 0;
+    there += real;
+    if (q.qvalue[i] > 0.01) continue;
+    ++ids;
+    wrong += !real;
   }
-  const double false_frac = double(false_q) / std::max<int64_t>(1, ids_q);
-  std::cerr << "  run B: normal search " << ids_n << " IDs, frozen model " << ids_q << " IDs (false-target fraction "
-            << false_frac << "), classification " << t.fdr << " s\n";
-  CHECK(ids_q > 0.7 * ids_n);
-  CHECK(false_frac < 0.05);
+  std::cerr << "  run3: " << ids << " precursors, " << wrong << " wrong, " << there << " in the sample and the panel\n";
+  CHECK(ids == r.test[0].precursors);  // training reports exactly what `fastdia qc` finds
+  CHECK(ids > 0.8 * there);
+  CHECK(wrong < 0.03 * ids);
 
-  const auto metrics = qc_metrics(lib, run_b, cal_q, rq, raw_stats(raw_b), 0.01);
-  CHECK(metrics[0].first == "precursors" && metrics[0].second == ids_q);
-  double ppm = 0;
+  const auto metrics = qc_metrics(panel, run, cal, q, raw_stats(raw), 0.01);
+  CHECK(metrics[0].first == "precursors" && metrics[0].second == ids);
   for (const auto& kv : metrics)
-    if (kv.first == "ms2_ppm_median") ppm = kv.second;
-  CHECK_NEAR(ppm, sb.ppm_offset, 1.5);
-  const std::string json = "test_qc.json";
-  QcModel withref = m;
-  withref.reference = {{"precursors", 10.0 * ids_q, 1.0}};  // far away: must be flagged
-  CHECK(write_qc_json(json, "B", "b.mzML", "m.fdqc", &withref, metrics, {{"total", 1.0}}) == 1);
-  std::ifstream in(json);
+    if (kv.first == "ms2_ppm_median") CHECK_NEAR(kv.second, 1.5, 0.5);
+  const std::string json = (dir / "qc.json").string();
+  QcModel far = m;
+  far.reference = {{"precursors", 10.0 * ids, 1.0}};  // must be flagged
+  CHECK(write_qc_json(json, "B", "b.mzML", "m.fdqc", &far, metrics, {{"total", 1.0}}) == 1);
   std::stringstream ss;
-  ss << in.rdbuf();
+  ss << std::ifstream(json).rdbuf();
   CHECK(ss.str().find("\"status\": \"check\"") != std::string::npos);
-  std::remove(json.c_str());
+  fs::remove_all(dir);
 }
