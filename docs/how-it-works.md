@@ -57,8 +57,8 @@ give a piecewise-linear RT curve (up to 50 knots) and the MS1 and MS2 mass offse
 quantile of the residuals, with minima of 0.2 min and 4 ppm.
 
 **7. Find peaks.** For each precursor, its fragment chromatograms are extracted in the RT window and smoothed (Gaussian,
-1.5 cycles). Each cycle gets an intensity-weighted co-elution score, scaled by the fraction of fragments present. The
-best 3 separate apexes become candidates.
+1.5 cycles). Each cycle gets an intensity-weighted co-elution score, scaled by the fraction of fragments with
+unsmoothed signal within 1 cycle. The best 3 separate apexes become candidates.
 
 **8. Score.** Each candidate is scored over 3 cycles on either side of its apex:
 

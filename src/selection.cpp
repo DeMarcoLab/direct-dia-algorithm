@@ -56,7 +56,7 @@ Candidates select_candidates(const RunIndex& run, const Queries& q, const Select
       raw.assign(static_cast<size_t>(W), 0.f);
       smooth.assign(static_cast<size_t>(W), 0.f);
       s.assign(static_cast<size_t>(W), 0.f);
-      std::vector<int> n_present(W, 0);  // fragments with signal at t (co-elution count)
+      std::vector<int> n_present(W, 0);  // fragments with raw signal within 1 cycle of t (co-elution count)
       double wsum = 0;
       for (int f = 0; f < F; ++f) wsum += q.frag_int[fs + f];
       if (!(wsum > 0)) continue;
@@ -70,7 +70,8 @@ Candidates select_candidates(const RunIndex& run, const Queries& q, const Select
         for (int t = 0; t < W; ++t) {
           if (smooth[t] > 0.f) {
             s[t] += wf * std::log1p(smooth[t]);
-            n_present[t]++;
+            // Smoothing spreads one raw point over 11 cycles, so presence is read from the raw trace, +-1 cycle.
+            n_present[t] += raw[t] > 0.f || (t > 0 && raw[t - 1] > 0.f) || (t + 1 < W && raw[t + 1] > 0.f);
           }
         }
       }
