@@ -7,8 +7,6 @@
 #
 # Versions are pinned to a minor release (patch updates allowed) so the same
 # file solves on Linux, macOS (Intel and Apple silicon) and Windows.
-# Thermo .raw conversion is an optional extra (environment-raw.yml), because
-# bioconda only builds it for Linux and Intel macOS.
 # See docs/install.md for details.
 name: fastdia
 channels:

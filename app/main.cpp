@@ -3,6 +3,7 @@
 #include <ctime>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -10,11 +11,13 @@
 #include <string>
 
 #include "fastdia/apd.hpp"
+#include "fastdia/convert.hpp"
 #include "fastdia/library_io.hpp"
 #include "fastdia/mods.hpp"
 #include "fastdia/mzml.hpp"
 #include "fastdia/thermo_raw.hpp"
 #include "fastdia/pipeline.hpp"
+#include "fastdia/platform.hpp"
 #include "fastdia/progress.hpp"
 #include "fastdia/protein_fdr.hpp"
 #include "fastdia/qc.hpp"
@@ -45,6 +48,8 @@ usage:
                      steps 1-4 in fastdia, spectra and RT from AlphaPeptDeep's pre-trained models
   fastdia digest     --fasta FILE --out PRECURSORS.tsv [digest options]   (step 1 only, for an external predictor)
   fastdia lib-info   FILE.fdlib
+  fastdia convert    --raw FILE|FOLDER [--raw ...] [--out-dir DIR] [--overwrite] [--threads N]
+                     Thermo .raw to indexed mzML, for other programs (search reads .raw files directly)
   fastdia mods       [--all]   the modifications fastdia knows (common ones, or all of UniMod), as a table
   fastdia qc         --lib PANEL.fdlib --model MODEL.fdqc --run FILE.mzML [--run ...] [--qc-json FILE] [options]
   fastdia subset-lib --lib FILE.fdlib --keep PANEL.tsv --out-lib PANEL.fdlib [--label NAME]
@@ -169,7 +174,7 @@ Args parse_args(int argc, char** argv, int from) {
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
       "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
       "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "instrument", "nce",
-      "decoys", "in", "qc-json", "dump-features", "keep", "seed"};
+      "decoys", "in", "raw", "out-dir", "overwrite", "qc-json", "dump-features", "keep", "seed"};
   for (const auto& kv : a)
     if (!known.count(kv.first)) throw std::runtime_error("unknown option --" + kv.first + " (see fastdia help)");
   return a;
@@ -820,6 +825,41 @@ int bench(const Args& a) {
   return 0;
 }
 
+int convert_cmd(const Args& a) {
+  std::vector<std::string> items;
+  for (auto r = a.equal_range("raw"); r.first != r.second; ++r.first) items.push_back(r.first->second);
+  if (items.empty()) throw std::runtime_error("convert needs --raw (a Thermo .raw file, or a folder with .raw files)");
+  const std::string out_dir = get(a, "out-dir", "");
+  const bool overwrite = get(a, "overwrite", "0") != "0";
+  const std::vector<std::string> raws = raw_files(items);
+  std::map<std::string, std::string> made_from;  // mzML -> .raw, to refuse two files with one name
+  for (const auto& r : raws) {
+    const auto it = made_from.emplace(mzml_path(r, out_dir), r);
+    if (!it.second) throw std::runtime_error(it.first->second + " and " + r + " would both become " + it.first->first);
+  }
+  if (!out_dir.empty()) std::filesystem::create_directories(out_dir);
+  set_threads(a);
+  std::string failed;
+  size_t k = 0;
+  for (const auto& r : raws) {
+    const std::string mzml = mzml_path(r, out_dir), at = "[" + std::to_string(++k) + "/" + std::to_string(raws.size()) + "] ";
+    if (!overwrite && is_file(mzml)) {
+      progress::Log() << at << mzml << " exists: skipped";
+      continue;
+    }
+    const auto t0 = Clock::now();
+    try {
+      const int64_t n = convert_raw(r, mzml, FASTDIA_VERSION);
+      progress::Log() << at << mzml << ": " << n << " spectra (" << fixed1(secs(t0)) << " s)";
+    } catch (const std::exception& e) {
+      progress::Log() << at << "FAILED: " << e.what();
+      failed += (failed.empty() ? "" : ", ") + r;
+    }
+  }
+  if (!failed.empty()) throw std::runtime_error("not converted: " + failed);
+  return 0;
+}
+
 int simulate_cmd(const Args& a) {
   if (!a.count("out-mzml") || !a.count("out-fasta")) throw std::runtime_error("simulate needs --out-mzml and --out-fasta");
   const int n_prot = std::stoi(get(a, "proteins", "500"));
@@ -869,6 +909,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "search") return search_cmd(a);
     if (cmd == "bench") return bench(a);
+    if (cmd == "convert") return convert_cmd(a);
     if (cmd == "simulate") return simulate_cmd(a);
     if (cmd == "import-lib") return import_cmd(a);
     if (cmd == "digest") return digest_cmd(a);

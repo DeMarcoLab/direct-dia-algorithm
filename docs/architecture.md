@@ -20,7 +20,7 @@ For developers. The algorithm is described in [How it works](how-it-works.md).
 | FASTA, digest, decoys, flattening | `src/library.cpp`, `src/mods.cpp` (UniMod table: `src/mod_table.inc`) |
 | Library files and import | `src/library_io.cpp` |
 | AlphaPeptDeep inference | `src/apd.cpp`; weights converted by `tools/apd_weights.py` |
-| Reading runs | `src/mzml.cpp`, `src/thermo_raw.cpp` with `rawreader/` (.NET), `src/run.cpp` |
+| Reading runs | `src/mzml.cpp`, `src/thermo_raw.cpp` with `rawreader/` (.NET), `src/run.cpp`; `.raw` to mzML: `src/convert.cpp` |
 | Peak index | `src/run_index.cpp` |
 | Calibration and the search pipeline | `src/pipeline.cpp` |
 | Candidate peaks | `src/selection.cpp` |

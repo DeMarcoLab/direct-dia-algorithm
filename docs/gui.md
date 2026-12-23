@@ -52,16 +52,15 @@ In any **Runs** box you can mix, one per line:
 
 **Thermo .raw files** sets what happens with `.raw` files:
 
-- **read directly** (the default for searches and the QC check): no mzML file is made. Needs the `fastdia-raw` helper,
-  which the installed packages include; without it the files are converted.
-- **convert to mzML first**: the `.mzML` is saved next to the `.raw` file and reused. **Files at once** sets how many are
-  converted at the same time. **Compare with DIA-NN** starts with this, so both programs read the same file, and the
-  QC training always uses it.
+- **read directly** (the default for searches and the QC check): no mzML file is made.
+- **convert to mzML first**: the `.mzML` is saved next to the `.raw` file and reused. **Compare with DIA-NN** starts with
+  this, so both programs read the same file, and the QC training always uses it.
+
+Both need the `fastdia-raw` helper, which the installed packages include
+([source checkout](install.md#thermo-raw-reader)).
 
 A folder or wildcard that holds both `x.raw` and `x.mzML` uses the `.mzML`. To only convert, use
-**Convert .raw to mzML** in the left menu. Conversion uses
-[ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser), also in the packages (source checkout:
-`conda install -c bioconda thermorawfileparser`).
+**Convert .raw to mzML** in the left menu.
 
 ## Plots and statistics
 

@@ -25,7 +25,7 @@ LIBS = [("pandas", "parquet libraries and reports"), ("pyarrow", "parquet librar
 # import name -> conda package name in environment.yml
 CONDA_NAME = {"sklearn": "scikit-learn"}
 LOCAL = {"_deps", "mods", "gui", "gui_plots", "diann_library", "compare_with_diann", "entrapment", "fastdia_run", "check_env", "test_workflow",
-         "alphapeptdeep_library", "diann_scout", "mzml_index", "apd_weights", "apd_check", "qc_common", "train_pipeline", "fetch_fasta", "train_qc", "convert_raw"}
+         "alphapeptdeep_library", "diann_scout", "mzml_index", "apd_weights", "apd_check", "qc_common", "train_pipeline", "fetch_fasta", "train_qc"}
 # helpers that run in an optional environment of their own instead of environment.yml
 OWN_ENV = {"alphapeptdeep_library.py": "environment-alphapeptdeep.yml",
            "score_predictors.py": "environment-alphapeptdeep.yml",
@@ -111,8 +111,6 @@ def main():
     if not apd and importlib.util.find_spec("peptdeep") is not None:
         apd = sys.executable
     print(f"{'ok  ' if apd else 'missing'} AlphaPeptDeep {apd or '(optional step 2 predictor: environment-alphapeptdeep.yml, docs/usage.md section 4)'}")
-    raw = shutil.which("ThermoRawFileParser") or shutil.which("thermorawfileparser") or shutil.which("msconvert")
-    print(f"{'ok  ' if raw else 'missing'} raw->mzML  {raw or '(optional: environment-raw.yml, see docs/usage.md section 3)'}")
     print("library folder: " + (os.environ.get("FASTDIA_LIB_DIR") or os.path.join(os.path.expanduser("~"), ".fastdia", "libraries")))
     if bad:
         print("\nSomething needed is missing. From the repository root:\n"

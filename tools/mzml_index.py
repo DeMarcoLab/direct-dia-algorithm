@@ -3,7 +3,7 @@
 
 DIA-NN reads only indexed mzML (<indexedmzML> with spectrum offsets). A plain one is skipped with
 "No index list offset found. File will not be read." / "No MS2 spectra: aborting". This happens with
-ThermoRawFileParser when indexing is switched off, or with files edited by other tools.
+some converters, or with files edited by other tools.
 
   python3 tools/mzml_index.py plain.mzML indexed.mzML       # write an indexed copy
   python3 tools/mzml_index.py --check run.mzML              # exit 0 if indexed, 1 if not
