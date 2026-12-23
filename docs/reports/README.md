@@ -15,6 +15,6 @@ fastdia is in the [main docs](../../README.md). Numbers in older reports may be 
 | [scores.md](scores.md) | Scores, classifier and ID-gap experiments |
 | [peak-matching-comparison.md](peak-matching-comparison.md) | Peak matching in fastdia, AlphaDIA, Spectronaut, DIA-NN, CHIMERYS |
 | [predictor-comparison.md](predictor-comparison.md) | AlphaPeptDeep vs DIA-NN as library predictor |
-| [diann-scout-results.md](diann-scout-results.md) | DIA-NN-only scout-then-expand search |
+| [diann-scout-results.md](diann-scout-results.md) | fastdia two-step search with DIA-NN and the hybrid (fastdia scouts, DIA-NN expands): speed, IDs, entrapment |
 | [proposal-protein-guided-search.md](proposal-protein-guided-search.md) | Proposal: scout, then expand |
 | [proposal-pretrained-hela-model.md](proposal-pretrained-hela-model.md) | Proposal and pilot results for the HeLa QC mode |

@@ -43,6 +43,9 @@ Examples
   # reuse the cached full predicted library instead of predicting in each stage
   python3 tools/diann_scout.py ... --via library [--generate]
 
+  # hybrid: fastdia searches the scout (same peptides, its own predicted decoys), DIA-NN expands
+  python3 tools/diann_scout.py ... --via library --scout-engine fastdia --fastdia build/fastdia
+
 Outputs in --out-dir: stage1/ and stage2/ (peptide lists, DIA-NN reports and logs),
 full/ (with --compare-full), summary.md and summary.tsv. The final result is
 stage2/report.parquet. Its q-values are NOT trusted until checked by entrapment: see
@@ -365,18 +368,24 @@ def filter_library(src, dst, keep):
         pc = require("pyarrow.compute", "filtering a .parquet library")
         pq = require("pyarrow.parquet", "filtering a .parquet library")
         keep_arr = pa.array(sorted(keep))
-        t = pq.read_table(src)
-        col = next((c for c in STRIPPED_COLS if c in t.column_names), None)
-        if col:
-            seqs = t[col]
-        else:
-            mcol = next((c for c in MODIFIED_COLS if c in t.column_names), None)
-            if not mcol:
-                sys.exit(f"{src}: no peptide sequence column (looked for {STRIPPED_COLS + MODIFIED_COLS})")
-            seqs = pa.array([strip_mods(x) for x in t[mcol].to_pylist()])
-        out = t.filter(pc.is_in(seqs, value_set=keep_arr))
-        pq.write_table(out, dst)
-        return out.num_rows
+        # one row group at a time: a full human + entrapment library (49M fragment rows) does not fit
+        # in 15 GB as one table
+        f = pq.ParquetFile(src)
+        names = f.schema_arrow.names
+        col = next((c for c in STRIPPED_COLS if c in names), None)
+        mcol = next((c for c in MODIFIED_COLS if c in names), None)
+        if not col and not mcol:
+            sys.exit(f"{src}: no peptide sequence column (looked for {STRIPPED_COLS + MODIFIED_COLS})")
+        n = 0
+        with pq.ParquetWriter(dst, f.schema_arrow) as w:
+            for g in range(f.num_row_groups):
+                t = f.read_row_group(g)
+                seqs = t[col] if col else pa.array([strip_mods(x) for x in t[mcol].to_pylist()])
+                out = t.filter(pc.is_in(seqs, value_set=keep_arr))
+                w.write_table(out)
+                n += out.num_rows
+                del t, out
+        return n
     # .tsv / .csv table library
     sep = "," if src.endswith(".csv") else "\t"
     n = 0
@@ -599,6 +608,64 @@ def indexed_runs(a):
     return out
 
 
+# ------------------------------------------------------------------ hybrid: fastdia scouts, DIA-NN expands
+def precursor_ids(full_lib, peptides):
+    """Precursor.Id of every library precursor of the listed peptides (targets; fastdia adds their decoys)."""
+    pd = require("pandas", "reading the full predicted library")
+    require("pyarrow", "reading the full predicted library")
+    cols = ["Precursor.Id", "Stripped.Sequence"]
+    df = pd.read_parquet(full_lib, columns=cols) if full_lib.endswith(".parquet") else \
+        pd.read_csv(full_lib, sep="\t", usecols=cols)
+    df = df.drop_duplicates("Precursor.Id")
+    return df.loc[df["Stripped.Sequence"].isin(set(peptides)), "Precursor.Id"].tolist()
+
+
+def resolve_fdlib(a, settings):
+    """The fastdia library (.fdlib, with its predicted decoys) of the same FASTA and settings."""
+    if a.fdlib:
+        return a.fdlib
+    d = dl.lib_dir(a)
+    fd = os.path.join(d, dl.fdlib_name(dl.library_key(a.fasta, settings), a) + ".fdlib")
+    if not os.path.exists(fd):
+        sys.exit(f"--scout-engine fastdia needs the fastdia library {fd}: make it once with "
+                 f"tools/diann_library.py --fasta {a.fasta} --fastdia FASTDIA, or give --fdlib")
+    return fd
+
+
+def fastdia_scout(a, settings, out_dir, scout, full_lib):
+    """Stage 1 by fastdia: the scout peptides (same ranking as the DIA-NN scout) cut from the fastdia
+    library with `fastdia subset-lib`, searched with `fastdia search` (targets and their predicted decoys),
+    reported down to q = --scout-q. Returns (rows in DIA-NN's column names, library s, search s)."""
+    t0 = time.perf_counter()
+    write_list(os.path.join(out_dir, "scout_peptides.txt"), scout)
+    keep = os.path.join(out_dir, "scout_precursors.tsv")
+    ids = precursor_ids(full_lib, scout)
+    with open(keep, "w") as f:
+        f.write("Precursor.Id\n" + "".join(x + "\n" for x in ids))
+    lib = os.path.join(out_dir, "scout.fdlib")
+    run_timed([a.fastdia, "subset-lib", "--lib", resolve_fdlib(a, settings), "--keep", keep, "--out-lib", lib],
+              os.path.join(out_dir, "subset.log"), a.dry_run)
+    t_lib = time.perf_counter() - t0
+    rep = os.path.join(out_dir, "report.tsv")
+    cmd = [a.fastdia, "search", "--lib", lib, "--out", rep, "--fdr", f"{a.scout_q:g}"]
+    for r in a.run:
+        cmd += ["--run", r]
+    if a.threads:
+        cmd += ["--threads", str(a.threads)]
+    cmd += shlex.split(a.fastdia_extra)
+    t = run_timed(cmd, os.path.join(out_dir, "fastdia.log"), a.dry_run)
+    if a.dry_run:
+        return [], t_lib, t
+    rows = []
+    with open(rep, newline="") as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            prots = r["proteins"]
+            rows.append({"Run": r["run"], "Precursor.Id": r["precursor_id"], "Stripped.Sequence": r["stripped_sequence"],
+                         "Protein.Ids": prots, "Proteotypic": int(";" not in prots), "Q.Value": float(r["qvalue"]),
+                         "Decoy": int(r["decoy"])})
+    return rows, t_lib, t
+
+
 def run(a):
     settings = dl.settings_of(a)
     os.makedirs(a.out_dir, exist_ok=True)
@@ -627,16 +694,21 @@ def run(a):
 
     full_lib = resolve_full_library(a, settings) if a.via == "library" else None
 
-    # ---- stage 1: scout
-    lib1, tl1 = stage_library(a, settings, s1, scout, full_lib, "scout")
-    cmd1, rep1 = stage_cmd(a, s1, a.scout_q, lib1, decoys=True)
+    # ---- stage 1: scout (DIA-NN, or fastdia with --scout-engine fastdia)
     log1 = os.path.join(s1, "diann.log")
-    t1 = run_timed(cmd1, log1, a.dry_run)
+    if a.scout_engine == "fastdia":
+        rows1, tl1, t1 = fastdia_scout(a, settings, s1, scout, full_lib)
+        rep1 = os.path.join(s1, "report.tsv")
+    else:
+        lib1, tl1 = stage_library(a, settings, s1, scout, full_lib, "scout")
+        cmd1, rep1 = stage_cmd(a, s1, a.scout_q, lib1, decoys=True)
+        t1 = run_timed(cmd1, log1, a.dry_run)
     if a.dry_run:
         print("dry run: stage 2 depends on stage 1's report; stopping here", file=sys.stderr)
         return 0
-    rep1 = report_path(rep1)
-    rows1 = read_report(rep1)
+    if a.scout_engine != "fastdia":
+        rep1 = report_path(rep1)
+        rows1 = read_report(rep1)
     if not any("Decoy" in r for r in rows1[:1]) and rows1:
         sys.exit(f"{rep1} has no 'Decoy' column: this DIA-NN did not report decoys (--report-decoys), so the "
                  "scout gate cannot treat decoys like targets. Use DIA-NN 1.9 or later.")
@@ -655,7 +727,9 @@ def run(a):
     # ---- stage 2: expand
     expand = expand_peptides(order, prots, seen)
     calib = None
-    if a.reuse_calibration:
+    if a.reuse_calibration and a.scout_engine == "fastdia":
+        print("stage 1 was fastdia: DIA-NN optimises mass accuracies and scan window in stage 2", file=sys.stderr)
+    elif a.reuse_calibration:
         calib = calibration_from_log(log1)
         if calib:
             print(f"stage 2 uses stage-1 calibration: MS2 {calib['mass_acc']:g} ppm, MS1 {calib['mass_acc_ms1']:g} ppm, "
@@ -702,6 +776,8 @@ def write_summary(a, s, rows2, rows_full):
     pct = lambda x: f"{100 * x / max(1, s['peptides']):.1f} %"
     total = s["prep_s"] + s["lib1_s"] + s["stage1_s"] + s["lib2_s"] + s["stage2_s"]
     lines = ["# DIA-NN scout-then-expand", "",
+             f"Scout engine: {a.scout_engine}" + (" (hybrid: fastdia scouts, DIA-NN expands)" if a.scout_engine == "fastdia" else "")
+             + ".", "",
              f"Scout: top {a.scout_top} peptides per {a.scout_by}, gate precursor q <= {a.scout_q:g} (targets and decoys), "
              f"restricted with `--via {a.via}`.", "",
              "| | peptides | share of full digest |", "|---|---|---|",
@@ -723,7 +799,7 @@ def write_summary(a, s, rows2, rows_full):
     lines += ["", f"Result: `{os.path.join(a.out_dir, 'report.parquet')}` (`.tsv` with DIA-NN 1.x; DIA-NN's stage-2 report plus `{SCOUT_Q}`: "
                   "scout precursors must also pass in stage 1; filter precursors on it).",
               "", f"Stage 2 at {SCOUT_Q} <= {a.fdr:g}: {n_prec} precursors (summed over runs), {n_prot} proteotypic proteins."]
-    row = dict(scout_top=a.scout_top, scout_by=a.scout_by, via=a.via, peptides=s["peptides"], scout_peptides=s["scout_peptides"],
+    row = dict(scout_engine=a.scout_engine, scout_top=a.scout_top, scout_by=a.scout_by, via=a.via, peptides=s["peptides"], scout_peptides=s["scout_peptides"],
                expand_peptides=s["expand_peptides"], seen_proteins=s["seen_proteins"],
                seen_only_by_decoy=s["seen_only_by_decoy"], time_total_s=round(total, 1),
                precursors=n_prec, proteins=n_prot)
@@ -941,6 +1017,14 @@ def parse(argv=None):
     ap.add_argument("--expand-extra", default="", help="extra DIA-NN options for stage 2 and the full search only, "
                                                        "e.g. '--reanalyse' for MBR")
     ap.add_argument("--dry-run", action="store_true", help="print the stage-1 command and peptide list, run nothing")
+    ap.add_argument("--scout-engine", choices=["diann", "fastdia"], default="diann",
+                    help="who searches stage 1: diann (default) or fastdia (hybrid: fastdia scouts the same peptides "
+                         "in its own library with its predicted decoys, DIA-NN expands; needs --via library)")
+    ap.add_argument("--fastdia", default=os.environ.get("FASTDIA", "fastdia"),
+                    help="fastdia executable for --scout-engine fastdia (default $FASTDIA or fastdia on PATH)")
+    ap.add_argument("--fdlib", help="fastdia library for --scout-engine fastdia (default: the .fdlib of this FASTA and "
+                                    "settings in the library folder, made by tools/diann_library.py)")
+    ap.add_argument("--fastdia-extra", default="", help="extra fastdia search options for the hybrid scout, quoted")
     dl.add_library_args(ap)
     dl.add_settings_args(ap)
     a = ap.parse_args(argv)
@@ -948,6 +1032,8 @@ def parse(argv=None):
         ap.error("give at least one --run")
     if a.scout_top < 1:
         ap.error("--scout-top must be >= 1")
+    if a.scout_engine == "fastdia" and a.via != "library":
+        ap.error("--scout-engine fastdia needs --via library (both programs search the same predicted library)")
     if not a.diann and not a.dry_run:
         ap.error("--diann (path to the DIA-NN executable) is needed")
     return a
