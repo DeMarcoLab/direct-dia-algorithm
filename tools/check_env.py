@@ -104,7 +104,7 @@ def main():
     fd = next((c for c in cands if c and os.path.isfile(c)), None)
     if not fd:
         bad = True
-    print(f"{'ok  ' if fd else 'MISSING'} fastdia    {fd or 'not built yet: see docs/usage.md section 2'}")
+    print(f"{'ok  ' if fd else 'MISSING'} fastdia    {fd or 'not built yet: see docs/install.md'}")
     dn = a.diann or os.environ.get("DIANN") or shutil.which("diann") or shutil.which("diann-linux")
     print(f"{'ok  ' if dn else 'missing'} DIA-NN     {dn or '(needed once per FASTA to make the library; set $DIANN)'}")
     apd = os.environ.get("FASTDIA_APD_PYTHON")
@@ -117,7 +117,7 @@ def main():
     if bad:
         print("\nSomething needed is missing. From the repository root:\n"
               "  conda env create -f environment.yml && conda activate fastdia\n"
-              "then build fastdia (docs/usage.md section 2).")
+              "then build fastdia (docs/install.md).")
     return 1 if bad else 0
 
 

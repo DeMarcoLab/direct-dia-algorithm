@@ -23,7 +23,7 @@ try:
 except ImportError as e:
     raise SystemExit(f"error: scout_recall.py needs numpy, pandas, pyarrow and scikit-learn ({e}).\n"
                      "Install the project environment: conda env create -f environment.yml; "
-                     "conda activate fastdia (see docs/usage.md section 1).")
+                     "conda activate fastdia (see docs/install.md).")
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 # Kyte-Doolittle hydropathy, used as a crude RT/ionisation proxy

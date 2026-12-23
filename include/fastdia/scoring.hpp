@@ -3,11 +3,10 @@
 // (co-elution, library agreement, mass accuracy, RT, signal) and AlphaDIA's Core block; MS1 scores
 // (precursor intensity, mass error, isotope agreement, co-elution with the fragments) follow the
 // DIA-NN paper, Spectronaut's documentation and AlphaDIA's MS1 block.
-// Tried and dropped on 2026-12-16 (no gain on HeLa entrapment, see docs/reports/scores.md): per-fragment
+// Tried without gain on HeLa entrapment runs: per-fragment
 // correlations vs a best-fragment profile, tight-tolerance re-extraction, apex coincidence,
-// fragment M-1/M+1. They are in git history (commit f4faf94). Dropped on 2026-12-19 for the same
-// reason: per-scan profile deconvolution (dc_*), claimed signal, core-window/robust-mass scores
-// (commit f54985f has them).
+// fragment M-1/M+1 (code in commit f4faf94), per-scan profile deconvolution (dc_*), claimed signal,
+// core-window/robust-mass scores (commit f54985f).
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -39,7 +38,7 @@ enum Feature : int {
   kMs1Corr01,        // r of the M0 and M1 traces
   kMs1RefCorr,       // r of the M0 trace vs the summed fragment profile
   kMs1Shape,         // log(apex / mean edge) of M0
-  // --- peak shape and apex alignment (Alex's list, 2026-12-16) ---
+  // --- peak shape and apex alignment ---
   kMs1Corr02,        // r of the M0 and M2 traces
   kMs1ApexLag,       // |apex of M0 - apex of the summed fragment profile|, cycles
   kFragApexLag,      // mean |apex of fragment - candidate apex| over the top-3 fragments, cycles
@@ -55,7 +54,7 @@ enum Feature : int {
   kXAngleDelta,      // spectral_angle
   kXSurpriseDelta,   // apex_surprise
   kXRank,            // rank by selection score among the precursor's candidates (0 = best)
-  // --- local deconvolution (2026-12-16; idea from CHIMERYS, Frejno et al. 2025, done only where
+  // --- local deconvolution (idea from CHIMERYS, Frejno et al. 2025, done only where
   // candidates overlap): the candidate and up to 4 neighbouring best candidates of other precursors in
   // the same window (apex within 2 cycles, >= 2 shared fragment m/z) are fitted together to the summed
   // signal of the apex +- 1 cycles with non-negative least squares on their library spectra.
@@ -63,8 +62,8 @@ enum Feature : int {
   kDecShare,         // fitted contribution of this candidate / observed signal in its own fragment channels
   kDecCos,           // cosine of library vs this candidate's channels after subtracting the neighbours' fit
   kDecResid,         // |residual| / |observed| over all channels of the fit
-  kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/reports/scores.md
-  // --- evidence for one-scan peaks (2026-12-17; ideas from alphadia-search-rs 51627d7, Apache-2.0:
+  kProtEvidence,     // log(1 + other confident target precursors of the same protein); set by search(), see docs/how-it-works.md
+  // --- evidence for one-scan peaks (ideas from alphadia-search-rs 51627d7, Apache-2.0:
   // detection/faint.rs, scan_context, window_share; reimplemented, see src/detection.cpp) ---
   kDetFaintHits,     // hit terms of the seen/missed fragment likelihood ratio at the apex scan, best abundance
   kDetFaintMiss,     // miss terms of the same (<= 0): strong predicted fragments that are absent cost
@@ -73,27 +72,27 @@ enum Feature : int {
   kWinShare,         // share of the window's MS2 signal at the apex carried by the fragments
   kWinShareRank,     // rank of that share among candidates of the window within 2 apex cycles (0.5 if alone)
   kWinShareZ,        // leave-one-out z-score of that share among the same candidates
-  // --- expected protein evidence (Alex, 2026-12-18; experiment, FASTDIA_PROT_EXPECT=1): set by search() ---
+  // --- expected protein evidence (experiment, FASTDIA_PROT_EXPECT=1): set by search() ---
   kProtAbundDev,     // log_area minus the area expected from the protein's confident precursors (+ peptide terms)
   kProtGraded,       // log(1 + other target precursors of the protein at q <= 5%, weighted 1 - q/0.05)
-  // --- MS1 + MS2 matched filter (Alex, 2026-12-18; experiment, FASTDIA_MATCHED=1): matched_filter_features() ---
+  // --- MS1 + MS2 matched filter (experiment, FASTDIA_MATCHED=1): matched_filter_features() ---
   kMfMs2,            // signed sqrt of the matched-filter statistic of the fragment channels (one Gaussian profile)
   kMfMs1,            // same for the three MS1 isotope channels (averagine ratios)
   kMfTotal,          // sqrt of both together (each group has its own amplitude)
   kMfCoherence,      // share of the fragment channels' weighted energy the profile explains
   kMfRatio,          // log of fitted MS1 amplitude / fitted MS2 amplitude
-  // --- b/y ladder continuity (Alex, 2026-12-19; experiment, FASTDIA_LADDER=1): set by search() ---
+  // --- b/y ladder continuity (experiment, FASTDIA_LADDER=1): set by search() ---
   kLadderPairs,      // fragments with signal whose next ion of the same series and charge also has signal
   kLadderFrac,       // the same / the number of such adjacent pairs among the library fragments scored
   kLadderRun,        // longest run of consecutive ions with signal in one series
-  // --- MS2/MS1 ratio vs expected (Alex, 2026-12-19; experiment, FASTDIA_RATIO_DEV=1): set by search() ---
+  // --- MS2/MS1 ratio vs expected (experiment, FASTDIA_RATIO_DEV=1): set by search() ---
   kRatioDev,         // log(MS2 area / MS1 M0) minus its value predicted from charge, length, m/z, library size
   kRatioAbsDev,      // |kRatioDev| (0 when the peak has no MS1 signal)
-  // --- elution width (Alex, 2026-12-19; experiment, FASTDIA_WIDTH=1): kWidthSigma/Spread from scoring ---
+  // --- elution width (experiment, FASTDIA_WIDTH=1): kWidthSigma/Spread from scoring ---
   kWidthSigma,       // RMS width (cycles) of the summed fragment trace over the scoring window
   kWidthSpread,      // sd of the RMS widths of the top-6 fragments with signal (0 if fewer than 2)
   kWidthDev,         // kWidthSigma minus its value predicted for the peptide (set by search())
-  // --- stage-1 interference-robust scores (Alex, 2026-12-19; experiment, FASTDIA_S1_REF=1) ---
+  // --- stage-1 interference-robust scores (experiment, FASTDIA_S1_REF=1) ---
   kRefCorr,          // mean r of the other top-6 fragments vs the best fragment's trace (the one most
                      // correlated with the rest), instead of vs the summed trace
   kCappedAngle,      // spectral angle after capping each fragment's area at 3x the area expected from
@@ -115,7 +114,7 @@ const char* feature_name(int f);
 bool is_classifier_feature(int f);
 
 // Which optional score groups feed the classifier. search() sets this from SearchParams (and the
-// FASTDIA_* env overrides) before classifying. Defaults = the 2026-12-19 defaults (docs/reports/scores.md).
+// FASTDIA_* env overrides) before classifying. See docs/how-it-works.md.
 struct FeatureSwitches {
   bool protein_expectation = true;  // kProtAbundDev, kProtGraded
   bool matched_filter = true;       // kMf*

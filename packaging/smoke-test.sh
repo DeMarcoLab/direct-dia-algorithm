@@ -28,7 +28,7 @@ if [ -n "${EXPECT_RAW:-}" ]; then
   grep -q "RawFileReader. Copyright" "$tmp/v.txt"
   bash "$(dirname "$0")/fetch-test-raw.sh" "$tmp/small.RAW"
   (cd "$tmp" && $cmd search --lib t.fdlib --run small.RAW --out raw.tsv --threads 2 2>&1 | tee raw.log) || true
-  grep -q "^small: 48 spectra" "$tmp/raw.log" || { echo "the .raw file was not read" >&2; exit 1; }
+  grep -q "Read small: 48 spectra" "$tmp/raw.log" || { echo "the .raw file was not read" >&2; exit 1; }
   echo "Thermo .raw file read directly"
 fi
 if [ -n "$py" ]; then

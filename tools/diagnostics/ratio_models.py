@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which model predicts the MS2/MS1 ratio of a peptide best? (Alex, 2026-12-19)
+"""Which model predicts the MS2/MS1 ratio of a peptide best?
 
 Reads a FASTDIA_DUMP_FEATURES table, takes the best peak of every confident target (q <= 1%, MS1
 present), and compares models of ratio = log_area - ms1_log_int by 5-fold cross-validated RMS. Then

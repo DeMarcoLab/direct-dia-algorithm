@@ -54,7 +54,7 @@ struct Library {
 };
 
 // ---- Step 1: in-silico digestion -------------------------------------------------
-// Defaults follow Spectronaut's (2026-12-21, Alex): length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term)
+// Defaults follow Spectronaut's: length 7-52, Carbamidomethyl (C) fixed, Acetyl (Protein N-term)
 // and Oxidation (M) variable, up to 5 variable modifications, N-terminal Met removed or kept.
 struct DigestParams {
   int missed_cleavages = 1;
@@ -127,7 +127,7 @@ void add_decoys(Library& lib, const FragmentParams& fp);
 // and takes that target's proteins, so protein/gene-level picked FDR sees a decoy for every group.
 // Decoys without a partner are kept, unpaired and without proteins. Returns the number paired.
 // Entrapment on a HeLa run: 1.3 % real precursor FDR at 1 %, against 2.0 % with add_decoys
-// (docs/reports/fastdia-id-gap.md).
+// (docs/how-it-works.md).
 int64_t add_predicted_decoys(Library& lib, const Library& decoys);
 
 // ---- Step 4: flatten + index ------------------------------------------------------------

@@ -4,7 +4,7 @@
 fastdia reads .raw files directly (docs/usage.md, section 3), so this is only needed for other programs, to keep an
 open copy of the data, or where fastdia's .raw helper is not installed.
 
-  python tools/convert_raw.py --raw D:/data/2026-12-20 --at-once 4
+  python tools/convert_raw.py --raw D:/data/hela --at-once 4
   python tools/convert_raw.py --raw a.raw --raw "batch2/*.raw" --out-dir mzml
 
 A .raw file that already has its .mzML is skipped (--overwrite converts it again). Each .mzML appears under its final

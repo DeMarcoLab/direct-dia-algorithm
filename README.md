@@ -2,81 +2,59 @@
 
 # fastdia
 
-fastdia finds the peptides and proteins in **DIA mass-spectrometry runs**, using only a protein list (FASTA).
-It is free and open, and it is written to be fast. It does the same job as the "library-free" mode of DIA-NN,
-whose engine is closed.
+fastdia identifies and quantifies peptides and proteins in **data-independent acquisition (DIA)** mass-spectrometry
+runs, using only a protein FASTA. It is a library-free search engine: it predicts a spectral library from the FASTA
+once, then searches every run against it.
+
+- **Input:** Thermo `.raw` or centroided mzML, and a FASTA.
+- **Output:** one table of precursors with q-values at precursor, protein-group and gene level, and quantities.
+- **Interfaces:** a browser interface and a command line.
+- **Platforms:** Windows, macOS and Linux; a container image for clusters. CPU only.
+- **License:** MIT.
 
 ```mermaid
 flowchart LR
-    A[Protein list<br/>FASTA] --> B[Predicted library<br/>made once]
-    R[Raw files<br/>from the instrument] --> C[Thermo .raw<br/>or mzML]
-    B --> S[fastdia search]
-    C --> S
-    S --> T[Report:<br/>peptides, proteins,<br/>amounts]
+    A[FASTA] --> B[Predicted library<br/>made once]
+    R[Thermo .raw<br/>or mzML] --> S[fastdia search]
+    B --> S
+    S --> T[Report:<br/>precursors, proteins,<br/>quantities]
 ```
-
-## What can I do with it?
-
-| I want to... | Read |
-|---|---|
-| Install it without compiling (Windows, Mac, Linux installers; Docker/Apptainer) | [Install a ready-made download](docs/install.md) |
-| Install it and analyse my first runs | [Getting started](docs/getting-started.md) |
-| Use it by clicking, in the browser | [Browser interface](docs/gui.md) |
-| Check the instrument with a HeLa QC run in seconds | [QC mode](docs/qc-mode.md) |
-| Train the QC model on our own QC runs | [Training the QC model](docs/qc-training.md) |
-| Understand what the program does, step by step | [How it works](docs/how-it-works.md) |
-| Look up every command and option | [Command reference](docs/usage.md) |
-| Read the code layout and plan | [Architecture](docs/architecture.md) |
-| See past experiments and comparisons with DIA-NN | [Reports](docs/reports/README.md) |
-
-## Where it stands (December 2026)
-
-The project started from one idea: search in two steps (a small "scout" search on the best few peptides of each
-gene, then an "expand" search on the proteins it found) to save time. Here is how that idea and fastdia compare
-with a full DIA-NN search, on HeLa runs (250 pg, Exploris 480) with 4 CPU cores. Precursors are counted at 1 % FDR.
-
-**Search only, library already predicted** (three runs, the same predicted library for both programs, 1 % *real*
-error rate checked by entrapment):
-
-| | Precursors found | Search time per run |
-|---|---|---|
-| DIA-NN 2.7, full search | 100 % | ~590 s |
-| fastdia `search` | ~88 % of DIA-NN | ~185-200 s (about 3x faster) |
-| fastdia `qc` (HeLa QC mode, pretrained) | 89-98 % of DIA-NN (only peptides seen before) | ~8 s |
-| Two-step DIA-NN (scout then expand), top 3 / top 5 per gene | not measured with a ready library | ~1.6-2x faster than the full search (run 01) **[inferred from the stage times, not run]** |
-| Hybrid: fastdia scouts, DIA-NN expands | not run yet | not run yet |
-
-**Whole run including library prediction** (DIA-NN only, run 01, plain search at DIA-NN's reported 1 % FDR, full
-UniProtKB human FASTA; [diann-scout-results.md](docs/reports/diann-scout-results.md)):
-
-| | Precursors found | Wall time | Speed-up |
-|---|---|---|---|
-| DIA-NN 2.7, full search (937 s predicting + 364 s searching) | 20,194 (100 %) | 1,301 s | 1x |
-| Two-step DIA-NN, top 3 per gene | 15,566 (77 %) | 452 s | 2.9x |
-| Two-step DIA-NN, top 5 per gene | 18,256 (90 %) | 588 s | 2.2x |
-
-Most of the two-step gain comes from predicting a smaller library, not from searching faster. The two tables
-come from different setups, so compare rows within a table rather than across them: the two-step numbers are one
-plain search counted at DIA-NN's own 1 % FDR, while the fastdia numbers come from the entrapment test and are
-counted at a real 1 % (an entrapment check of the two-step search, also in the report above, found its real error
-rate about as well controlled as the full search's, though with few entrapment hits). The fastdia-scout + DIA-NN-expand hybrid was proposed but has no
-numbers yet.
-
-The error rate was checked by adding a proteome that cannot be in the sample and counting how often it was
-reported ("entrapment"). Details: [reports](docs/reports/README.md).
 
 ## Quick start
 
-Ready-made installers for Windows, macOS and Linux, and a container image for clusters: [docs/install.md](docs/install.md).
-From source:
+[Download the installer](docs/install.md), open **fastdia** and choose **Analyse runs**. Or on the command line:
 
 ```bash
-conda env create -f environment.yml && conda activate fastdia          # once
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
-python tools/fastdia_run.py --fasta human.fasta --run run1.mzML --diann /path/to/diann --out report.tsv
+# once per FASTA and instrument settings
+fastdia predict-lib --fasta human.fasta --out-lib human.fdlib --instrument Exploris480 --nce 28
+# every search
+fastdia search --lib human.fdlib --run run1.raw --run run2.raw --out report.tsv
 ```
 
-Step by step, with explanations: [Getting started](docs/getting-started.md).
+## Documentation
+
+| | |
+|---|---|
+| [Install](docs/install.md) | Installers, container image, building from source |
+| [Getting started](docs/getting-started.md) | From raw files to a results table |
+| [Browser interface](docs/gui.md) | Forms, progress, plots |
+| [Command reference](docs/usage.md) | Input, libraries, every option, report columns, helper scripts |
+| [How it works](docs/how-it-works.md) | The algorithm, step by step, with references |
+| [Performance](docs/performance.md) | Error rate, identifications and speed on HeLa runs |
+| [HeLa QC mode](docs/qc-mode.md) | Instrument check in seconds; [training a QC model](docs/qc-training.md) |
+| [Architecture](docs/architecture.md) | Code layout, tests, releases |
+
+## Performance in brief
+
+Three HeLa runs (250 pg, Orbitrap Exploris 480, 25 min), 4 CPU cores, same predicted library for both programs,
+precursors counted at a real 1 % error rate measured with an entrapment proteome:
+
+| | Precursors | Search time per run |
+|---|---|---|
+| DIA-NN 2.7 | 100 % | 590 s |
+| fastdia | 88 % | 185-200 s |
+
+Details and conditions: [Performance](docs/performance.md).
 
 ## License and credits
 
@@ -84,6 +62,6 @@ fastdia is free and open source under the [MIT license](LICENSE). It is provided
 kind, and you use it at your own risk: the authors are not responsible for how it is used or for any damage or loss
 that results from using it.
 
-fastdia is written from scratch. Some methods follow published papers (DIA-NN, AlphaDIA, Percolator and others),
-and each one is cited in the code. AlphaDIA and AlphaPeptDeep (Apache-2.0) parts are credited in
-[NOTICE](NOTICE). No DIA-NN code is used.
+Methods taken from published work (DIA-NN, AlphaDIA, AlphaPeptDeep, CHIMERYS, Percolator and others) are
+reimplemented and cited in [How it works](docs/how-it-works.md#references), [NOTICE](NOTICE) and the code. The
+installers also contain Thermo Fisher Scientific's RawFileReader, which has [its own terms](packaging/THIRD-PARTY-TERMS.txt).

@@ -448,8 +448,8 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
     }
     if (!ok) break;
       if (const char* e = std::getenv("FASTDIA_S1_GBT"); e && std::atoi(e) > 0) {
-      // Experiment (Alex, 2026-12-19): boosted trees instead of the network in stage 1b, one model per
-      // fold, FASTDIA_S1_GBT = trees (leaves from FASTDIA_S1_LEAVES, default 15). Restored after PR 7
+      // Experiment: boosted trees instead of the network in stage 1b, one model per
+      // fold, FASTDIA_S1_GBT = trees (leaves from FASTDIA_S1_LEAVES, default 15). Restored after a clean-up
       // for the test on top of the four positive experiments.
       GbtParams gp; gp.trees = std::atoi(e); gp.max_leaves = 15; gp.learning_rate = 0.1;
       if (const char* l = std::getenv("FASTDIA_S1_LEAVES")) gp.max_leaves = std::atoi(l);
@@ -479,7 +479,7 @@ FdrResult classify(const Scores& s, const Candidates& c, int64_t n_queries, cons
       nets[jb] = train_mlp(Xs[fold], ys[fold], KA, p, p.seed + 7919 * (1000 * round + 10 * fold + e) + 1);
     }
     const auto t_pred = std::chrono::steady_clock::now();
-    // Speed experiment FASTDIA_NN_TOP=N (2026-12-20): the networks score only each query's N best
+    // Speed experiment FASTDIA_NN_TOP=N: the networks score only each query's N best
     // candidates by the current score; the others keep their order below every scored candidate.
     int nn_top = 0;
     if (const char* e = std::getenv("FASTDIA_NN_TOP")) nn_top = std::atoi(e);

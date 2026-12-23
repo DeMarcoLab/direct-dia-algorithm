@@ -11,7 +11,7 @@ HINT = ("Install the project environment:\n"
         "  conda env create -f environment.yml   (once, from the repository root)\n"
         "  conda activate fastdia\n"
         "or, without conda: pip install {pip}\n"
-        "See docs/usage.md section 1.")
+        "See docs/install.md.")
 
 PIP_NAME = {"sklearn": "scikit-learn", "pyarrow.parquet": "pyarrow"}
 

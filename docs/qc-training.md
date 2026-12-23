@@ -1,4 +1,4 @@
-# Training the HeLa QC model on a full dataset
+# Training the HeLa QC model
 
 ```mermaid
 flowchart LR
@@ -26,14 +26,8 @@ python tools/qc/train_qc.py --proteome human --entrapment arabidopsis --workdir 
     --min-length 7 --max-length 52 --missed-cleavages 2 --reference-runs "*250pg*" --until train
 ```
 
-It runs the steps below for you and resumes where it stopped. The rest of this page explains them one by one.
-
-
-This page takes you from a folder of QC runs to a trained model that `fastdia qc` uses to analyse a new HeLa run
-in seconds. It is written so someone else in the lab can retrain it, for example for a new instrument. Why the
-QC mode exists, how it works and its pilot results are in
-[proposal-pretrained-hela-model.md](reports/proposal-pretrained-hela-model.md). The command-line reference is in
-[usage.md](usage.md), section 10.
+It resumes where it stopped. The rest of this page explains each step. What the model is and how to use it:
+[HeLa QC mode](qc-mode.md).
 
 One model fits one **instrument + method + load range**, for example "Exploris 480, FAIMS, 25 min, 250 pg-1 ng".
 A model trained on Exploris runs is not expected to work on Astral runs. Train a separate model for each, or
@@ -43,10 +37,9 @@ test it on held-out runs from the other instrument before you trust it.
 
 | | |
 |---|---|
-| Runs | Centroided, indexed mzML (ThermoRawFileParser `-f=2`, usage.md section 3). 30 runs is enough for a first model; hundreds is the goal. Use one file name per run: the name without its extension is the run name. |
+| Runs | Centroided, indexed mzML ([conversion](usage.md#3-prepare-the-input)). 30 runs is enough for a first model; hundreds is the goal. Use one file name per run: the name without its extension is the run name. |
 | Labels | Search results for the same runs from DIA-NN (`report.parquet` or `.tsv`) and/or Spectronaut (normal report with `EG.PrecursorId`, `EG.Qvalue`, `EG.ApexRT`, `R.FileName`). One file can hold many runs, or use one file per run. Search them with the **same FASTA** as the library below. |
-| Library | A fastdia `.fdlib` of the HeLa FASTA **plus an entrapment proteome** (we use Arabidopsis), made once with DIA-NN-predicted decoys (usage.md section 4). |
-| fastdia | Built from this branch (`fastdia qc` and `fastdia subset-lib` must exist: `fastdia help`). |
+| Library | A fastdia `.fdlib` of the HeLa FASTA **plus an entrapment proteome** (for example Arabidopsis), with predicted decoys ([library](usage.md#4-the-predicted-library)). |
 | Python | The `fastdia` conda environment (numpy, pandas, pyarrow). No GPU and no PyTorch are needed. |
 | Machine | One workstation is enough: with 36 threads and `jobs: 4`, `threads: 8`, the per-run step takes about 40 s per run, so 500 runs take about 1.5 h. Training takes minutes to an hour. A Slurm cluster also works (below). Plan for 64 GB of memory when training on 500 runs; less for fewer. |
 
@@ -86,7 +79,7 @@ python tools/qc/train_pipeline.py --config qc_train.json init      # writes an e
   "test_frac": 0.1,
   "reference_runs": [],
   "panel_min_frac": 0.5,
-  "workdir": "D:/qc/model_exploris_2026-12",
+  "workdir": "D:/qc/model_exploris",
   "threads": 8,
   "jobs": 4,
   "model_name": "hela_qc_exploris",
@@ -136,9 +129,9 @@ Look at `<workdir>/test_summary.tsv` and `<workdir>/logs/train.log`:
 
 | Column | What you want to see |
 |---|---|
-| `precursors` | Close to the label tools (`label_source*`) on the same runs. On the 3-run pilot, the frozen model gave 89-98 % of DIA-NN's count. |
+| `precursors` | Close to the label tools (`label_source*`) on the same runs. In a test on 3 runs, the frozen model gave 89-98 % of DIA-NN's count. |
 | `entrapment_fdp_percent` | **Below 1 %** on every test run. If it is higher, do not use the model. Train with more runs or `label_mode: consensus`, and report it. |
-| `seconds` | About 8 s per run on 4 cores in the pilot. Most of that is calibration. |
+| `seconds` | About 8 s per run on 4 cores, mostly calibration. |
 
 `train.log` also prints the trainer's own estimate for each test run (IDs at 1 % with fastdia's rule) and the
 loss per epoch. The test loss should go down and then level off. If it rises while the training loss keeps
@@ -153,12 +146,12 @@ Copy two files to the instrument PC: `<workdir>/panel.fdlib` and `<workdir>/mode
 every QC run:
 
 ```bash
-fastdia qc --lib panel.fdlib --model hela_qc_exploris.fdqc --run QC_2026-12-21.mzML --out qc_report.tsv
+fastdia qc --lib panel.fdlib --model hela_qc_exploris.fdqc --run QC_run.mzML --out qc_report.tsv
 ```
 
-`QC_2026-12-21.qc.json` holds the verdict: `status` (`ok` or `check`), `flags` (metrics more than 3 robust SDs from
+`QC_run.qc.json` holds the verdict: `status` (`ok` or `check`), `flags` (metrics more than 3 robust SDs from
 the reference runs), all metrics and timings. Precursor counts are reliable. **Protein-group counts in QC mode
-are not yet FDR-controlled** (pilot: real protein FDR at or above 1 %), so do not use them for decisions yet.
+are not FDR-controlled** ([limits](qc-mode.md#limits)); do not use them for decisions.
 
 ### 6. Retrain when things change
 
@@ -180,11 +173,11 @@ again. Runs already done are reused. The panel and the split are kept unless you
 | `reference/` | the model on the reference runs (source of the z-scores) |
 | `logs/` | one log per command; the first place to look when a run fails |
 
-## Known limits (2026-12-20)
+## Known limits
 
-- Validated so far only on 3 runs (2 for training). The numbers above are a plumbing and speed check, not
-  evidence that a pretrained model beats per-run classifiers.
-- Protein-level FDR in QC mode is not controlled yet (see above).
+- Validated on 3 runs only (2 for training). A pretrained model has not been shown to beat classifiers trained on each
+  run.
+- Protein-level FDR in QC mode is not controlled.
 - The entrapment precursors use predicted RT, while the panel uses observed RT. If anything, the entrapment
   estimate may be optimistic.
 - One model per instrument and method. The model does not adapt to a new instrument, so test it on held-out runs

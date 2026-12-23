@@ -1,4 +1,4 @@
-// Scout-then-expand search (docs/reports/proposal-protein-guided-search.md).
+// Scout-then-expand search (docs/how-it-works.md).
 //   1. scout: search only the top-N "most likely detectable" peptides of every protein,
 //      and calibrate on them;
 //   2. expand: search every peptide of the proteins the scout found, reusing the scout's

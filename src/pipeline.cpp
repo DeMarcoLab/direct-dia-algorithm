@@ -216,7 +216,7 @@ std::vector<int64_t> protein_targets(const Library& lib) {
   return t;
 }
 
-// Protein evidence (Alex, 2026-12-17): confident target precursors per protein from the first
+// Protein evidence: confident target precursors per protein from the first
 // classification. A decoy carries its target's proteins and gets the same value, so decoys keep
 // modelling false targets inside real proteins and the FDR estimate stays valid.
 void protein_evidence(const Library& lib, const FdrResult& f, const std::vector<int64_t>& target,
@@ -236,7 +236,7 @@ void protein_evidence(const Library& lib, const FdrResult& f, const std::vector<
   }
 }
 
-// Cascade (experiment, FASTDIA_CASCADE=1; Alex, 2026-12-19): after stage 2, the targets at q <= 1%
+// Cascade (experiment, FASTDIA_CASCADE=1): after stage 2, the targets at q <= 1%
 // are accepted, their paired decoys leave the competition (picked target-decoy: the pair is decided),
 // and the decoys that scored above the accepted set's lowest score stay where they are, so they are
 // still counted. The trees are then refitted on the remaining stage-2 peaks only, which rank below the
@@ -292,7 +292,7 @@ void stage2_cascade(const Library& lib, const std::vector<int64_t>& rows, const 
   }
 }
 
-// Stage 2 (Alex, 2026-12-17: accept low scores first, clean up later): the best peaks of targets and
+// Stage 2 (accept low scores first, clean up later): the best peaks of targets and
 // decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold cross-validated
 // by target/decoy pair, with the stage-1 score as one input. They rank above all other peaks; q-values
 // are recomputed over everything, so the FDR stays decoys / targets.
@@ -301,7 +301,7 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   std::vector<int> fs;
   for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
   std::vector<int64_t> rows, rcand;  // precursor and candidate of each stage-2 row
-  // Experiment FASTDIA_ST2_TOP=N (Alex, 2026-12-19, run B): each kept precursor brings its N best
+  // Experiment FASTDIA_ST2_TOP=N : each kept precursor brings its N best
   // stage-1 candidates, all get the extended scores, the trees train on the stage-1 winners only and
   // then pick each precursor's peak (DIA-NN 1.7.12 scores every peak with its full score set).
   if (const char* e = std::getenv("FASTDIA_ST2_TOP")) top_n = std::atoi(e);  // developer aid
@@ -327,7 +327,7 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   }
   std::vector<uint8_t> train(rows.size());
   for (size_t k = 0; k < rows.size(); ++k) train[k] = rcand[k] == f.best[rows[k]];
-  // speed experiments (2026-12-20): folds, trees and learning rate of the stage-2 trees
+  // speed experiments: folds, trees and learning rate of the stage-2 trees
   int n_folds = 5;
   if (const char* e = std::getenv("FASTDIA_ST2_FOLDS")) n_folds = std::max(2, std::atoi(e));
   GbtParams gp;
@@ -398,7 +398,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   const QueryArrays qa = make_queries(lib, run, cal);
   const Queries q = qa.view(lib);
 
-  // FASTDIA_* overrides below are developer aids for experiments (docs/reports/scores.md)
+  // FASTDIA_* overrides below are developer aids for experiments (docs/architecture.md)
   bool prot_ev = p.protein_evidence;
   if (const char* e = std::getenv("FASTDIA_PROT_EVIDENCE")) prot_ev = std::atoi(e) != 0;
   FeatureSwitches fsw = p.features;
@@ -649,7 +649,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   sp.selection.n_candidates = 1;  // as in calibration rounds of AlphaDIA
   sp.protein_evidence = false;     // too few IDs per protein in the calibration subsets
   sp.fdr.nonlinear = false;       // too few IDs in calibration subsets for the MLP
-  sp.scoring.detection = false;   // costs time; using it in calibration gave no IDs (2026-12-17)
+  sp.scoring.detection = false;   // costs time; using it in calibration gave no IDs
   sp.dump_features.clear();
   sp.qc_model = nullptr;          // calibration subsets use the linear discriminant (features differ there)
 
@@ -676,7 +676,7 @@ Calibration calibrate(const Library& lib, const DiaRun& run, const SearchParams&
   }
   // Final calibration fit on a larger random fraction of the library, scored like the main search
   // (MLP on, all candidates), so the RT model has many more IDs and knots before the single
-  // main pass (Alex's question, 2026-12-16: one pass with a tighter window instead of two passes).
+  // main pass (one pass with a tighter window instead of two passes).
   double frac = cp.final_fraction;
   if (const char* e = std::getenv("FASTDIA_CAL_FRACTION")) frac = std::atof(e);  // developer aid
   if (frac > 0) {

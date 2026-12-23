@@ -28,7 +28,7 @@ void set_feature_switches(const FeatureSwitches& s) { g_switches = s; }
 const FeatureSwitches& feature_switches() { return g_switches; }
 
 bool is_classifier_feature(int f) {
-  // optional score groups (docs/reports/scores.md) are classifier inputs only when switched on
+  // optional score groups (docs/how-it-works.md) are classifier inputs only when switched on
   const FeatureSwitches& s = g_switches;
   if ((f == kRefCorr || f == kCappedAngle) && !s.s1_ref) return false;
   if (f >= kTightCorr1 && f <= kMs1Tight2 && !s.tight) return false;
@@ -95,7 +95,7 @@ void nnls(const std::vector<double>& A, const std::vector<double>& y, int rows, 
 
 // Local deconvolution of overlapping precursors. Idea from CHIMERYS (Frejno et al., Nat Methods 2025:
 // chimeric spectra as a non-negative sum of predicted spectra), applied only to each candidate and the
-// few co-eluting best candidates that share its fragments. See docs/reports/scores.md.
+// few co-eluting best candidates that share its fragments. See docs/how-it-works.md.
 void deconvolve_candidates(const RunIndex& run, const Queries& q, const Candidates& c, const ScoringParams& p,
                            Scores& out) {
   const int64_t n = out.n;
@@ -539,7 +539,7 @@ Scores score_candidates(const RunIndex& run, const RunIndex* ms1, const Queries&
 
 namespace fastdia {
 
-// MS1 + MS2 matched filter (Alex, 2026-12-18). Every channel (top fragments, MS1 M0..M2) is modelled as
+// MS1 + MS2 matched filter. Every channel (top fragments, MS1 M0..M2) is modelled as
 // amplitude x expected share x one Gaussian elution profile (sigma 1 cycle, centred at the apex, best of
 // shifts -1/0/+1) + its own background. Background mean and variance come from 15 cycles each side; a
 // floor of (5% of the candidate's largest point)^2 keeps empty-background channels from dominating. The
