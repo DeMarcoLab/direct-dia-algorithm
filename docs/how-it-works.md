@@ -93,11 +93,51 @@ with several precursors, because nearly all false protein hits have one.
 
 ## Scout-then-expand search
 
-`--scout-top N` searches in two steps. The *scout* searches only the N most detectable proteotypic peptides of each
-protein, ranked by simple sequence rules (no missed cleavage, no Met, length near 13, ...). A protein passes if any
-of these precursors reaches q 0.05. The *expand* step then searches every peptide of the proteins that passed. Targets
-and decoys go through the same gate, so the decoys still represent false targets. With several runs, proteins seen in
-any run are searched in all of them.
+`--scout-top N` searches in two steps. The *scout* searches only the N most detectable peptides of each protein. A
+protein passes if any of its unique scout precursors reaches q 0.05 (`--scout-q`). The *expand* step then searches every
+peptide of the proteins that passed, including shared ones. Targets and decoys go through the same gate, so the decoys
+still represent false targets. With several runs, proteins seen in any run are searched in all of them.
+
+### How the scout peptides are chosen
+
+The ranking uses fixed rules on the peptide sequence. It uses no measured data and no trained model.
+
+1. **Candidates:** the peptides of the in-silico digest, with the search settings, that are unique to one protein.
+2. **Score:** every peptide starts at 0; a higher score means more likely to be detected.
+
+   | Rule | Points | Reason |
+   |---|---|---|
+   | each K or R inside the peptide, not followed by P | -2.0 | trypsin usually cuts there |
+   | contains M | -1.5 | oxidation splits the signal |
+   | starts with Q | -1.0 | can cyclize to pyro-Glu |
+   | m/z at charge 2 below 400 or above 1000 | -1.0 | often outside the DIA range |
+   | contains DP | -0.5 | bond breaks easily |
+   | contains NG | -0.5 | deamidation |
+   | length | -0.15 per residue away from 13 | very short and very long peptides are seen less often |
+   | mean Kyte-Doolittle hydrophobicity, limited to -2 to +1 | × 0.5 | very hydrophilic peptides are retained poorly |
+
+3. **Pick:** the N highest scores of each protein. The rules are penalties, not filters: a peptide with M is still chosen
+   when the protein has nothing better. All charge states and modified forms of a chosen peptide are searched, with
+   their decoys.
+
+The unit differs between the two programs:
+
+| | fastdia `--scout-top` | DIA-NN, `tools/diann_scout.py` |
+|---|---|---|
+| Top N per | protein (FASTA entry) | gene (`--scout-by protein` for FASTA entry) |
+| Unique to | one FASTA entry | one gene |
+| FASTA with Swiss-Prot and TrEMBL | no preference | peptides of Swiss-Prot entries first |
+
+With TrEMBL in the FASTA, fastdia therefore drops peptides shared between entries of the same gene from the scout. Use a
+reviewed-only FASTA with `--scout-top`.
+
+Limits of the ranking:
+
+- Every cleavage site counts as equally easy to cut. `LVNEVTEFAK` gets no penalty and `LVNEVTEFAKTCVADESAENCDK` gets
+  -2.0 for its inner K, but slow sites (next to D or E, or KK and RR) are not recognized.
+- Ionization, basic residues, predicted retention time and fragmentation, and protein abundance are not used.
+
+`tools/diann_scout.py --scores FILE` replaces the score with your own ranking (peptide, tab, score).
 
 ## Measuring the real error rate
 
