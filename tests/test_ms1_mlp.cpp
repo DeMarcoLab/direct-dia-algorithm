@@ -90,3 +90,31 @@ TEST(gbt_learns_interaction) {
   std::printf("  gbt held-out accuracy %.3f\n", double(ok) / n);
   CHECK(ok > 0.9 * n);
 }
+
+// Trees that see a share of the features still learn, and the result does not depend on the thread count.
+TEST(gbt_feature_fraction) {
+  std::mt19937_64 rng(5);
+  std::normal_distribution<float> g(0.f, 1.f);
+  const int64_t n = 4000;
+  const int d = 20;
+  std::vector<float> X(n * d);
+  std::vector<uint8_t> y(n);
+  std::vector<int> fold(n);
+  for (int64_t i = 0; i < n; ++i) {
+    y[i] = static_cast<uint8_t>(i % 2);
+    for (int f = 0; f < d; ++f) X[i * d + f] = g(rng) + (f < 10 && y[i] ? 0.8f : 0.f);
+    fold[i] = static_cast<int>((i / 2) % 5);
+  }
+  GbtParams part, all;
+  part.trees = all.trees = 50;
+  part.feature_fraction = 0.3;
+  part.threads = 1;
+  const auto p1 = gbt_cross_predict(X, y, fold, n, d, 5, part);
+  part.threads = 4;
+  const auto p4 = gbt_cross_predict(X, y, fold, n, d, 5, part);
+  CHECK(p1 == p4);
+  CHECK(p1 != gbt_cross_predict(X, y, fold, n, d, 5, all));
+  int64_t ok = 0;
+  for (int64_t i = 0; i < n; ++i) ok += (p1[i] > 0) == (y[i] == 1);
+  CHECK(ok > 0.8 * n);
+}

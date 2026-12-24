@@ -103,3 +103,30 @@ TEST(deconvolution_separates_shared_fragments) {
   const auto s0 = score_candidates(run.ms2, nullptr, q, c, sc);
   CHECK(s0.at(0, kDecNeigh) == 0.f);
 }
+
+// Four strong single-scan spikes, 3 cycles apart, against four weaker fragments that elute together at
+// cycle 35. After smoothing the spikes overlap, but they never have signal at the same time.
+TEST(selection_ignores_fragments_that_only_overlap_after_smoothing) {
+  const float fmz[4] = {500.f, 600.f, 700.f, 800.f};
+  RawRun r;
+  for (int c = 0; c < 50; ++c) {
+    std::vector<float> mz{300.f}, in{5.f};
+    for (int f = 0; f < 4; ++f) {
+      float v = c == 10 + 3 * f ? 20000.f : 0.f;
+      if (c >= 34 && c <= 36) v += c == 35 ? 200.f : 100.f;
+      if (v > 0) { mz.push_back(fmz[f]); in.push_back(v); }
+    }
+    r.add_spectrum(2, c * 0.02, 400, 450, mz, in);
+  }
+  const DiaRun run = index_run(r, IndexParams{});
+  std::vector<int32_t> window{0}, c0{0}, c1{50};
+  std::vector<float> center{25.f}, fint{1.f, 1.f, 1.f, 1.f};
+  std::vector<int64_t> fs{0}, fe{4};
+  Queries q;
+  q.n = 1;
+  q.window = window.data(); q.c0 = c0.data(); q.c1 = c1.data(); q.rt_center = center.data();
+  q.frag_start = fs.data(); q.frag_stop = fe.data(); q.frag_mz = fmz; q.frag_int = fint.data();
+  const auto c = select_candidates(run.ms2, q, SelectionParams{});
+  CHECK(!c.apex.empty());
+  CHECK(c.apex[0] == 35);
+}

@@ -85,7 +85,7 @@ SESSION = os.path.join(os.path.expanduser("~"), ".fastdia", "gui-session.json")
 DIGEST = ["missed-cleavages", "min-length", "max-length", "min-charge", "max-charge", "min-mz", "max-mz",
           "fixed-mods", "variable-mods", "var-mods", "no-met-excision"]
 MOD_FIELDS = {"fixed-mods", "variable-mods"}  # shown as a tick-box list of modifications
-SEARCH_SWITCHES = ["second-pass", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-protein-expectation",
+SEARCH_SWITCHES = ["second-pass", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-borderline", "no-protein-expectation",
                    "no-matched-filter", "no-ladder", "no-ratio-dev", "no-detection-features", "no-ext-features"]
 
 O = {  # name: (kind, default, help[, choices])
@@ -118,6 +118,7 @@ O = {  # name: (kind, default, help[, choices])
     "no-deconvolve": ("flag", None, "Skip deconvolution of overlapping precursors: fewer IDs, faster"),
     "no-protein-evidence": ("flag", None, "Skip the protein-evidence score"),
     "no-stage2": ("flag", None, "Skip the final boosted-tree rescoring (~13 % fewer IDs)"),
+    "no-borderline": ("flag", None, "Skip the second model for peaks near the 1 % cutoff (~3 % fewer IDs)"),
     "no-protein-expectation": ("flag", None, "Skip the expected-protein-intensity scores"),
     "no-matched-filter": ("flag", None, "Skip the MS1+MS2 matched-filter scores"),
     "no-ladder": ("flag", None, "Skip the b/y ladder-continuity scores"),

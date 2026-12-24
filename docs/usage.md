@@ -199,7 +199,8 @@ fastdia search --lib human.fdlib --run run1.raw --run run2.raw --out report.tsv 
 
 | Option | Turns off |
 |---|---|
-| `--no-stage2` | rescoring with boosted trees |
+| `--no-stage2` | rescoring with boosted trees, including the borderline model |
+| `--no-borderline` | the second model for peaks near the 1 % cutoff |
 | `--no-ext-features` | the additional peak scores in that step |
 | `--no-protein-evidence` | the second classification with protein context |
 | `--no-protein-expectation` | the intensity expected from the protein |

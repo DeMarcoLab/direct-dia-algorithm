@@ -82,6 +82,7 @@ struct SearchParams {
   int stage2_top = 3;            // stage 2 scores each precursor's top-N stage-1 peaks and picks one
                                  // (1 = only the stage-1 winner)
   double stage2_q = 0.8;         // boosted-tree rescoring of best peaks to this q (0 = off)
+  bool borderline = true;        // second model for the peaks near the 1 % cutoff (--no-borderline)
   FeatureSwitches features;      // optional score groups (--no-protein-expectation, --no-matched-filter,
                                  // --no-ladder, --no-ratio-dev); FASTDIA_* env vars override
   bool ext_features = true;      // DIA-NN 1.7.12-style extended scalar features in stage 2 (--no-ext-features)

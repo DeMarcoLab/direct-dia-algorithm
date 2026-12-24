@@ -156,7 +156,8 @@ are not FDR-controlled** ([limits](qc-mode.md#limits)); do not use them for deci
 ### 6. Retrain when things change
 
 Retrain, or at least re-run `test` and `reference` on new runs, when the instrument, column, gradient, window
-scheme or load range changes, and after major service. To add runs, add their mzML and labels and run `all`
+scheme or load range changes, after major service, and after updating fastdia: a new version can change the scores the
+network was trained on. To add runs, add their mzML and labels and run `all`
 again. Runs already done are reused. The panel and the split are kept unless you delete `panel.tsv`,
 `panel.fdlib` and `split.json` in the workdir. Delete them when the new runs change what "a normal run" is.
 

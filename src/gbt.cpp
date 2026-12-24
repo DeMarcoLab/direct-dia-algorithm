@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -85,6 +86,23 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     for (int64_t i = 0; i < n; ++i) col[static_cast<size_t>(f) * n + i] = B.code[i * d + f];
   std::vector<double> lg, lh;   // g and h of the leaf's rows, in row order
   std::vector<Split> fbest(d);  // best split per feature
+  std::vector<int> use(d);      // features of the current tree, ascending
+  std::iota(use.begin(), use.end(), 0);
+  const int n_use = std::clamp(static_cast<int>(std::lround(p.feature_fraction * d)), 1, d);
+  auto draw_features = [&](int tree) {
+    if (n_use == d) return;
+    std::vector<std::pair<uint64_t, int>> r(d);
+    for (int f = 0; f < d; ++f) {  // splitmix64 of (tree, feature): the same on every platform
+      uint64_t z = (static_cast<uint64_t>(tree) << 32 | static_cast<uint32_t>(f)) + 0x9E3779B97F4A7C15ull;
+      z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+      z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+      r[f] = {z ^ (z >> 31), f};
+    }
+    std::sort(r.begin(), r.end());
+    use.resize(n_use);
+    for (int k = 0; k < n_use; ++k) use[k] = r[k].second;
+    std::sort(use.begin(), use.end());
+  };
   // Histogram subtraction (on unless FASTDIA_GBT_NO_SUBTRACT): only the smaller child of a split
   // is binned; the larger one is parent minus smaller. Counts are exact; g/h sums differ from a
   // direct pass only by rounding.
@@ -112,10 +130,11 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     lg.resize(m); lh.resize(m);
     for (int64_t k = 0; k < m; ++k) { const int64_t i = L.rows[k]; lg[k] = g[i]; lh[k] = h[i]; }
     const int nth = nthreads;
-    const bool par = nth > 1 && m * d >= kParallelCells;
+    const bool par = nth > 1 && m * static_cast<int64_t>(use.size()) >= kParallelCells;
     (void)par;
 #pragma omp parallel for num_threads(nth) schedule(dynamic, 1) if (par)
-    for (int f = 0; f < d; ++f) {
+    for (int u = 0; u < static_cast<int>(use.size()); ++u) {
+      const int f = use[u];
       double* hg = &H.g[static_cast<size_t>(f) * kBins];
       double* hh = &H.h[static_cast<size_t>(f) * kBins];
       int* hc = &H.c[static_cast<size_t>(f) * kBins];
@@ -128,7 +147,7 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
     L.best = Split{};
     if (m < 2 * p.min_leaf) return;
     const double parent = L.G * L.G / (L.H + p.l2);
-    for (int f = 0; f < d; ++f) {
+    for (int f : use) {
       fbest[f] = Split{};
       const int nb = static_cast<int>(B.cuts[f].size()) + 1;
       if (nb < 2) continue;
@@ -146,12 +165,13 @@ void Gbt::fit(const std::vector<float>& X, const std::vector<uint8_t>& y, int64_
         if (gain > fbest[f].gain) fbest[f] = Split{gain, f, c};
       }
     }
-    for (int f = 0; f < d; ++f)  // same tie-break as one loop over the features: first best wins
+    for (int f : use)  // same tie-break as one loop over the features: first best wins
       if (fbest[f].gain > L.best.gain) L.best = fbest[f];
   };
   auto find_split = [&](Leaf& L) { build_hist(L, nullptr, nullptr); scan(L); };
 
   for (int t = 0; t < p.trees; ++t) {
+    draw_features(t);
 #pragma omp parallel for num_threads(nthreads) schedule(static) if (nthreads > 1 && n >= kParallelCells)
     for (int64_t i = 0; i < n; ++i) {
       const double q = 1.0 / (1.0 + std::exp(-F[i]));
