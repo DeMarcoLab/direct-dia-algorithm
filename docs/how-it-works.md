@@ -84,8 +84,11 @@ unsmoothed signal within 1 cycle. The best 3 separate apexes become candidates.
 4. The protein-context scores are computed from the confident hits, and steps 1-3 run again. A decoy gets the same
    protein context as its target, so decoys keep modelling false peptides of real proteins.
 5. The top 3 peaks of precursors with q up to 0.8 are rescored by gradient-boosted trees (300 trees, 31 leaves, 5-fold
-   cross-validated by target-decoy pair) with additional peak scores.
-6. q-value = decoys / targets above the score.
+   cross-validated by target-decoy pair) with additional peak scores. Each tree sees a random 30 % of the scores.
+6. The peaks near the cutoff are rescored once more by a small model (100 trees, 7 leaves, the same folds) trained only
+   on them, because the first trees learn mostly from clear decoys. One score threshold, the same for targets and
+   decoys, selects these peaks.
+7. q-value = decoys / targets above the score.
 
 **10. Report.** Quantity is the sum of the 3 largest fragment areas. Protein groups and genes are scored by their best
 precursor; target and decoy of a group compete (picked FDR). q-values are computed separately for groups with one and

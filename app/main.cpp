@@ -141,6 +141,8 @@ search / bench options:
                         faster, ~6% fewer IDs
   --no-stage2           skip the final boosted-tree rescoring of the top-3 peaks of precursors kept to q 0.8
                         (faster, fewer IDs).
+  --no-borderline       skip the second model for peaks near the 1% cutoff, and let every tree of the
+                        rescoring see all scores (slower, ~3% fewer IDs)
   --no-protein-expectation  skip the expected-protein-intensity scores
   --no-matched-filter       skip the MS1+MS2 matched-filter scores
   --no-ladder               skip the b/y ladder-continuity scores
@@ -172,7 +174,7 @@ Args parse_args(int argc, char** argv, int from) {
       "min-charge", "max-charge", "min-mz", "max-mz", "var-mods", "top-fragments", "proteins", "present",
       "fixed-mods", "variable-mods", "no-met-excision", "all",
       "out-mzml", "out-fasta", "protein-fraction", "lib", "out-lib", "scout-q", "save-lib", "label", "decoy-lib",
-      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-detection-features", "no-ext-features",
+      "second-pass", "predictor", "no-deconvolve", "no-protein-evidence", "no-stage2", "no-borderline", "no-detection-features", "no-ext-features",
       "no-protein-expectation", "no-matched-filter", "no-ladder", "no-ratio-dev", "model", "instrument", "nce",
       "decoys", "in", "raw", "out-dir", "overwrite", "qc-json", "dump-features", "keep", "seed"};
   for (const auto& kv : a)
@@ -221,6 +223,7 @@ SearchParams search_params(const Args& a) {
   sp.scoring.deconvolve = get(a, "no-deconvolve", "0") == "0";
   sp.protein_evidence = get(a, "no-protein-evidence", "0") == "0";
   if (get(a, "no-stage2", "0") != "0") sp.stage2_q = 0;
+  if (get(a, "no-borderline", "0") != "0") sp.borderline = false;
   sp.scoring.detection = get(a, "no-detection-features", "0") == "0";
   sp.ext_features = get(a, "no-ext-features", "0") == "0";
   sp.features.protein_expectation = get(a, "no-protein-expectation", "0") == "0";

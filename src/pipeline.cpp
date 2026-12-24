@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <functional>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -292,12 +293,61 @@ void stage2_cascade(const Library& lib, const std::vector<int64_t>& rows, const 
   }
 }
 
+constexpr double kTreeFeatures = 0.3;  // share of the scores each boosted tree sees (with the borderline model)
+
+// Second model for the borderline peaks. The stage-2 trees learn mostly from clear decoys, not from close calls; this
+// small model sees only the peaks that can still pass: every precursor whose stage-2 score is at least that of the
+// k-th best decoy (one score threshold for targets and decoys alike), k = 0.3 x the targets at q <= 1 %.
+// Same folds as stage 2, with the stage-2 score as an extra input. Peaks below the threshold keep their order.
+void stage2_border(const Library& lib, const std::vector<int64_t>& rows, const std::vector<int64_t>& rcand,
+                   const std::vector<float>& X, const std::vector<uint8_t>& y, const std::vector<int>& fold,
+                   const std::vector<double>& pred, int D, int n_folds, FdrResult& f) {
+  const auto t0 = std::chrono::steady_clock::now();
+  int64_t n1 = 0;
+  std::vector<double> dec;
+  for (size_t k = 0; k < rows.size(); ++k)
+    if (rcand[k] == f.best[rows[k]]) {
+      if (y[k]) n1 += f.qvalue[rows[k]] <= 0.01f;
+      else dec.push_back(pred[k]);
+    }
+  const size_t kth = static_cast<size_t>(0.3 * static_cast<double>(n1));
+  if (kth < 200 || kth >= dec.size()) return;
+  std::nth_element(dec.begin(), dec.begin() + kth, dec.end(), std::greater<double>());
+  const double cut = dec[kth];
+  std::vector<size_t> z;
+  for (size_t k = 0; k < rows.size(); ++k)
+    if (rcand[k] == f.best[rows[k]] && pred[k] >= cut) z.push_back(k);
+  std::vector<float> Xz;
+  Xz.reserve(z.size() * (D + 1));
+  std::vector<uint8_t> yz;
+  std::vector<int> fz;
+  for (size_t k : z) {
+    Xz.insert(Xz.end(), X.begin() + k * D, X.begin() + (k + 1) * D);
+    Xz.push_back(static_cast<float>(pred[k]));
+    yz.push_back(y[k]);
+    fz.push_back(fold[k]);
+  }
+  GbtParams gp;
+  gp.trees = 100;
+  gp.max_leaves = 7;
+  gp.min_leaf = 100;
+  gp.feature_fraction = kTreeFeatures;
+  const auto s = gbt_cross_predict(Xz, yz, fz, static_cast<int64_t>(z.size()), D + 1, n_folds, gp);
+  float hi = -std::numeric_limits<float>::infinity();
+  for (int64_t i = 0; i < lib.size(); ++i) if (f.best[i] >= 0) hi = std::max(hi, f.cand_score[f.best[i]]);
+  const double lo = *std::min_element(s.begin(), s.end());
+  for (size_t u = 0; u < z.size(); ++u) f.cand_score[rcand[z[u]]] = static_cast<float>(s[u] - lo) + hi + 1.f;
+  requalify(lib, f);
+  if (std::getenv("FASTDIA_TIMING"))
+    std::fprintf(stderr, "  stage 2 borderline model %.1f s (%zu peaks, %zu decoys)\n", seconds_since(t0), z.size(), kth);
+}
+
 // Stage 2 (accept low scores first, clean up later): the best peaks of targets and
 // decoys down to q = st2_q are rescored by boosted trees trained on just those, 5-fold cross-validated
 // by target/decoy pair, with the stage-1 score as one input. They rank above all other peaks; q-values
 // are recomputed over everything, so the FDR stays decoys / targets.
 void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candidates& c, const Scores& s,
-            const ScoringParams& sc, bool ext, double st2_q, int top_n, FdrResult& f) {
+            const ScoringParams& sc, bool ext, double st2_q, int top_n, bool borderline, FdrResult& f) {
   std::vector<int> fs;
   for (int a = 0; a < kNumFeatures; ++a) if (is_classifier_feature(a)) fs.push_back(a);
   std::vector<int64_t> rows, rcand;  // precursor and candidate of each stage-2 row
@@ -331,6 +381,7 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   int n_folds = 5;
   if (const char* e = std::getenv("FASTDIA_ST2_FOLDS")) n_folds = std::max(2, std::atoi(e));
   GbtParams gp;
+  if (borderline) gp.feature_fraction = kTreeFeatures;
   if (const char* e = std::getenv("FASTDIA_ST2_TREES")) gp.trees = std::max(1, std::atoi(e));
   if (const char* e = std::getenv("FASTDIA_ST2_LR")) gp.learning_rate = std::atof(e);
   std::vector<float> E;
@@ -387,6 +438,7 @@ void stage2(const Library& lib, const DiaRun& run, const Queries& q, const Candi
   for (size_t k = 0; k < rows.size(); ++k)  // shift above every stage-1 score
     if (rcand[k] == f.best[rows[k]]) f.cand_score[rcand[k]] = static_cast<float>(pred[k]) - lo + hi + 1.f;
   requalify(lib, f);
+  if (borderline) stage2_border(lib, rows, rcand, X, y, fold, pred, D, n_folds, f);
   if (env_flag("FASTDIA_CASCADE") && top_n == 1) stage2_cascade(lib, rows, rcand, X, y, fold, D, hi, f);
 }
 
@@ -508,7 +560,7 @@ RunResult search(const Library& lib, const DiaRun& run, const Calibration& cal, 
   if (st2_q > 0) {
     bool ext = p.ext_features;
     if (const char* e = std::getenv("FASTDIA_EXT")) ext = std::atoi(e) != 0;  // 1 all, 2 compact (default)
-    stage2(lib, run, q, r.candidates, r.scores, sc, ext, st2_q, p.stage2_top, f);
+    stage2(lib, run, q, r.candidates, r.scores, sc, ext, st2_q, p.stage2_top, p.borderline, f);
   }
   if (times) times->fdr += seconds_since(t);
   if (trace_path) dump_trace(trace_path, lib, run, r.candidates, r.scores, trace, f);

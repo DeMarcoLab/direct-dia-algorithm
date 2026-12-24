@@ -16,6 +16,7 @@ struct GbtParams {
   double l2 = 1.0;
   int bins = 255;
   bool balanced = true;  // weight classes to equal total weight
+  double feature_fraction = 1.0;  // share of the features each tree may use (a fixed draw per tree number)
   int threads = 0;       // threads for one fit (0 = all); does not change the result
 };
 
