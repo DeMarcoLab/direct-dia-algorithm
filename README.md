@@ -51,8 +51,8 @@ precursors counted at a real 1 % error rate measured with an entrapment proteome
 
 | | Precursors | Time per run |
 |---|---|---|
-| DIA-NN 2.7 | 100 % | 654 s |
-| fastdia | 91 % | 187-206 s |
+| DIA-NN 2.7 | 100 % | 566-654 s |
+| fastdia | 91 % | 170-206 s |
 
 Details and conditions: [Performance](docs/performance.md).
 
