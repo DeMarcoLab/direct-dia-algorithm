@@ -19,17 +19,24 @@ With a DIA-NN-predicted library, the real protein-group error rate on runs 01, 0
 ## Identifications and search time against DIA-NN
 
 Same DIA-NN-predicted library for both programs, one run per search, precursors counted at a **real** 1 % error rate
-(mean of 2 random seeds for fastdia). Search space: 7-30 residues, charge 2-3, up to 1 oxidised Met.
+(mean of 3 random seeds for fastdia). Search space: 7-30 residues, charge 2-3, up to 1 oxidised Met.
 
-| | Run 01 | Run 02 | Run 03 | Search time per run |
+| | Run 01 | Run 02 | Run 03 | Total time per run |
 |---|---|---|---|---|
-| DIA-NN 2.7 | 22,300 | 19,390 | 18,580 | 590 s |
-| fastdia | 18,810 | 17,590 | 16,480 | 185-200 s |
-| fastdia / DIA-NN | 84 % | 91 % | 89 % | about 3 times faster |
+| DIA-NN 2.7 | 22,300 | 19,390 | 18,580 | 654 s |
+| fastdia | 19,710 | 18,340 | 16,960 | 187-206 s |
+| fastdia / DIA-NN | 88 % | 95 % | 91 % | about 3 times faster |
 
-Protein groups at a reported 1 %: 3,555 / 3,165 / 3,155 for fastdia, 3,848 / 3,716 / 3,630 for DIA-NN.
+Times are from one machine with 4 threads, including loading the library and the run: one search of each run for fastdia,
+and of run 01 for DIA-NN.
 
-The precursors fastdia misses are mostly weak: few fragments, one or two scans wide.
+Protein groups at a reported 1 %: 3,490 / 3,440 / 3,210 for fastdia, 3,848 / 3,716 / 3,630 for DIA-NN.
+
+At a reported 1 %, fastdia finds 17,540 / 16,560 / 15,360 precursors with a real error rate of 0.29 / 0.31 / 0.40 %.
+Counts at a real 1 % vary by up to 5 % between random seeds.
+
+The precursors fastdia misses are mostly weak: their strongest fragment is about 3 times the noise floor, and each
+main fragment is seen in about one of the three scans around the apex.
 
 ## Library prediction
 

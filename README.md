@@ -49,10 +49,10 @@ fastdia search --lib human.fdlib --run run1.raw --run run2.raw --out report.tsv
 Three HeLa runs (250 pg, Orbitrap Exploris 480, 25 min), 4 CPU cores, same predicted library for both programs,
 precursors counted at a real 1 % error rate measured with an entrapment proteome:
 
-| | Precursors | Search time per run |
+| | Precursors | Time per run |
 |---|---|---|
-| DIA-NN 2.7 | 100 % | 590 s |
-| fastdia | 88 % | 185-200 s |
+| DIA-NN 2.7 | 100 % | 654 s |
+| fastdia | 91 % | 187-206 s |
 
 Details and conditions: [Performance](docs/performance.md).
 
