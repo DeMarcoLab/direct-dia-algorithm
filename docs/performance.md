@@ -21,16 +21,28 @@ With a DIA-NN-predicted library, the real protein-group error rate on runs 01, 0
 Same DIA-NN-predicted library for both programs, one run per search, precursors counted at a **real** 1 % error rate
 (mean of 3 random seeds for fastdia). Search space: 7-30 residues, charge 2-3, up to 1 oxidised Met.
 
-| | Run 01 | Run 02 | Run 03 | Total time per run |
-|---|---|---|---|---|
-| DIA-NN 2.7 | 22,300 | 19,390 | 18,580 | 654 s |
-| fastdia | 19,710 | 18,340 | 16,960 | 187-206 s |
-| fastdia / DIA-NN | 88 % | 95 % | 91 % | about 3 times faster |
+| | Run 01 | Run 02 | Run 03 |
+|---|---|---|---|
+| DIA-NN 2.7 | 22,300 | 19,390 | 18,580 |
+| fastdia | 19,710 | 18,340 | 16,960 |
+| fastdia / DIA-NN | 88 % | 95 % | 91 % |
+| DIA-NN 2.7, total time | 654 s | 566 s | 585 s |
+| fastdia, total time | 206 s | 174 s | 170 s |
 
-Times are from one machine with 4 threads, including loading the library and the run: one search of each run for fastdia,
-and of run 01 for DIA-NN.
+Times are single searches with 4 threads, including loading the library and the run. Both programs ran on the same
+machine for each run; run 01 was timed on a slower machine than runs 02 and 03. DIA-NN's time includes loading its
+Parquet library and optimising the mass accuracy (about 1.5 and 2.5 minutes on run 01).
 
-Protein groups at a reported 1 %: 3,490 / 3,440 / 3,210 for fastdia, 3,848 / 3,716 / 3,630 for DIA-NN.
+Genes with a peptide that occurs in no other human gene, at a reported 1 % precursor and protein error rate:
+
+| | Run 01 | Run 02 | Run 03 |
+|---|---|---|---|
+| DIA-NN 2.7 | 3,751 | 3,611 | 3,531 |
+| fastdia | 2,808 | 2,773 | 2,573 |
+| fastdia / DIA-NN | 75 % | 77 % | 73 % |
+
+The numbers of protein groups in the two reports (3,490 / 3,440 / 3,210 for fastdia, 3,848 / 3,716 / 3,630 for DIA-NN)
+cannot be compared directly: fastdia has no protein inference, so proteins that share a peptide form a group of their own.
 
 At a reported 1 %, fastdia finds 17,540 / 16,560 / 15,360 precursors with a real error rate of 0.29 / 0.31 / 0.40 %.
 Counts at a real 1 % vary by up to 5 % between random seeds.
