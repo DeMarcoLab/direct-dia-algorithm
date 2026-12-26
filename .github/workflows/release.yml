@@ -9,15 +9,11 @@ name: release
 #    workflow artifacts only: no release, no image push.
 # Every package contains the fastdia binary (runtimes linked in, no compiler or conda needed) and AlphaPeptDeep's
 # pre-trained model converted to .fdmodel (Apache-2.0, see NOTICE). Installers are unsigned.
-#  - A pull request into main that changes the packaging runs the builds and tests too (when opened, reopened or
-#    marked ready, as build.yml; no release, no image push).
+#  - Pull requests do not run it: one run costs about $3 of runner time in a private repository, nearly all of it
+#    macOS. After changing the packaging, start it by hand on the branch.
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, ready_for_review]
-    paths: [".github/workflows/release.yml", "packaging/**", "rawreader/**", "Dockerfile", ".dockerignore", "CMakeLists.txt"]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -68,6 +64,7 @@ jobs:
           python tools/apd_weights.py --out model/${{ env.MODEL }}
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: model
           path: model/${{ env.MODEL }}
 
@@ -115,6 +112,7 @@ jobs:
           EXPECT_RAW=1 bash packaging/smoke-test.sh "dist/fastdia-${{ needs.prepare.outputs.version }}-linux-x86_64.AppImage --appimage-extract-and-run" "${{ needs.prepare.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: dist-linux
           path: dist/*
 
@@ -208,6 +206,7 @@ jobs:
           Start-Process "$env:RUNNER_TEMP\fastdia-inst\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: dist-windows
           path: dist/*
 
@@ -267,6 +266,7 @@ jobs:
             stage/share/fastdia/python/bin/python3 stage/share/fastdia/tools
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: macos-${{ matrix.arch }}
           path: |
             stage/bin/fastdia
@@ -303,6 +303,7 @@ jobs:
           arch -x86_64 /usr/local/bin/fastdia version || echo "(Rosetta not available on this runner; x86_64 slice tested in the macos job)"
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: dist-macos
           path: dist/*
 
